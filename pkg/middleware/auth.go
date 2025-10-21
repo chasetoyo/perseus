@@ -1,0 +1,111 @@
+package middleware
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"firebase.google.com/go/v4/auth"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+type contextKey string
+
+const (
+	authorizationHeader = "Authorization"
+	bearerPrefix        = "Bearer "
+	firebaseUIDKey      = contextKey("firebase_uid")
+)
+
+// Authenticator handles Firebase Authentication token verification.
+type Authenticator struct {
+	client *auth.Client
+	log    *zap.Logger
+}
+
+// NewAuthenticator creates a new Authenticator instance.
+func NewAuthenticator(client *auth.Client, log *zap.Logger) *Authenticator {
+	return &Authenticator{client: client, log: log}
+}
+
+// Middleware validates Firebase ID tokens and enriches request context with the UID.
+func (a *Authenticator) Middleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		authHeader := c.GetHeader(authorizationHeader)
+		if authHeader == "" {
+			a.log.Warn("missing authorization header")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing authorization header"})
+			return
+		}
+
+		if !strings.HasPrefix(authHeader, bearerPrefix) {
+			a.log.Warn("invalid authorization header format")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid authorization header"})
+			return
+		}
+
+		tokenString := strings.TrimPrefix(authHeader, bearerPrefix)
+		token, err := a.client.VerifyIDToken(c.Request.Context(), tokenString)
+		if err != nil {
+			a.log.Warn("failed to verify id token", zap.Error(err))
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			return
+		}
+
+		uid := token.UID
+		ctx := context.WithValue(c.Request.Context(), firebaseUIDKey, uid)
+		c.Request = c.Request.WithContext(ctx)
+		c.Set(string(firebaseUIDKey), uid)
+
+		c.Next()
+	}
+}
+
+// FirebaseUIDFromContext retrieves the Firebase UID from context if available.
+func FirebaseUIDFromContext(ctx context.Context) (string, bool) {
+	val := ctx.Value(firebaseUIDKey)
+	if uid, ok := val.(string); ok && uid != "" {
+		return uid, true
+	}
+	return "", false
+}
+
+// Logger provides structured logging for each HTTP request.
+func Logger(log *zap.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		path := c.FullPath()
+		if path == "" {
+			path = c.Request.URL.Path
+		}
+
+		log.Info("request started",
+			zap.String("method", c.Request.Method),
+			zap.String("path", path),
+			zap.String("client_ip", c.ClientIP()),
+		)
+
+		c.Next()
+
+		duration := time.Since(start)
+		fields := []zap.Field{
+			zap.String("method", c.Request.Method),
+			zap.String("path", path),
+			zap.Int("status", c.Writer.Status()),
+			zap.Duration("duration", duration),
+			zap.Int("response_size", c.Writer.Size()),
+		}
+
+		if len(c.Errors) > 0 {
+			for _, err := range c.Errors {
+				fields = append(fields, zap.Error(err))
+			}
+			log.Error("request completed with errors", fields...)
+			return
+		}
+
+		log.Info("request completed", fields...)
+	}
+}

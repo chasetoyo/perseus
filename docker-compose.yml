@@ -1,0 +1,33 @@
+volumes:
+  postgres_data: {}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: always
+    container_name: perseus-db
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+  dbmate:
+    image: ghcr.io/amacneil/dbmate:2.26
+    volumes:
+      - ./db:/db
+    environment:
+      - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable
+      - DBMATE_MIGRATIONS_DIR=db/migrations
+      - DBMATE_WAIT=true
+      - DBMATE_WAIT_TIMEOUT=30s
+    depends_on:
+      db:
+        condition: service_healthy
