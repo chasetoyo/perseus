@@ -6,9 +6,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/middleware"
-	"track-manager-service/pkg/model"
-	"track-manager-service/pkg/service"
+	"perseus/middleware"
+	"perseus/model"
+	"perseus/service"
 )
 
 // UserHandler exposes HTTP handlers for user-related endpoints.

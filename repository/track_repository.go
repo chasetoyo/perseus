@@ -11,7 +11,7 @@ import (
 	"github.com/lib/pq"
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/model"
+	"perseus/model"
 )
 
 // TrackRepository defines data access functions related to tracks and configurations.

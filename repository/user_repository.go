@@ -8,7 +8,7 @@ import (
 	"github.com/lib/pq"
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/model"
+	"perseus/model"
 )
 
 // UserRepository describes persistence operations for users.

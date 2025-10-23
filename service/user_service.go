@@ -7,8 +7,8 @@ import (
 
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/model"
-	"track-manager-service/pkg/repository"
+	"perseus/model"
+	"perseus/repository"
 )
 
 // UserService defines business logic for user management.

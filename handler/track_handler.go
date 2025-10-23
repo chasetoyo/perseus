@@ -6,8 +6,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/model"
-	"track-manager-service/pkg/service"
+	"perseus/model"
+	"perseus/service"
 )
 
 // TrackHandler bundles handlers for track and track configuration endpoints.

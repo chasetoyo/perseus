@@ -9,13 +9,13 @@ import (
 
 // Config holds all runtime configuration values required by the service.
 type Config struct {
-	Environment        string
-	Port               string
-	DatabaseURL        string
-	FirebaseProjectID  string
-	FirebaseCredsFile  string
-	ServiceName        string
-	ServiceVersion     string
+	Environment       string
+	Port              string
+	DatabaseURL       string
+	FirebaseProjectID string
+	FirebaseAPIKey    string
+	ServiceName       string
+	ServiceVersion    string
 }
 
 // Load reads configuration values from environment variables, optionally loading
@@ -28,8 +28,8 @@ func Load() (*Config, error) {
 		Port:              getEnv("PORT", "8080"),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		FirebaseProjectID: os.Getenv("FIREBASE_PROJECT_ID"),
-		FirebaseCredsFile: os.Getenv("GOOGLE_APPLICATION_CREDENTIALS"),
-		ServiceName:       getEnv("SERVICE_NAME", "track-manager-service"),
+		FirebaseAPIKey:    os.Getenv("FIREBASE_API_KEY"),
+		ServiceName:       getEnv("SERVICE_NAME", "perseus"),
 		ServiceVersion:    getEnv("SERVICE_VERSION", "0.1.0"),
 	}
 
@@ -41,8 +41,8 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("FIREBASE_PROJECT_ID must be provided")
 	}
 
-	if cfg.FirebaseCredsFile == "" {
-		return nil, fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS must be provided")
+	if cfg.FirebaseAPIKey == "" {
+		return nil, fmt.Errorf("FIREBASE_API_KEY must be provided")
 	}
 
 	return cfg, nil
