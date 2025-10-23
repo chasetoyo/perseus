@@ -1,4 +1,4 @@
-module track-manager-service
+module perseus
 
 go 1.24.0
 

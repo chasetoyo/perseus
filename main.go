@@ -14,11 +14,11 @@ import (
 	_ "github.com/lib/pq"
 	"go.uber.org/zap"
 
-	"track-manager-service/pkg/config"
-	"track-manager-service/pkg/handler"
-	"track-manager-service/pkg/middleware"
-	"track-manager-service/pkg/repository"
-	"track-manager-service/pkg/service"
+	"perseus/config"
+	"perseus/handler"
+	"perseus/middleware"
+	"perseus/repository"
+	"perseus/service"
 )
 
 func main() {
