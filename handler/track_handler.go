@@ -23,18 +23,29 @@ func NewTrackHandler(service service.TrackService, log *zap.Logger) *TrackHandle
 
 // RegisterRoutes wires the HTTP routes for tracks and configs on the provided router group.
 func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
-	router.GET("/tracks/:id", h.getTrack)
+	router.GET("/tracks/:trackID", h.getTrack)
 	router.GET("/tracks", h.listTracks)
 	router.POST("/tracks", authMiddleware, h.createTrack)
-	router.PUT("/tracks/:id", authMiddleware, h.updateTrack)
-	router.DELETE("/tracks/:id", authMiddleware, h.deleteTrack)
+	router.PUT("/tracks/:trackID", authMiddleware, h.updateTrack)
+	router.DELETE("/tracks/:trackID", authMiddleware, h.deleteTrack)
 	router.POST("/tracks/:trackID/configs", authMiddleware, h.createTrackConfig)
 	router.PUT("/tracks/:trackID/configs/:configID", authMiddleware, h.updateTrackConfig)
 	router.DELETE("/tracks/:trackID/configs/:configID", authMiddleware, h.deleteTrackConfig)
 }
 
+// GetTrack godoc
+// @Summary      Retrieve a track with configurations
+// @Description  Returns a track and all associated configurations
+// @Tags         Tracks
+// @Produce      json
+// @Param        trackID  path      string  true  "Track ID"
+// @Success      200      {object}  model.TrackWithConfigs
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      404      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /tracks/{trackID} [get]
 func (h *TrackHandler) getTrack(c *gin.Context) {
-	trackID := c.Param("id")
+	trackID := c.Param("trackID")
 
 	track, err := h.service.GetTrack(c.Request.Context(), trackID)
 	if err != nil {
@@ -53,6 +64,20 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 	c.JSON(http.StatusOK, track)
 }
 
+// ListTracks godoc
+// @Summary      List tracks
+// @Description  Retrieves tracks with optional filters and pagination
+// @Tags         Tracks
+// @Produce      json
+// @Param        country    query     string  false  "Country"
+// @Param        state      query     string  false  "State"
+// @Param        track_type query     string  false  "Track type"
+// @Param        limit      query     int     false  "Limit"  minimum(1) maximum(100)
+// @Param        offset     query     int     false  "Offset" minimum(0)
+// @Success      200        {object}  model.TrackListResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /tracks [get]
 func (h *TrackHandler) listTracks(c *gin.Context) {
 	var filters model.TrackQueryParams
 	if err := c.ShouldBindQuery(&filters); err != nil {
@@ -68,13 +93,27 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"tracks": tracks,
-		"limit":  filters.Limit,
-		"offset": filters.Offset,
-	})
+	response := model.TrackListResponse{
+		Tracks: tracks,
+		Limit:  filters.Limit,
+		Offset: filters.Offset,
+	}
+
+	c.JSON(http.StatusOK, response)
 }
 
+// CreateTrack godoc
+// @Summary      Create a new track
+// @Description  Creates a track resource
+// @Tags         Tracks
+// @Accept       json
+// @Produce      json
+// @Security     FirebaseAuth
+// @Param        track  body      model.CreateTrackInput  true  "Track payload"
+// @Success      201    {object}  model.Track
+// @Failure      400    {object}  model.ErrorResponse
+// @Failure      500    {object}  model.ErrorResponse
+// @Router       /tracks [post]
 func (h *TrackHandler) createTrack(c *gin.Context) {
 	var input model.CreateTrackInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -98,8 +137,22 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 	c.JSON(http.StatusCreated, track)
 }
 
+// UpdateTrack godoc
+// @Summary      Update a track
+// @Description  Partially updates a track resource
+// @Tags         Tracks
+// @Accept       json
+// @Produce      json
+// @Security     FirebaseAuth
+// @Param        trackID  path      string                true  "Track ID"
+// @Param        track    body      model.UpdateTrackInput true "Track update payload"
+// @Success      200      {object}  model.Track
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      404      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /tracks/{trackID} [put]
 func (h *TrackHandler) updateTrack(c *gin.Context) {
-	trackID := c.Param("id")
+	trackID := c.Param("trackID")
 
 	var input model.UpdateTrackInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -125,8 +178,19 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 	c.JSON(http.StatusOK, track)
 }
 
+// DeleteTrack godoc
+// @Summary      Delete a track
+// @Description  Deletes a track and associated configurations
+// @Tags         Tracks
+// @Security     FirebaseAuth
+// @Param        trackID  path     string  true  "Track ID"
+// @Success      204      {string} string  ""
+// @Failure      400      {object} model.ErrorResponse
+// @Failure      404      {object} model.ErrorResponse
+// @Failure      500      {object} model.ErrorResponse
+// @Router       /tracks/{trackID} [delete]
 func (h *TrackHandler) deleteTrack(c *gin.Context) {
-	trackID := c.Param("id")
+	trackID := c.Param("trackID")
 
 	if err := h.service.DeleteTrack(c.Request.Context(), trackID); err != nil {
 		switch err {
@@ -144,6 +208,21 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// CreateTrackConfig godoc
+// @Summary      Create a track configuration
+// @Description  Creates a configuration for a given track
+// @Tags         TrackConfigs
+// @Accept       json
+// @Produce      json
+// @Security     FirebaseAuth
+// @Param        trackID  path      string                        true  "Track ID"
+// @Param        config   body      model.CreateTrackConfigInput true  "Track configuration payload"
+// @Success      201      {object}  model.TrackConfig
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      404      {object}  model.ErrorResponse
+// @Failure      409      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /tracks/{trackID}/configs [post]
 func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 
@@ -173,6 +252,21 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 	c.JSON(http.StatusCreated, config)
 }
 
+// UpdateTrackConfig godoc
+// @Summary      Update a track configuration
+// @Description  Partially updates a configuration for a track
+// @Tags         TrackConfigs
+// @Accept       json
+// @Produce      json
+// @Security     FirebaseAuth
+// @Param        trackID   path      string                         true  "Track ID"
+// @Param        configID  path      string                         true  "Configuration ID"
+// @Param        config    body      model.UpdateTrackConfigInput  true  "Track configuration update payload"
+// @Success      200       {object}  model.TrackConfig
+// @Failure      400       {object}  model.ErrorResponse
+// @Failure      404       {object}  model.ErrorResponse
+// @Failure      500       {object}  model.ErrorResponse
+// @Router       /tracks/{trackID}/configs/{configID} [put]
 func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 	configID := c.Param("configID")
@@ -201,6 +295,18 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, config)
 }
 
+// DeleteTrackConfig godoc
+// @Summary      Delete a track configuration
+// @Description  Removes a configuration from a track
+// @Tags         TrackConfigs
+// @Security     FirebaseAuth
+// @Param        trackID   path     string  true  "Track ID"
+// @Param        configID  path     string  true  "Configuration ID"
+// @Success      204       {string} string  ""
+// @Failure      400       {object} model.ErrorResponse
+// @Failure      404       {object} model.ErrorResponse
+// @Failure      500       {object} model.ErrorResponse
+// @Router       /tracks/{trackID}/configs/{configID} [delete]
 func (h *TrackHandler) deleteTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 	configID := c.Param("configID")
