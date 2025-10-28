@@ -24,6 +24,17 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public;
 COMMENT ON EXTENSION "uuid-ossp" IS 'generate universally unique identifiers (UUIDs)';
 
 
+--
+-- Name: track_type; Type: TYPE; Schema: public; Owner: -
+--
+
+CREATE TYPE public.track_type AS ENUM (
+    'car',
+    'kart',
+    'rc'
+);
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -92,10 +103,10 @@ CREATE TABLE public.tracks (
     altitude_m integer,
     country text,
     official boolean DEFAULT false,
-    track_type text,
+    track_type public.track_type,
     bounds jsonb,
     center jsonb,
-    types text[],
+    types public.track_type[],
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now()
 );
@@ -223,4 +234,5 @@ ALTER TABLE ONLY public.track_configs
 --
 
 INSERT INTO public.schema_migrations (version) VALUES
-    ('20251018000000');
+    ('20251018000000'),
+    ('20251028053135');
