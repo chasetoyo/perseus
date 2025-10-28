@@ -10,17 +10,74 @@ import (
 
 	firebase "firebase.google.com/go/v4"
 	"github.com/gin-gonic/gin"
-	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"go.uber.org/zap"
+	"google.golang.org/api/option"
 
 	"perseus/config"
+	"perseus/db"
+	_ "perseus/docs"
 	"perseus/handler"
 	"perseus/middleware"
 	"perseus/repository"
 	"perseus/service"
+
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
+// @title           Perseus Track Manager API
+// @version         1.0
+// @description     APIs for managing race tracks, configurations, and user linking.
+// @termsOfService  https://github.com/ChaseToyofuku/perseus2
+
+// @contact.name   Perseus Engineering Team
+// @contact.email  engineering@perseus.io
+
+// @license.name   Apache 2.0
+// @license.url    http://www.apache.org/licenses/LICENSE-2.0.html
+
+// @host      localhost:8080
+// @BasePath  /
+
+// @schemes http https
+
+// @securityDefinitions.apikey FirebaseAuth
+// @in header
+// @name Authorization
+
+type versionResponse struct {
+	Service string `json:"service"`
+	Version string `json:"version"`
+}
+
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
+// Health godoc
+// @Summary      Service health check
+// @Description  Returns a simple status to indicate the service is up
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  healthResponse
+// @Router       /health [get]
+func healthHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, healthResponse{Status: "ok"})
+}
+
+// Version godoc
+// @Summary      Service version
+// @Description  Returns the service name and version metadata
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  versionResponse
+// @Router       /version [get]
+func versionHandler(serviceName, serviceVersion string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, versionResponse{Service: serviceName, Version: serviceVersion})
+	}
+}
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -37,17 +94,19 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	db, err := sqlx.Connect("postgres", cfg.DatabaseURL)
-	if err != nil {
-		logger.Fatal("failed to connect to database", zap.Error(err))
-	}
+	db := db.New(*cfg, logger)
 	defer db.Close()
+
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(25)
 	db.SetConnMaxLifetime(time.Hour)
 
 	ctx := context.Background()
-	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: cfg.FirebaseProjectID})
+	var firebaseOptions []option.ClientOption
+	if cfg.FirebaseAPIKey != "" {
+		firebaseOptions = append(firebaseOptions, option.WithAPIKey(cfg.FirebaseAPIKey))
+	}
+	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: cfg.FirebaseProjectID}, firebaseOptions...)
 	if err != nil {
 		logger.Fatal("failed to create firebase app", zap.Error(err))
 	}
@@ -70,16 +129,9 @@ func main() {
 	router.Use(gin.Recovery())
 	router.Use(middleware.Logger(logger))
 
-	router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-
-	router.GET("/version", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"service": cfg.ServiceName,
-			"version": cfg.ServiceVersion,
-		})
-	})
+	router.GET("/health", healthHandler)
+	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
+	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
 	userHandler := handler.NewUserHandler(userService, logger)
 	trackHandler := handler.NewTrackHandler(trackService, logger)
