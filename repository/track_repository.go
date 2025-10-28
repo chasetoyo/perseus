@@ -64,7 +64,7 @@ func (r *trackRepository) Create(ctx context.Context, input model.CreateTrackInp
 		input.TrackType,
 		nullableJSON(input.Bounds),
 		nullableJSON(input.Center),
-		pq.Array(input.Types),
+		input.Types,
 	).StructScan(&track); err != nil {
 		r.log.Error("failed to create track", zap.Error(err))
 		return nil, err
@@ -120,7 +120,7 @@ func (r *trackRepository) Update(ctx context.Context, id string, input model.Upd
 	}
 	if input.Types != nil {
 		setClauses = append(setClauses, fmt.Sprintf("types = $%d", idx))
-		args = append(args, pq.Array(input.Types))
+		args = append(args, input.Types)
 		idx++
 	}
 
@@ -128,7 +128,7 @@ func (r *trackRepository) Update(ctx context.Context, id string, input model.Upd
 		return nil, model.ErrBadRequest
 	}
 
-	setClauses = append(setClauses, fmt.Sprintf("updated_at = NOW()"))
+	setClauses = append(setClauses, "updated_at = NOW()")
 
 	query := fmt.Sprintf(`
 		UPDATE tracks
@@ -215,16 +215,6 @@ func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryPara
 	if filters.Country != nil && *filters.Country != "" {
 		queryBuilder.WriteString(fmt.Sprintf(" AND country = $%d", idx))
 		args = append(args, *filters.Country)
-		idx++
-	}
-	if filters.State != nil && *filters.State != "" {
-		queryBuilder.WriteString(fmt.Sprintf(" AND bounds->>'state' = $%d", idx))
-		args = append(args, *filters.State)
-		idx++
-	}
-	if filters.City != nil && *filters.City != "" {
-		queryBuilder.WriteString(fmt.Sprintf(" AND bounds->>'city' = $%d", idx))
-		args = append(args, *filters.City)
 		idx++
 	}
 	if filters.TrackType != nil && *filters.TrackType != "" {
