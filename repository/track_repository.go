@@ -21,6 +21,7 @@ type TrackRepository interface {
 	Delete(ctx context.Context, id string) error
 	GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error)
 	List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error)
+	GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error)
 	CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
@@ -256,6 +257,24 @@ func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryPara
 	}
 
 	return tracks, nil
+}
+
+func (r *trackRepository) GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error) {
+	query := `
+		SELECT id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
+		       length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_at, updated_at
+		FROM track_configs
+		WHERE track_id = $1 AND deleted = false
+		ORDER BY created_at ASC
+	`
+
+	configs := make([]model.TrackConfig, 0)
+	if err := r.db.SelectContext(ctx, &configs, query, trackID); err != nil {
+		r.log.Error("failed to retrieve track configs", zap.Error(err))
+		return nil, err
+	}
+
+	return configs, nil
 }
 
 func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {

@@ -16,6 +16,7 @@ type TrackService interface {
 	DeleteTrack(ctx context.Context, id string) error
 	GetTrack(ctx context.Context, id string) (*model.TrackWithConfigs, error)
 	ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error)
+	GetTrackConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error)
 	CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateTrackConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteTrackConfig(ctx context.Context, trackID, configID string) error
@@ -78,6 +79,10 @@ func (s *trackService) GetTrack(ctx context.Context, id string) (*model.TrackWit
 
 func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error) {
 	return s.repo.List(ctx, filters)
+}
+
+func (s *trackService) GetTrackConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error) {
+	return s.repo.GetConfigs(ctx, trackID)
 }
 
 func (s *trackService) CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {

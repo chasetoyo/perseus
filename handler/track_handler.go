@@ -28,6 +28,7 @@ func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gi
 	router.POST("/tracks", authMiddleware, h.createTrack)
 	router.PUT("/tracks/:trackID", authMiddleware, h.updateTrack)
 	router.DELETE("/tracks/:trackID", authMiddleware, h.deleteTrack)
+	router.GET("/tracks/:trackID/configs", authMiddleware, h.getTrackConfigs)
 	router.POST("/tracks/:trackID/configs", authMiddleware, h.createTrackConfig)
 	router.PUT("/tracks/:trackID/configs/:configID", authMiddleware, h.updateTrackConfig)
 	router.DELETE("/tracks/:trackID/configs/:configID", authMiddleware, h.deleteTrackConfig)
@@ -37,6 +38,7 @@ func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gi
 // @Summary      Retrieve a track with configurations
 // @Description  Returns a track and all associated configurations
 // @Tags         Tracks
+// @Security     FirebaseAuth
 // @Produce      json
 // @Param        trackID  path      string  true  "Track ID"
 // @Success      200      {object}  model.TrackWithConfigs
@@ -68,9 +70,9 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 // @Summary      List tracks
 // @Description  Retrieves tracks with optional filters and pagination
 // @Tags         Tracks
+// @Security     FirebaseAuth
 // @Produce      json
 // @Param        country    query     string  false  "Country"
-// @Param        state      query     string  false  "State"
 // @Param        track_type query     string  false  "Track type"
 // @Param        limit      query     int     false  "Limit"  minimum(1) maximum(100)
 // @Param        offset     query     int     false  "Offset" minimum(0)
@@ -206,6 +208,37 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// GetTrackConfigs godoc
+// @Summary      Get track configurations
+// @Description  Retrieves all configurations for a given track
+// @Tags         TrackConfigs
+// @Security     FirebaseAuth
+// @Param        trackID  path     string  true  "Track ID"
+// @Success      200      {object}  []model.TrackConfig
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      404      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /tracks/{trackID}/configs [get]
+func (h *TrackHandler) getTrackConfigs(c *gin.Context) {
+	trackID := c.Param("trackID")
+
+	configs, err := h.service.GetTrackConfigs(c.Request.Context(), trackID)
+	if err != nil {
+		switch err {
+		case model.ErrBadRequest:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		case model.ErrNotFound:
+			c.JSON(http.StatusNotFound, gin.H{"error": "track not found"})
+		default:
+			h.log.Error("failed to get track configs", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, configs)
 }
 
 // CreateTrackConfig godoc
