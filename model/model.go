@@ -10,10 +10,6 @@ import (
 	"github.com/lib/pq"
 )
 
-// JSONRaw is a helper type to document JSON columns in Swagger.
-// swagger:strfmt json
-type JSONRaw json.RawMessage
-
 // Common errors used across repository, service, and handler layers.
 var (
 	ErrNotFound   = errors.New("resource not found")
@@ -90,39 +86,39 @@ type CreateUserInput struct {
 
 // Track represents the tracks table.
 type Track struct {
-	ID        uuid.UUID     `db:"id" json:"id"`
-	Name      string        `db:"name" json:"name"`
-	LengthM   *int          `db:"length_m" json:"length_m,omitempty"`
-	AltitudeM *int          `db:"altitude_m" json:"altitude_m,omitempty"`
-	Country   *string       `db:"country" json:"country,omitempty"`
-	Official  bool          `db:"official" json:"official"`
-	TrackType *TrackType    `db:"track_type" json:"track_type,omitempty"`
-	Bounds    JSONRaw       `db:"bounds" json:"bounds,omitempty" swaggertype:"object"`
-	Center    JSONRaw       `db:"center" json:"center,omitempty" swaggertype:"object"`
-	Types     TrackTypeList `db:"types" json:"types,omitempty"`
-	CreatedAt time.Time     `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time     `db:"updated_at" json:"updated_at"`
+	ID        uuid.UUID        `db:"id" json:"id"`
+	Name      string           `db:"name" json:"name"`
+	LengthM   *int             `db:"length_m" json:"length_m,omitempty"`
+	AltitudeM *int             `db:"altitude_m" json:"altitude_m,omitempty"`
+	Country   *string          `db:"country" json:"country,omitempty"`
+	Official  bool             `db:"official" json:"official"`
+	TrackType *TrackType       `db:"track_type" json:"track_type,omitempty"`
+	Bounds    *json.RawMessage `db:"bounds" json:"bounds,omitempty" swaggertype:"object"`
+	Center    *json.RawMessage `db:"center" json:"center,omitempty" swaggertype:"object"`
+	Types     TrackTypeList    `db:"types" json:"types,omitempty"`
+	CreatedAt time.Time        `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time        `db:"updated_at" json:"updated_at"`
 }
 
 // TrackConfig represents the track_configs table.
 type TrackConfig struct {
-	ID                    uuid.UUID `db:"id" json:"id"`
-	TrackID               uuid.UUID `db:"track_id" json:"track_id"`
-	Name                  string    `db:"name" json:"name"`
-	IsDefault             bool      `db:"is_default" json:"is_default"`
-	Official              bool      `db:"official" json:"official"`
-	Deleted               bool      `db:"deleted" json:"deleted"`
-	BridgeToGate          bool      `db:"bridge_to_gate" json:"bridge_to_gate"`
-	HillClimb             bool      `db:"hill_climb" json:"hill_climb"`
-	HillClimbWithoutStart bool      `db:"hill_climb_without_start" json:"hill_climb_without_start"`
-	LengthM               *float32  `db:"length_m" json:"length_m,omitempty"`
-	StartLine             JSONRaw   `db:"start_line" json:"start_line,omitempty" swaggertype:"object"`
-	SplitLines            JSONRaw   `db:"split_lines" json:"split_lines,omitempty" swaggertype:"object"`
-	FinishLine            JSONRaw   `db:"finish_line" json:"finish_line,omitempty" swaggertype:"object"`
-	Corners               JSONRaw   `db:"corners" json:"corners,omitempty" swaggertype:"object"`
-	SampleDrivingLine     JSONRaw   `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
-	CreatedAt             time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt             time.Time `db:"updated_at" json:"updated_at"`
+	ID                    uuid.UUID        `db:"id" json:"id"`
+	TrackID               uuid.UUID        `db:"track_id" json:"track_id"`
+	Name                  string           `db:"name" json:"name"`
+	IsDefault             bool             `db:"is_default" json:"is_default"`
+	Official              bool             `db:"official" json:"official"`
+	Deleted               bool             `db:"deleted" json:"deleted"`
+	BridgeToGate          bool             `db:"bridge_to_gate" json:"bridge_to_gate"`
+	HillClimb             bool             `db:"hill_climb" json:"hill_climb"`
+	HillClimbWithoutStart bool             `db:"hill_climb_without_start" json:"hill_climb_without_start"`
+	LengthM               *float32         `db:"length_m" json:"length_m,omitempty"`
+	StartLine             *json.RawMessage `db:"start_line" json:"start_line,omitempty" swaggertype:"object"`
+	SplitLines            *json.RawMessage `db:"split_lines" json:"split_lines,omitempty" swaggertype:"object"`
+	FinishLine            *json.RawMessage `db:"finish_line" json:"finish_line,omitempty" swaggertype:"object"`
+	Corners               *json.RawMessage `db:"corners" json:"corners,omitempty" swaggertype:"object"`
+	SampleDrivingLine     *json.RawMessage `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
+	CreatedAt             time.Time        `db:"created_at" json:"created_at"`
+	UpdatedAt             time.Time        `db:"updated_at" json:"updated_at"`
 }
 
 // TrackWithConfigs is an aggregate of track and its configurations.
@@ -140,67 +136,66 @@ type TrackListResponse struct {
 
 // CreateTrackInput represents the payload to create a track.
 type CreateTrackInput struct {
-	Name      string        `json:"name" binding:"required"`
-	LengthM   *int          `json:"length_m"`
-	AltitudeM *int          `json:"altitude_m"`
-	Country   *string       `json:"country"`
-	Official  *bool         `json:"official"`
-	TrackType *TrackType    `json:"track_type"`
-	Bounds    JSONRaw       `json:"bounds" swaggertype:"object"`
-	Center    JSONRaw       `json:"center" swaggertype:"object"`
-	Types     TrackTypeList `json:"types"`
+	Name      string           `json:"name" binding:"required"`
+	LengthM   *int             `json:"length_m"`
+	AltitudeM *int             `json:"altitude_m"`
+	Country   *string          `json:"country"`
+	Official  *bool            `json:"official"`
+	TrackType *TrackType       `json:"track_type"`
+	Bounds    *json.RawMessage `json:"bounds" swaggertype:"object"`
+	Center    *json.RawMessage `json:"center" swaggertype:"object"`
+	Types     TrackTypeList    `json:"types"`
 }
 
 // UpdateTrackInput represents partial update payload.
 type UpdateTrackInput struct {
-	Name      *string       `json:"name"`
-	LengthM   *int          `json:"length_m"`
-	AltitudeM *int          `json:"altitude_m"`
-	Country   *string       `json:"country"`
-	Official  *bool         `json:"official"`
-	TrackType *TrackType    `json:"track_type"`
-	Bounds    *JSONRaw      `json:"bounds" swaggertype:"object"`
-	Center    *JSONRaw      `json:"center" swaggertype:"object"`
-	Types     TrackTypeList `json:"types"`
+	Name      *string          `json:"name"`
+	LengthM   *int             `json:"length_m"`
+	AltitudeM *int             `json:"altitude_m"`
+	Country   *string          `json:"country"`
+	Official  *bool            `json:"official"`
+	TrackType *TrackType       `json:"track_type"`
+	Bounds    *json.RawMessage `json:"bounds" swaggertype:"object"`
+	Center    *json.RawMessage `json:"center" swaggertype:"object"`
+	Types     TrackTypeList    `json:"types"`
 }
 
 // CreateTrackConfigInput represents track config creation payload.
 type CreateTrackConfigInput struct {
-	Name                  string   `json:"name" binding:"required"`
-	IsDefault             *bool    `json:"is_default"`
-	Official              *bool    `json:"official"`
-	BridgeToGate          *bool    `json:"bridge_to_gate"`
-	HillClimb             *bool    `json:"hill_climb"`
-	HillClimbWithoutStart *bool    `json:"hill_climb_without_start"`
-	LengthM               *float32 `json:"length_m"`
-	StartLine             JSONRaw  `json:"start_line" swaggertype:"object"`
-	SplitLines            JSONRaw  `json:"split_lines" swaggertype:"object"`
-	FinishLine            JSONRaw  `json:"finish_line" swaggertype:"object"`
-	Corners               JSONRaw  `json:"corners" swaggertype:"object"`
-	SampleDrivingLine     JSONRaw  `json:"sample_driving_line" swaggertype:"object"`
+	Name                  string           `json:"name" binding:"required"`
+	IsDefault             *bool            `json:"is_default"`
+	Official              *bool            `json:"official"`
+	BridgeToGate          *bool            `json:"bridge_to_gate"`
+	HillClimb             *bool            `json:"hill_climb"`
+	HillClimbWithoutStart *bool            `json:"hill_climb_without_start"`
+	LengthM               *float32         `json:"length_m"`
+	StartLine             *json.RawMessage `json:"start_line" swaggertype:"object"`
+	SplitLines            *json.RawMessage `json:"split_lines" swaggertype:"object"`
+	FinishLine            *json.RawMessage `json:"finish_line" swaggertype:"object"`
+	Corners               *json.RawMessage `json:"corners" swaggertype:"object"`
+	SampleDrivingLine     *json.RawMessage `json:"sample_driving_line" swaggertype:"object"`
 }
 
 // UpdateTrackConfigInput represents partial update for a track config.
 type UpdateTrackConfigInput struct {
-	Name                  *string  `json:"name"`
-	IsDefault             *bool    `json:"is_default"`
-	Official              *bool    `json:"official"`
-	Deleted               *bool    `json:"deleted"`
-	BridgeToGate          *bool    `json:"bridge_to_gate"`
-	HillClimb             *bool    `json:"hill_climb"`
-	HillClimbWithoutStart *bool    `json:"hill_climb_without_start"`
-	LengthM               *float32 `json:"length_m"`
-	StartLine             *JSONRaw `json:"start_line" swaggertype:"object"`
-	SplitLines            *JSONRaw `json:"split_lines" swaggertype:"object"`
-	FinishLine            *JSONRaw `json:"finish_line" swaggertype:"object"`
-	Corners               *JSONRaw `json:"corners" swaggertype:"object"`
-	SampleDrivingLine     *JSONRaw `json:"sample_driving_line" swaggertype:"object"`
+	Name                  *string          `json:"name"`
+	IsDefault             *bool            `json:"is_default"`
+	Official              *bool            `json:"official"`
+	Deleted               *bool            `json:"deleted"`
+	BridgeToGate          *bool            `json:"bridge_to_gate"`
+	HillClimb             *bool            `json:"hill_climb"`
+	HillClimbWithoutStart *bool            `json:"hill_climb_without_start"`
+	LengthM               *float32         `json:"length_m"`
+	StartLine             *json.RawMessage `json:"start_line" swaggertype:"object"`
+	SplitLines            *json.RawMessage `json:"split_lines" swaggertype:"object"`
+	FinishLine            *json.RawMessage `json:"finish_line" swaggertype:"object"`
+	Corners               *json.RawMessage `json:"corners" swaggertype:"object"`
+	SampleDrivingLine     *json.RawMessage `json:"sample_driving_line" swaggertype:"object"`
 }
 
 // TrackQueryParams represents filters for listing tracks.
 type TrackQueryParams struct {
 	Country   *string    `form:"country"`
-	State     *string    `form:"state"`
 	TrackType *TrackType `form:"track_type"`
 	Limit     int        `form:"limit"`
 	Offset    int        `form:"offset"`
