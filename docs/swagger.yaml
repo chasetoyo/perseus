@@ -1,0 +1,688 @@
+basePath: /
+definitions:
+  main.healthResponse:
+    properties:
+      status:
+        type: string
+    type: object
+  main.versionResponse:
+    properties:
+      service:
+        type: string
+      version:
+        type: string
+    type: object
+  model.CreateTrackConfigInput:
+    properties:
+      bridge_to_gate:
+        type: boolean
+      corners:
+        type: object
+      finish_line:
+        type: object
+      hill_climb:
+        type: boolean
+      hill_climb_without_start:
+        type: boolean
+      is_default:
+        type: boolean
+      length_m:
+        type: number
+      name:
+        type: string
+      official:
+        type: boolean
+      sample_driving_line:
+        type: object
+      split_lines:
+        type: object
+      start_line:
+        type: object
+    required:
+    - name
+    type: object
+  model.CreateTrackInput:
+    properties:
+      altitude_m:
+        type: integer
+      bounds:
+        type: object
+      center:
+        type: object
+      country:
+        type: string
+      length_m:
+        type: integer
+      name:
+        type: string
+      official:
+        type: boolean
+      track_type:
+        $ref: '#/definitions/model.TrackType'
+      types:
+        items:
+          $ref: '#/definitions/model.TrackType'
+        type: array
+    required:
+    - name
+    type: object
+  model.CreateUserInput:
+    properties:
+      birthday:
+        type: string
+      firebase_auth_id:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      last_name:
+        type: string
+      weight_kg:
+        type: number
+    required:
+    - firebase_auth_id
+    - first_name
+    - last_name
+    type: object
+  model.ErrorResponse:
+    properties:
+      error:
+        type: string
+    type: object
+  model.Track:
+    properties:
+      altitude_m:
+        type: integer
+      bounds:
+        type: object
+      center:
+        type: object
+      country:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      length_m:
+        type: integer
+      name:
+        type: string
+      official:
+        type: boolean
+      track_type:
+        $ref: '#/definitions/model.TrackType'
+      types:
+        items:
+          $ref: '#/definitions/model.TrackType'
+        type: array
+      updated_at:
+        type: string
+    type: object
+  model.TrackConfig:
+    properties:
+      bridge_to_gate:
+        type: boolean
+      corners:
+        type: object
+      created_at:
+        type: string
+      deleted:
+        type: boolean
+      finish_line:
+        type: object
+      hill_climb:
+        type: boolean
+      hill_climb_without_start:
+        type: boolean
+      id:
+        type: string
+      is_default:
+        type: boolean
+      length_m:
+        type: number
+      name:
+        type: string
+      official:
+        type: boolean
+      sample_driving_line:
+        type: object
+      split_lines:
+        type: object
+      start_line:
+        type: object
+      track_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  model.TrackListResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      tracks:
+        items:
+          $ref: '#/definitions/model.Track'
+        type: array
+    type: object
+  model.TrackType:
+    enum:
+    - car
+    - kart
+    - rc
+    type: string
+    x-enum-varnames:
+    - TrackTypeCar
+    - TrackTypeKart
+    - TrackTypeRC
+  model.TrackWithConfigs:
+    properties:
+      configs:
+        items:
+          $ref: '#/definitions/model.TrackConfig'
+        type: array
+      track:
+        $ref: '#/definitions/model.Track'
+    type: object
+  model.UpdateTrackConfigInput:
+    properties:
+      bridge_to_gate:
+        type: boolean
+      corners:
+        type: object
+      deleted:
+        type: boolean
+      finish_line:
+        type: object
+      hill_climb:
+        type: boolean
+      hill_climb_without_start:
+        type: boolean
+      is_default:
+        type: boolean
+      length_m:
+        type: number
+      name:
+        type: string
+      official:
+        type: boolean
+      sample_driving_line:
+        type: object
+      split_lines:
+        type: object
+      start_line:
+        type: object
+    type: object
+  model.UpdateTrackInput:
+    properties:
+      altitude_m:
+        type: integer
+      bounds:
+        type: object
+      center:
+        type: object
+      country:
+        type: string
+      length_m:
+        type: integer
+      name:
+        type: string
+      official:
+        type: boolean
+      track_type:
+        $ref: '#/definitions/model.TrackType'
+      types:
+        items:
+          $ref: '#/definitions/model.TrackType'
+        type: array
+    type: object
+  model.User:
+    properties:
+      birthday:
+        type: string
+      created_at:
+        type: string
+      firebase_auth_id:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      id:
+        type: string
+      last_name:
+        type: string
+      updated_at:
+        type: string
+      weight_kg:
+        type: number
+    type: object
+host: localhost:8080
+info:
+  contact:
+    email: engineering@perseus.io
+    name: Perseus Engineering Team
+  description: APIs for managing race tracks, configurations, and user linking.
+  license:
+    name: Apache 2.0
+    url: http://www.apache.org/licenses/LICENSE-2.0.html
+  termsOfService: https://github.com/ChaseToyofuku/perseus2
+  title: Perseus Track Manager API
+  version: "1.0"
+paths:
+  /health:
+    get:
+      description: Returns a simple status to indicate the service is up
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.healthResponse'
+      summary: Service health check
+      tags:
+      - Diagnostics
+  /tracks:
+    get:
+      description: Retrieves tracks with optional filters and pagination
+      parameters:
+      - description: Country
+        in: query
+        name: country
+        type: string
+      - description: Track type
+        in: query
+        name: track_type
+        type: string
+      - description: Limit
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        minimum: 0
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TrackListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: List tracks
+      tags:
+      - Tracks
+    post:
+      consumes:
+      - application/json
+      description: Creates a track resource
+      parameters:
+      - description: Track payload
+        in: body
+        name: track
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateTrackInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Track'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Create a new track
+      tags:
+      - Tracks
+  /tracks/{trackID}:
+    delete:
+      description: Deletes a track and associated configurations
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Delete a track
+      tags:
+      - Tracks
+    get:
+      description: Returns a track and all associated configurations
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TrackWithConfigs'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Retrieve a track with configurations
+      tags:
+      - Tracks
+    put:
+      consumes:
+      - application/json
+      description: Partially updates a track resource
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      - description: Track update payload
+        in: body
+        name: track
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateTrackInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Track'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Update a track
+      tags:
+      - Tracks
+  /tracks/{trackID}/configs:
+    get:
+      description: Retrieves all configurations for a given track
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.TrackConfig'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Get track configurations
+      tags:
+      - TrackConfigs
+    post:
+      consumes:
+      - application/json
+      description: Creates a configuration for a given track
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      - description: Track configuration payload
+        in: body
+        name: config
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateTrackConfigInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.TrackConfig'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Create a track configuration
+      tags:
+      - TrackConfigs
+  /tracks/{trackID}/configs/{configID}:
+    delete:
+      description: Removes a configuration from a track
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      - description: Configuration ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Delete a track configuration
+      tags:
+      - TrackConfigs
+    put:
+      consumes:
+      - application/json
+      description: Partially updates a configuration for a track
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      - description: Configuration ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      - description: Track configuration update payload
+        in: body
+        name: config
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateTrackConfigInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TrackConfig'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Update a track configuration
+      tags:
+      - TrackConfigs
+  /users:
+    post:
+      consumes:
+      - application/json
+      description: Verifies Firebase token and creates a local user record
+      parameters:
+      - description: User payload
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateUserInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.User'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Create or link a user
+      tags:
+      - Users
+  /version:
+    get:
+      description: Returns the service name and version metadata
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.versionResponse'
+      summary: Service version
+      tags:
+      - Diagnostics
+schemes:
+- http
+- https
+securityDefinitions:
+  FirebaseAuth:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
