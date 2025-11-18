@@ -102,11 +102,8 @@ func main() {
 	db.SetConnMaxLifetime(time.Hour)
 
 	ctx := context.Background()
-	var firebaseOptions []option.ClientOption
-	if cfg.FirebaseAPIKey != "" {
-		firebaseOptions = append(firebaseOptions, option.WithAPIKey(cfg.FirebaseAPIKey))
-	}
-	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: cfg.FirebaseProjectID}, firebaseOptions...)
+	opt := option.WithCredentialsFile(cfg.FirebaseServiceAccount)
+	app, err := firebase.NewApp(ctx, nil, opt)
 	if err != nil {
 		logger.Fatal("failed to create firebase app", zap.Error(err))
 	}
@@ -121,6 +118,10 @@ func main() {
 
 	userService := service.NewUserService(userRepo, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
+	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, logger)
+	if err != nil {
+		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
+	}
 
 	authenticator := middleware.NewAuthenticator(authClient, logger)
 	authMiddleware := authenticator.Middleware()
@@ -135,9 +136,11 @@ func main() {
 
 	userHandler := handler.NewUserHandler(userService, logger)
 	trackHandler := handler.NewTrackHandler(trackService, logger)
+	mqttHandler := handler.NewMQTTHandler(mqttService, logger)
 
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,

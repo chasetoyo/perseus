@@ -3,6 +3,7 @@
 
 # Binaries
 /perseus
+/bin
 
 # IDE specific files
 .idea/
@@ -29,3 +30,8 @@ Thumbs.db
 
 # Logs
 *.log
+
+# EMQX
+emqx/data
+emqx/log
+emqx/certs

@@ -134,6 +134,13 @@ type TrackListResponse struct {
 	Offset int     `json:"offset"`
 }
 
+// CustomTokenExchangeResponse contains issued MQTT authentication tokens.
+type CustomTokenExchangeResponse struct {
+	LocalID   string `json:"localId"`
+	IDToken   string `json:"idToken"`
+	ExpiresIn string `json:"expiresIn"`
+}
+
 // CreateTrackInput represents the payload to create a track.
 type CreateTrackInput struct {
 	Name      string           `json:"name" binding:"required"`

@@ -87,6 +87,15 @@ definitions:
     - first_name
     - last_name
     type: object
+  model.CustomTokenExchangeResponse:
+    properties:
+      expiresIn:
+        type: string
+      idToken:
+        type: string
+      localId:
+        type: string
+    type: object
   model.ErrorResponse:
     properties:
       error:
@@ -289,6 +298,33 @@ paths:
       summary: Service health check
       tags:
       - Diagnostics
+  /mqtt/credentials:
+    get:
+      description: Creates an MQTT-specific Firebase user and returns credentials
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.CustomTokenExchangeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - FirebaseAuth: []
+      summary: Generate MQTT credentials
+      tags:
+      - MQTT
   /tracks:
     get:
       description: Retrieves tracks with optional filters and pagination
