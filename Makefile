@@ -24,6 +24,11 @@ BUILD_FLAGS = -ldflags="$(LDFLAGS)" -v
 
 .PHONY: all build clean test run docker-build docker-run docker-stop migrate-up migrate-down import-data deps
 
+# Swagger
+swagger:
+	@echo "Generating Swagger documentation..."
+	swag init
+
 # Clean build files
 clean:
 	@echo "Cleaning..."
@@ -31,7 +36,7 @@ clean:
 	@if exist $(BINARY_DIR) (rd /s /q $(BINARY_DIR))
 
 # Build the application
-build: clean
+build: clean swagger
 	@echo "Building $(BINARY_NAME)..."
 	@mkdir $(BINARY_DIR)
 	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)
@@ -75,11 +80,6 @@ docker-logs:
 import-data:
 	@echo "Importing track data..."
 	$(GOCMD) run db/import_track_data.go
-
-# Swagger
-swagger:
-	@echo "Generating Swagger documentation..."
-	swag init
 
 # Help
 help:
