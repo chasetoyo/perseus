@@ -31,3 +31,26 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  emqx1:
+    image: emqx/emqx-enterprise:6.0.1
+    hostname: node1.emqx.comcat 
+    environment:
+      - EMQX_NODE_NAME=emqx@node1.emqx.com
+      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+    ports:
+      - 1883:1883
+      - 8083:8083
+      - 8084:8084
+      - 8883:8883
+      - 18083:18083
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 5s
+      timeout: 25s
+      retries: 5
+    volumes:
+      # Data/configuration files
+      - "./emqx/data:/opt/emqx/data"
+      # Log files
+      - "./emqx/log:/opt/emqx/log"
+    restart: always
