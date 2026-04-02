@@ -1,4 +1,3 @@
-basePath: /
 definitions:
   dto.CarResponse:
     properties:
@@ -536,17 +535,10 @@ definitions:
       user_id:
         type: string
     type: object
-host: localhost:8080
 info:
-  contact:
-    email: engineering@perseus.io
-    name: Perseus Engineering Team
-  description: APIs for managing race tracks, configurations, and user linking.
-  license:
-    name: Apache 2.0
-    url: http://www.apache.org/licenses/LICENSE-2.0.html
-  termsOfService: https://github.com/ChaseToyofuku/perseus2
-  title: Perseus Track Manager API
+  contact: {}
+  description: Perseus API for RaceLine — track and session management
+  title: Perseus API
   version: "1.0"
 paths:
   /api/v1/cars:
@@ -1539,11 +1531,9 @@ paths:
       summary: Service version
       tags:
       - Diagnostics
-schemes:
-- http
-- https
 securityDefinitions:
-  FirebaseAuth:
+  BearerAuth:
+    description: Firebase ID token prefixed with "Bearer ".
     in: header
     name: Authorization
     type: apiKey

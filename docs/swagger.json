@@ -1,25 +1,11 @@
 {
-    "schemes": [
-        "http",
-        "https"
-    ],
     "swagger": "2.0",
     "info": {
-        "description": "APIs for managing race tracks, configurations, and user linking.",
-        "title": "Perseus Track Manager API",
-        "termsOfService": "https://github.com/ChaseToyofuku/perseus2",
-        "contact": {
-            "name": "Perseus Engineering Team",
-            "email": "engineering@perseus.io"
-        },
-        "license": {
-            "name": "Apache 2.0",
-            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
-        },
+        "description": "Perseus API for RaceLine — track and session management",
+        "title": "Perseus API",
+        "contact": {},
         "version": "1.0"
     },
-    "host": "localhost:8080",
-    "basePath": "/",
     "paths": {
         "/api/v1/cars": {
             "get": {
@@ -2426,7 +2412,8 @@
         }
     },
     "securityDefinitions": {
-        "FirebaseAuth": {
+        "BearerAuth": {
+            "description": "Firebase ID token prefixed with \"Bearer \".",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

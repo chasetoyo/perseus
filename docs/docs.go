@@ -9,15 +9,7 @@ const docTemplate = `{
     "info": {
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
-        "termsOfService": "https://github.com/ChaseToyofuku/perseus2",
-        "contact": {
-            "name": "Perseus Engineering Team",
-            "email": "engineering@perseus.io"
-        },
-        "license": {
-            "name": "Apache 2.0",
-            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
-        },
+        "contact": {},
         "version": "{{.Version}}"
     },
     "host": "{{.Host}}",
@@ -2428,7 +2420,8 @@ const docTemplate = `{
         }
     },
     "securityDefinitions": {
-        "FirebaseAuth": {
+        "BearerAuth": {
+            "description": "Firebase ID token prefixed with \"Bearer \".",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
@@ -2439,11 +2432,11 @@ const docTemplate = `{
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
-	Host:             "localhost:8080",
-	BasePath:         "/",
-	Schemes:          []string{"http", "https"},
-	Title:            "Perseus Track Manager API",
-	Description:      "APIs for managing race tracks, configurations, and user linking.",
+	Host:             "",
+	BasePath:         "",
+	Schemes:          []string{},
+	Title:            "Perseus API",
+	Description:      "Perseus API for RaceLine — track and session management",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
