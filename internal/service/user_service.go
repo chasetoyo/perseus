@@ -53,6 +53,20 @@ func (s *UserService) GetUserByID(ctx context.Context, id string) (*models.User,
 	return user, nil
 }
 
+// UpsertByFirebaseUID finds or creates a user for the given Firebase UID, updating last_login_at each time.
+func (s *UserService) UpsertByFirebaseUID(ctx context.Context, firebaseUID, email string) (*models.User, error) {
+	if firebaseUID == "" || email == "" {
+		return nil, ErrInvalidInput
+	}
+
+	user, err := s.repo.UpsertByFirebaseUID(ctx, firebaseUID, email)
+	if err != nil {
+		return nil, s.handleError(err, "upsert by firebase uid")
+	}
+
+	return user, nil
+}
+
 // GetUserByEmail retrieves a user by their email
 func (s *UserService) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))

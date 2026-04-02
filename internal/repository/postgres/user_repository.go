@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"perseus/internal/models"
@@ -138,6 +139,45 @@ func (r *postgresRepository) CreateOrUpdateProfile(ctx context.Context, profile 
 	}
 
 	return r.handleError(err, "create or update profile")
+}
+
+// UpsertByFirebaseUID looks up a user by their Firebase UID, creating one if none exists,
+// and updates last_login_at on every call.
+func (r *postgresRepository) UpsertByFirebaseUID(ctx context.Context, firebaseUID, email string) (*models.User, error) {
+	ctx, cancel := r.withTimeout(ctx)
+	defer cancel()
+
+	var user models.User
+	err := r.db.WithContext(ctx).
+		Where("firebase_uid = ?", firebaseUID).
+		First(&user).Error
+
+	switch err {
+	case nil:
+		// User exists — refresh last login timestamp.
+		if updateErr := r.db.WithContext(ctx).Model(&user).
+			Update("last_login_at", time.Now()).Error; updateErr != nil {
+			r.logger.Warnf("UpsertByFirebaseUID: update last_login_at: %v", updateErr)
+		}
+	case gorm.ErrRecordNotFound:
+		// New user — derive a unique username from the email local-part.
+		username := strings.Split(email, "@")[0]
+		user = models.User{
+			FirebaseUID: &firebaseUID,
+			Email:       strings.ToLower(email),
+			Username:    username,
+			IsActive:    true,
+			Role:        models.RoleUser,
+			LastLoginAt: time.Now(),
+		}
+		if createErr := r.db.WithContext(ctx).Create(&user).Error; createErr != nil {
+			return nil, r.handleError(createErr, "upsert by firebase uid")
+		}
+	default:
+		return nil, r.handleError(err, "upsert by firebase uid")
+	}
+
+	return &user, nil
 }
 
 // GetProfileByUserID retrieves a profile by user ID

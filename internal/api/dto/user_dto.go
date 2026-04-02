@@ -1,27 +1,10 @@
 package dto
 
 import (
-	"fmt"
-	"strings"
+	"perseus/internal/models"
 
 	"github.com/go-playground/validator/v10"
-	"perseus/internal/models"
 )
-
-// RegisterRequest represents the request body for user registration
-type RegisterRequest struct {
-	Email     string `json:"email" validate:"required,email"`
-	Username  string `json:"username" validate:"required,min=3,max=50,alphanum"`
-	Password  string `json:"password" validate:"required,min=8"`
-	FirstName string `json:"first_name" validate:"omitempty,max=100"`
-	LastName  string `json:"last_name" validate:"omitempty,max=100"`
-}
-
-// LoginRequest represents the request body for user login
-type LoginRequest struct {
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required"`
-}
 
 // UpdateProfileRequest represents the request body for updating a user profile
 type UpdateProfileRequest struct {
@@ -36,54 +19,16 @@ type UpdateProfileRequest struct {
 	PostalCode  string `json:"postal_code"`
 }
 
-// ChangePasswordRequest represents the request body for changing a user's password
-type ChangePasswordRequest struct {
-	CurrentPassword string `json:"current_password" validate:"required"`
-	NewPassword     string `json:"new_password" validate:"required,min=8,nefield=CurrentPassword"`
-}
-
-// Validate validates the RegisterRequest
-func (r *RegisterRequest) Validate() error {
-	validate := validator.New()
-	r.Email = strings.TrimSpace(strings.ToLower(r.Email))
-	r.Username = strings.TrimSpace(r.Username)
-	return validate.Struct(r)
-}
-
-// Validate validates the LoginRequest
-func (r *LoginRequest) Validate() error {
-	validate := validator.New()
-	r.Email = strings.TrimSpace(strings.ToLower(r.Email))
-	return validate.Struct(r)
-}
-
 // Validate validates the UpdateProfileRequest
 func (r *UpdateProfileRequest) Validate() error {
 	validate := validator.New()
 	return validate.Struct(r)
 }
 
-// Validate validates the ChangePasswordRequest
-func (r *ChangePasswordRequest) Validate() error {
-	validate := validator.New()
-	err := validate.Struct(r)
-	if err != nil {
-		return err
-	}
-
-	// Custom validation: new password must be different from current password
-	if r.NewPassword == r.CurrentPassword {
-		return fmt.Errorf("new password must be different from current password")
-	}
-
-	return nil
-}
-
 // CreateUserRequest represents the request body for creating a new user (admin only)
 type CreateUserRequest struct {
 	Username  string `json:"username" validate:"required,min=3,max=50,alphanum"`
 	Email     string `json:"email" validate:"required,email"`
-	Password  string `json:"password" validate:"required,min=8"`
 	FirstName string `json:"first_name" validate:"omitempty,max=100"`
 	LastName  string `json:"last_name" validate:"omitempty,max=100"`
 	Role      string `json:"role" validate:"required,oneof=user admin"`
@@ -106,13 +51,6 @@ type UserResponse struct {
 	FirstName string   `json:"first_name,omitempty"`
 	LastName  string   `json:"last_name,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
-}
-
-// AuthResponse represents the authentication response
-// containing the user data and JWT token
-type AuthResponse struct {
-	User  UserResponse `json:"user"`
-	Token string       `json:"token"`
 }
 
 // ToUserResponse converts a user model to a UserResponse DTO

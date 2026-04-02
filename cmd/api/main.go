@@ -3,55 +3,53 @@ package main
 import (
 	"log"
 
+	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
+
 	"perseus/internal/api"
 	"perseus/internal/config"
 	"perseus/internal/service"
+	firebasepkg "perseus/pkg/firebase"
 	"perseus/pkg/logger"
-
-	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
 )
 
 // @title           Perseus API
 // @version         1.0
-// @description     Perseus API for track and outline management
+// @description     Perseus API for RaceLine — track and session management
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description Type "Bearer" followed by a space and JWT token.
+// @description Firebase ID token prefixed with "Bearer ".
 func main() {
-	// Load environment variables
-	err := godotenv.Load("../../.env")
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	if err := godotenv.Load("../../.env"); err != nil {
+		log.Println("Warning: no .env file found, relying on environment variables")
 	}
 
-	// Initialize logger
 	log := logger.InitLogger()
 
-	// Load configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 
-	// Set Gin mode
 	if cfg.Environment == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
 		gin.SetMode(gin.DebugMode)
 	}
 
-	// Initialize services
 	services, err := service.NewService(cfg, log)
 	if err != nil {
 		log.Fatalf("Failed to initialize services: %v", err)
 	}
 
-	// Setup router
-	router := api.SetupRouter(cfg, services, log)
+	firebaseClient, err := firebasepkg.NewAuthClient(cfg)
+	if err != nil {
+		log.Fatalf("Failed to initialize Firebase auth client: %v", err)
+	}
 
-	// Start server
+	router := api.SetupRouter(cfg, services, firebaseClient, log)
+
 	log.Infof("Starting server on %s", cfg.ServerAddress)
 	if err := router.Run(cfg.ServerAddress); err != nil {
 		log.Fatalf("Failed to start server: %v", err)

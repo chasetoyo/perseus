@@ -3,15 +3,13 @@ package config
 import (
 	"os"
 	"time"
-
-	"github.com/joho/godotenv"
 )
 
 type Config struct {
 	Environment   string
 	ServerAddress string
 	DB            DBConfig
-	Keycloak      KeycloakConfig
+	Firebase      FirebaseConfig
 	JWT           JWTConfig
 }
 
@@ -27,14 +25,8 @@ type DBConfig struct {
 	ConnMaxLifetime time.Duration
 }
 
-type KeycloakConfig struct {
-	Realm          string
-	ClientID       string
-	ClientSecret   string
-	AdminUsername  string
-	AdminPassword  string
-	BaseURL        string
-	RealmPublicKey string
+type FirebaseConfig struct {
+	ServiceAccountPath string
 }
 
 type JWTConfig struct {
@@ -43,12 +35,6 @@ type JWTConfig struct {
 }
 
 func LoadConfig() (*Config, error) {
-	// Load environment variables from .env file
-	err := godotenv.Load("../../.env")
-	if err != nil {
-		return nil, err
-	}
-
 	return &Config{
 		Environment:   getEnv("ENV", "development"),
 		ServerAddress: getEnv("SERVER_ADDRESS", ":8080"),
@@ -63,14 +49,8 @@ func LoadConfig() (*Config, error) {
 			MaxOpenConns:    100,
 			ConnMaxLifetime: time.Hour,
 		},
-		Keycloak: KeycloakConfig{
-			Realm:          getEnv("KEYCLOAK_REALM", "perseus"),
-			ClientID:       getEnv("KEYCLOAK_CLIENT_ID", "perseus-api"),
-			ClientSecret:   getEnv("KEYCLOAK_CLIENT_SECRET", ""),
-			AdminUsername:  getEnv("KEYCLOAK_ADMIN_USERNAME", "admin"),
-			AdminPassword:  getEnv("KEYCLOAK_ADMIN_PASSWORD", ""),
-			BaseURL:        getEnv("KEYCLOAK_BASE_URL", "http://localhost:8081"),
-			RealmPublicKey: getEnv("KEYCLOAK_REALM_PUBLIC_KEY", ""),
+		Firebase: FirebaseConfig{
+			ServiceAccountPath: getEnv("FIREBASE_SERVICE_ACCOUNT", ""),
 		},
 		JWT: JWTConfig{
 			SecretKey:  getEnv("JWT_SECRET_KEY", "default-secret-key"),

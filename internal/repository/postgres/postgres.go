@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"perseus/internal/config"
-	"perseus/internal/models"
 	"perseus/internal/repository"
 	"perseus/pkg/logger"
 
@@ -120,78 +119,12 @@ func NewPostgresRepository(cfg *config.Config, log *logger.Logger) (repository.R
 	sqlDB.SetMaxOpenConns(cfg.DB.MaxOpenConns)
 	sqlDB.SetConnMaxLifetime(cfg.DB.ConnMaxLifetime)
 
-	// Enable UUID extension
-	err = db.Exec("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"").Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to create uuid extension: %w", err)
-	}
-
-	// Create custom types
-	err = db.Exec(`
-		DO $$
-		BEGIN
-			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_role') THEN
-				CREATE TYPE user_role AS ENUM ('admin', 'user');
-			END IF;
-			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'track_type') THEN
-				CREATE TYPE track_type AS ENUM ('road_course', 'oval', 'street', 'rally', 'drift');
-			END IF;
-			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'surface_type') THEN
-				CREATE TYPE surface_type AS ENUM ('asphalt', 'concrete', 'dirt', 'gravel');
-			END IF;
-			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'direction') THEN
-				CREATE TYPE direction AS ENUM ('clockwise', 'counter_clockwise');
-			END IF;
-		END
-		$$;
-	`).Error
-	if err != nil {
-		return nil, fmt.Errorf("failed to create custom types: %w", err)
-	}
-
-	// Auto migrate models
-	err = db.AutoMigrate(
-		&models.User{},
-		&models.Profile{},
-		&models.Car{},
-		&models.Track{},
-		&models.Outline{},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to migrate database: %w", err)
-	}
-
-	// Enable GIN index for JSONB columns
-	if err := enableGinIndexes(db); err != nil {
-		return nil, fmt.Errorf("failed to create GIN indexes: %w", err)
-	}
-
 	repo := &postgresRepository{
 		db:     db,
 		logger: log,
 	}
 
-	// Auto-migrate the schema
-	err = db.AutoMigrate(
-		&models.Car{},
-		&models.Track{},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to auto-migrate database: %w", err)
-	}
-
 	return repo, nil
-}
-
-// enableGinIndexes creates GIN indexes for JSONB columns
-func enableGinIndexes(db *gorm.DB) error {
-	// Add GIN indexes for JSONB columns
-	err := db.Exec(`
-		-- Create indexes for better JSONB query performance
-		CREATE INDEX IF NOT EXISTS idx_tracks_geojson ON tracks USING GIN (geojson jsonb_path_ops);
-	`).Error
-
-	return err
 }
 
 // Close closes the database connection

@@ -15,7 +15,7 @@ const (
 
 type User struct {
 	Base
-	KeycloakID  *string   `json:"keycloak_id,omitempty" gorm:"uniqueIndex;size:255"`
+	FirebaseUID *string   `json:"-" gorm:"uniqueIndex;size:255"`
 	Email       string    `json:"email" gorm:"uniqueIndex;not null"`
 	Username    string    `json:"username" gorm:"uniqueIndex;not null"`
 	FirstName   string    `json:"first_name"`

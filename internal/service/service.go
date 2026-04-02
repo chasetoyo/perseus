@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"perseus/internal/models"
-	"perseus/pkg/auth"
 )
 
 // Service defines the interface for business logic operations
@@ -12,14 +11,10 @@ type Service interface {
 	CreateUser(ctx context.Context, user *models.User) error
 	GetUserByID(ctx context.Context, id string) (*models.User, error)
 	GetUserByEmail(ctx context.Context, email string) (*models.User, error)
+	UpsertByFirebaseUID(ctx context.Context, firebaseUID, email string) (*models.User, error)
 	UpdateUser(ctx context.Context, user *models.User) error
 	DeleteUser(ctx context.Context, id string) error
 	ListUsers(ctx context.Context, page, limit int) ([]*models.User, error)
-
-	// Auth operations
-	Authenticate(ctx context.Context, email, password string) (*models.User, error)
-	GenerateToken(userID, role string) (string, error)
-	ValidateToken(tokenString string) (*auth.Claims, error)
 
 	// Profile operations
 	CreateOrUpdateProfile(ctx context.Context, profile *models.Profile) error
