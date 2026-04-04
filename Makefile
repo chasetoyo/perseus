@@ -71,7 +71,7 @@ run: build
 test:
 	@echo "Running tests..."
 	$(GOCLEAN) -testcache
-	$(GOTEST) -v -coverprofile=coverage.out ./test
+	$(GOTEST) -v -coverpkg=./... -coverprofile=integration_coverage.out ./...
 
 # Database migrations
 migrate-up:
