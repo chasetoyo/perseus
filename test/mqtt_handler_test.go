@@ -46,9 +46,10 @@ func TestMQTTCredentials_ValidToken_Returns200WithCredentials(t *testing.T) {
 
 	var resp model.CustomTokenExchangeResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	assert.NotEmpty(t, resp.LocalID)
-	assert.NotEmpty(t, resp.IDToken)
+	assert.NotEmpty(t, resp.UserID)
+	assert.NotEmpty(t, resp.AccessToken)
 	assert.NotEmpty(t, resp.ExpiresIn)
+	assert.NotEmpty(t, resp.TokenType)
 }
 
 func TestMQTTCredentials_Idempotent_SameUIDOnSecondCall(t *testing.T) {
@@ -68,5 +69,5 @@ func TestMQTTCredentials_Idempotent_SameUIDOnSecondCall(t *testing.T) {
 
 	first := doRequest()
 	second := doRequest()
-	assert.Equal(t, first.LocalID, second.LocalID, "MQTT UID must be stable across calls")
+	assert.Equal(t, first.UserID, second.UserID, "MQTT UID must be stable across calls")
 }

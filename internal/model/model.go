@@ -13,9 +13,9 @@ import (
 
 // Common errors used across repository, service, and handler layers.
 var (
-	ErrNotFound      = errors.New("resource not found")
-	ErrConflict      = errors.New("resource conflict")
-	ErrBadRequest    = errors.New("invalid request")
+	ErrNotFound       = errors.New("resource not found")
+	ErrConflict       = errors.New("resource conflict")
+	ErrBadRequest     = errors.New("invalid request")
 	ErrNotImplemented = errors.New("not implemented")
 )
 
@@ -180,9 +180,10 @@ type TrackListResponse struct {
 
 // CustomTokenExchangeResponse contains issued MQTT authentication tokens.
 type CustomTokenExchangeResponse struct {
-	LocalID   string `json:"localId"`
-	IDToken   string `json:"idToken"`
-	ExpiresIn string `json:"expiresIn"`
+	UserID      string `json:"user_id"`
+	AccessToken string `json:"access_token"`
+	ExpiresIn   string `json:"expires_in"`
+	TokenType   string `json:"token_type"`
 }
 
 // CreateTrackInput is the payload to create a track.
@@ -273,6 +274,33 @@ type TrackQueryParams struct {
 	Offset      int        `form:"offset"`
 }
 
+// ── Auth input DTOs ────────────────────────────────────────────────────────────────
+
+// LoginRequest represents a login request with either email/password or custom token.
+type LoginRequest struct {
+	Username string `json:"username,omitempty" form:"username" binding:"omitempty,email"`
+	Password string `json:"password,omitempty" form:"password" binding:"omitempty,min=6"`
+	Token    string `json:"token,omitempty" form:"token" binding:"omitempty,min=1"`
+}
+
+// FirebaseSignInRequest is the payload sent to Firebase Identity Toolkit.
+type FirebaseSignInRequest struct {
+	Email             string `json:"email"`
+	Password          string `json:"password,omitempty"`
+	Token             string `json:"token,omitempty"`
+	ReturnSecureToken bool   `json:"returnSecureToken"`
+}
+
+// FirebaseSignInResponse is the response from Firebase Identity Toolkit.
+type FirebaseSignInResponse struct {
+	LocalID      string `json:"localId"`
+	Email        string `json:"email"`
+	IDToken      string `json:"idToken"`
+	RefreshToken string `json:"refreshToken"`
+	ExpiresIn    string `json:"expiresIn"`
+	Registered   bool   `json:"registered"`
+}
+
 // ── Telemetry domain ────────────────────────────────────────────────────────
 
 // SessionStatus represents the lifecycle state of a session.
@@ -310,25 +338,25 @@ type Lap struct {
 
 // TelemetrySample is one device data point within a session.
 type TelemetrySample struct {
-	ID         uuid.UUID       `db:"id"          json:"id"`
-	SessionID  uuid.UUID       `db:"session_id"  json:"session_id"`
-	LapID      *uuid.UUID      `db:"lap_id"      json:"lap_id,omitempty"`
-	ElapsedS   float64         `db:"elapsed_s"   json:"elapsed_s"`
-	LapNumber  *int            `db:"lap_number"  json:"lap_number,omitempty"`
-	GPSUpdate  bool            `db:"gps_update"  json:"gps_update"`
-	GPSDelayS  float64         `db:"gps_delay_s" json:"gps_delay_s"`
-	AccuracyM  float64         `db:"accuracy_m"  json:"accuracy_m"`
-	Lat        float64         `db:"lat"         json:"lat"`
-	Lng        float64         `db:"lng"         json:"lng"`
-	AltitudeM  float64         `db:"altitude_m"  json:"altitude_m"`
-	SpeedMPH   float64         `db:"speed_mph"   json:"speed_mph"`
-	Heading    float64         `db:"heading"     json:"heading"`
-	AccelX     float64         `db:"accel_x"     json:"accel_x"`
-	AccelY     float64         `db:"accel_y"     json:"accel_y"`
-	AccelZ     float64         `db:"accel_z"     json:"accel_z"`
-	OBDUpdate  bool            `db:"obd_update"  json:"obd_update"`
+	ID         uuid.UUID        `db:"id"          json:"id"`
+	SessionID  uuid.UUID        `db:"session_id"  json:"session_id"`
+	LapID      *uuid.UUID       `db:"lap_id"      json:"lap_id,omitempty"`
+	ElapsedS   float64          `db:"elapsed_s"   json:"elapsed_s"`
+	LapNumber  *int             `db:"lap_number"  json:"lap_number,omitempty"`
+	GPSUpdate  bool             `db:"gps_update"  json:"gps_update"`
+	GPSDelayS  float64          `db:"gps_delay_s" json:"gps_delay_s"`
+	AccuracyM  float64          `db:"accuracy_m"  json:"accuracy_m"`
+	Lat        float64          `db:"lat"         json:"lat"`
+	Lng        float64          `db:"lng"         json:"lng"`
+	AltitudeM  float64          `db:"altitude_m"  json:"altitude_m"`
+	SpeedMPH   float64          `db:"speed_mph"   json:"speed_mph"`
+	Heading    float64          `db:"heading"     json:"heading"`
+	AccelX     float64          `db:"accel_x"     json:"accel_x"`
+	AccelY     float64          `db:"accel_y"     json:"accel_y"`
+	AccelZ     float64          `db:"accel_z"     json:"accel_z"`
+	OBDUpdate  bool             `db:"obd_update"  json:"obd_update"`
 	OBD        *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
-	RecordedAt time.Time       `db:"recorded_at" json:"recorded_at"`
+	RecordedAt time.Time        `db:"recorded_at" json:"recorded_at"`
 }
 
 // SessionSummary holds computed stats for a closed session.

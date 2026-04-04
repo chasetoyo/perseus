@@ -13,6 +13,7 @@ type Config struct {
 	Port                   string
 	DatabaseURL            string
 	FirebaseServiceAccount string
+	FirebaseAPIKey         string
 	ServiceName            string
 	ServiceVersion         string
 	RedisURL               string
@@ -30,6 +31,7 @@ func Load() (*Config, error) {
 		Port:                   getEnv("PORT", "8080"),
 		DatabaseURL:            os.Getenv("DATABASE_URL"),
 		FirebaseServiceAccount: os.Getenv("FIREBASE_SERVICE_ACCOUNT"),
+		FirebaseAPIKey:         getEnv("FIREBASE_API_KEY", ""),
 		ServiceName:            getEnv("SERVICE_NAME", "perseus"),
 		ServiceVersion:         getEnv("SERVICE_VERSION", "0.1.0"),
 		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379"),

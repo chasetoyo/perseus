@@ -38,12 +38,13 @@ MIGRATE_CMD = docker compose run --rm dbmate
 LDFLAGS     = -X main.version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BUILD_FLAGS = -ldflags="$(LDFLAGS)" -v
 
-.PHONY: all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs import-data deps help
+.PHONY: all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
 
 # Swagger
 swagger:
 	@echo "Generating Swagger documentation..."
-	$(SWAG) init -g cmd/api/main.go -o docs
+# 	$(SWAG) init -g cmd/api/main.go -o docs
+	$(SWAG) init -d cmd/api/,internal/handler,internal/model -g main.go -o docs
 
 # Clean build files
 clean:
@@ -102,11 +103,6 @@ docker-logs:
 deps:
 	$(GOMOD) tidy
 
-# Import track data
-import-data:
-	@echo "Importing track data..."
-	$(GOCMD) run db/import_track_data.go
-
 # Help
 help:
 	@echo "Available commands:"
@@ -122,5 +118,4 @@ help:
 	@echo "  docker-down   : Stop all services"
 	@echo "  docker-logs   : View container logs"
 	@echo "  deps          : Tidy Go modules"
-	@echo "  import-data   : Import track data"
 	@echo "  help          : Show this help message"

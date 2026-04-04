@@ -32,9 +32,11 @@ const clubConfigUUID = "394244fa-379e-4de7-b64c-63535d3911f1"
 
 func TestListTracks_DefaultPagination(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?limit=5&offset=0", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -47,9 +49,11 @@ func TestListTracks_DefaultPagination(t *testing.T) {
 
 func TestListTracks_SearchByName(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?search=summit&limit=10", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -68,9 +72,11 @@ func TestListTracks_SearchByName(t *testing.T) {
 
 func TestListTracks_FilterByCountry(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?country=United+States&limit=5", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -86,10 +92,12 @@ func TestListTracks_FilterByCountry(t *testing.T) {
 
 func TestListTracks_ViewportFilter(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	// Viewport that contains Summit Point (bounds_north~39.24, east~-77.97, south~39.23, west~-77.98).
 	req := httptest.NewRequest(http.MethodGet,
 		"/tracks?bounds_north=39.3&bounds_east=-77.9&bounds_south=39.2&bounds_west=-78.1&limit=20", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	w := httptest.NewRecorder()
 	env.router.ServeHTTP(w, req)
 
@@ -108,9 +116,11 @@ func TestListTracks_ViewportFilter(t *testing.T) {
 
 func TestListTracks_LimitClamped(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?limit=9999", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -124,9 +134,11 @@ func TestListTracks_LimitClamped(t *testing.T) {
 
 func TestGetTrack_WithConfigs_Seeded(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/"+summitPointUUID, nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -153,9 +165,11 @@ func TestGetTrack_WithConfigs_Seeded(t *testing.T) {
 
 func TestGetTrack_InvalidUUID(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/not-a-uuid", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -163,9 +177,11 @@ func TestGetTrack_InvalidUUID(t *testing.T) {
 
 func TestGetTrack_NotFound(t *testing.T) {
 	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/00000000-0000-0000-0000-000000000001", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)

@@ -34,14 +34,14 @@ func (h *UserHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin
 // @Tags         Users
 // @Accept       json
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        user  body      model.CreateUserInput  true  "User payload"
 // @Success      201   {object}  model.User
 // @Failure      400   {object}  model.ErrorResponse
 // @Failure      401   {object}  model.ErrorResponse
 // @Failure      409   {object}  model.ErrorResponse
 // @Failure      500   {object}  model.ErrorResponse
-// @Router       /users [post]
+// @Router       /api/v1/users [post]
 func (h *UserHandler) createUser(c *gin.Context) {
 	var input model.CreateUserInput
 	if err := c.ShouldBindJSON(&input); err != nil {

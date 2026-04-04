@@ -39,6 +39,20 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
 }
 
+// Backfill godoc
+// @Summary      Backfill an offline session
+// @Description  Upload a completed session recorded while the device was offline
+// @Tags         Telemetry
+// @Accept       json
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        session  body      model.BackfillSessionInput  true  "Backfill payload"
+// @Success      201      {object}  model.Session
+// @Success      200      {object}  model.Session
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      401      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/backfill [post]
 func (h *TelemetryHandler) backfill(c *gin.Context) {
 	userID, ok := h.authenticatedUserUUID(c)
 	if !ok {
@@ -65,6 +79,19 @@ func (h *TelemetryHandler) backfill(c *gin.Context) {
 	c.JSON(status, sess)
 }
 
+// ListSessions godoc
+// @Summary      List sessions
+// @Description  Returns the authenticated user's sessions, paginated
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        status  query     string  false  "Filter by status"
+// @Param        limit   query     int     false  "Limit"  minimum(1) maximum(100)
+// @Param        offset  query     int     false  "Offset" minimum(0)
+// @Success      200     {object}  model.SessionListResponse
+// @Failure      401     {object}  model.ErrorResponse
+// @Failure      500     {object}  model.ErrorResponse
+// @Router       /api/v1/sessions [get]
 func (h *TelemetryHandler) listSessions(c *gin.Context) {
 	userID, ok := h.authenticatedUserUUID(c)
 	if !ok {
@@ -86,6 +113,17 @@ func (h *TelemetryHandler) listSessions(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// GetSession godoc
+// @Summary      Get session detail
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.Session
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID} [get]
 func (h *TelemetryHandler) getSession(c *gin.Context) {
 	sessionID, userID, ok := h.sessionAndUser(c)
 	if !ok {
@@ -106,6 +144,17 @@ func (h *TelemetryHandler) getSession(c *gin.Context) {
 	c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 }
 
+// ListLaps godoc
+// @Summary      List laps for a session
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {array}   model.Lap
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/laps [get]
 func (h *TelemetryHandler) listLaps(c *gin.Context) {
 	sessionID, _, ok := h.sessionAndUser(c)
 	if !ok {
@@ -120,6 +169,21 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 	c.JSON(http.StatusOK, laps)
 }
 
+// ListSamples godoc
+// @Summary      List telemetry samples
+// @Description  Paginated sample list for a session; filter by lap with ?lap=N
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true   "Session ID"
+// @Param        lap        query     int     false  "Lap number filter"
+// @Param        limit      query     int     false  "Limit (max 1000)"
+// @Param        offset     query     int     false  "Offset"
+// @Success      200        {object}  model.SampleListResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/samples [get]
 func (h *TelemetryHandler) listSamples(c *gin.Context) {
 	sessionID, _, ok := h.sessionAndUser(c)
 	if !ok {
@@ -140,6 +204,14 @@ func (h *TelemetryHandler) listSamples(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// GetSummary godoc
+// @Summary      Get session summary (not yet implemented)
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path  string  true  "Session ID"
+// @Success      501        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/summary [get]
 func (h *TelemetryHandler) getSummary(c *gin.Context) {
 	c.JSON(http.StatusNotImplemented, gin.H{"error": "session summary not yet implemented"})
 }

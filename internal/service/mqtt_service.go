@@ -95,9 +95,10 @@ func (s *mqttService) GenerateCredentials(ctx context.Context, ownerUID string) 
 	s.log.Info("issued mqtt credentials", zap.String("parent_uid", ownerUID), zap.String("mqtt_uid", uid))
 
 	return &model.CustomTokenExchangeResponse{
-		LocalID:   uid,
-		IDToken:   token,
-		ExpiresIn: fmt.Sprintf("%d", int(mqttTokenTTL.Seconds())),
+		UserID:      uid,
+		AccessToken: token,
+		ExpiresIn:   fmt.Sprintf("%d", int(mqttTokenTTL.Seconds())),
+		TokenType:   "Bearer",
 	}, nil
 }
 

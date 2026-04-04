@@ -6,12 +6,29 @@ definitions:
         type: string
     type: object
   main.versionResponse:
-    description: Type "Bearer" followed by a space and your token.
     properties:
       service:
         type: string
       version:
         type: string
+    type: object
+  model.BackfillSessionInput:
+    properties:
+      ended_at:
+        type: string
+      samples:
+        items:
+          $ref: '#/definitions/model.IngestSampleInput'
+        minItems: 1
+        type: array
+      started_at:
+        type: string
+      track_config_id:
+        type: string
+    required:
+    - ended_at
+    - samples
+    - started_at
     type: object
   model.CreateTrackConfigInput:
     properties:
@@ -92,17 +109,188 @@ definitions:
     type: object
   model.CustomTokenExchangeResponse:
     properties:
-      expiresIn:
+      access_token:
         type: string
-      idToken:
+      expires_in:
         type: string
-      localId:
+      token_type:
+        type: string
+      user_id:
         type: string
     type: object
   model.ErrorResponse:
     properties:
       error:
         type: string
+    type: object
+  model.IngestSampleInput:
+    properties:
+      accel_x:
+        type: number
+      accel_y:
+        type: number
+      accel_z:
+        type: number
+      accuracy_m:
+        type: number
+      altitude_m:
+        type: number
+      elapsed_s:
+        type: number
+      gps_delay_s:
+        type: number
+      gps_update:
+        type: boolean
+      heading:
+        type: number
+      lap_number:
+        type: integer
+      lat:
+        type: number
+      lng:
+        type: number
+      obd:
+        additionalProperties:
+          format: float64
+          type: number
+        type: object
+      obd_update:
+        type: boolean
+      recorded_at:
+        type: string
+      speed_mph:
+        type: number
+    required:
+    - elapsed_s
+    - recorded_at
+    type: object
+  model.Lap:
+    properties:
+      created_at:
+        type: string
+      duration_ms:
+        type: integer
+      ended_at:
+        type: string
+      id:
+        type: string
+      lap_number:
+        type: integer
+      session_id:
+        type: string
+      started_at:
+        type: string
+    type: object
+  model.LoginRequest:
+    properties:
+      password:
+        minLength: 6
+        type: string
+      token:
+        minLength: 1
+        type: string
+      username:
+        type: string
+    type: object
+  model.SampleListResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      samples:
+        items:
+          $ref: '#/definitions/model.TelemetrySample'
+        type: array
+      session_id:
+        type: string
+      total_count:
+        type: integer
+    type: object
+  model.Session:
+    properties:
+      created_at:
+        type: string
+      ended_at:
+        type: string
+      id:
+        type: string
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/model.SessionStatus'
+      track_config_id:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  model.SessionListResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      sessions:
+        items:
+          $ref: '#/definitions/model.Session'
+        type: array
+      total_count:
+        type: integer
+    type: object
+  model.SessionStatus:
+    enum:
+    - staging
+    - active
+    - closed
+    - historical
+    type: string
+    x-enum-varnames:
+    - SessionStatusStaging
+    - SessionStatusActive
+    - SessionStatusClosed
+    - SessionStatusHistorical
+  model.TelemetrySample:
+    properties:
+      accel_x:
+        type: number
+      accel_y:
+        type: number
+      accel_z:
+        type: number
+      accuracy_m:
+        type: number
+      altitude_m:
+        type: number
+      elapsed_s:
+        type: number
+      gps_delay_s:
+        type: number
+      gps_update:
+        type: boolean
+      heading:
+        type: number
+      id:
+        type: string
+      lap_id:
+        type: string
+      lap_number:
+        type: integer
+      lat:
+        type: number
+      lng:
+        type: number
+      obd:
+        type: object
+      obd_update:
+        type: boolean
+      recorded_at:
+        type: string
+      session_id:
+        type: string
+      speed_mph:
+        type: number
     type: object
   model.Track:
     properties:
@@ -310,20 +498,43 @@ info:
   title: Perseus Track Manager API
   version: "1.0"
 paths:
-  /health:
-    get:
-      description: Returns a simple status to indicate the service is up
+  /api/v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Logs in a user with email/password or custom token
+      parameters:
+      - description: Login payload
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/model.LoginRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.healthResponse'
-      summary: Service health check
+            $ref: '#/definitions/model.CustomTokenExchangeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Login a user
       tags:
-      - Diagnostics
-  /mqtt/credentials:
+      - Auth
+  /api/v1/mqtt/credentials:
     get:
       description: Creates an MQTT-specific Firebase user and returns credentials
       produces:
@@ -346,11 +557,221 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Generate MQTT credentials
       tags:
       - MQTT
-  /tracks:
+  /api/v1/sessions:
+    get:
+      description: Returns the authenticated user's sessions, paginated
+      parameters:
+      - description: Filter by status
+        in: query
+        name: status
+        type: string
+      - description: Limit
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        minimum: 0
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List sessions
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get session detail
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/laps:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.Lap'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List laps for a session
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/samples:
+    get:
+      description: Paginated sample list for a session; filter by lap with ?lap=N
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      - description: Lap number filter
+        in: query
+        name: lap
+        type: integer
+      - description: Limit (max 1000)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SampleListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List telemetry samples
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/summary:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get session summary (not yet implemented)
+      tags:
+      - Telemetry
+  /api/v1/sessions/backfill:
+    post:
+      consumes:
+      - application/json
+      description: Upload a completed session recorded while the device was offline
+      parameters:
+      - description: Backfill payload
+        in: body
+        name: session
+        required: true
+        schema:
+          $ref: '#/definitions/model.BackfillSessionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Session'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Backfill an offline session
+      tags:
+      - Telemetry
+  /api/v1/tracks:
     get:
       description: Retrieves tracks with optional filters and pagination
       parameters:
@@ -389,7 +810,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: List tracks
       tags:
       - Tracks
@@ -420,41 +841,11 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Create a new track
       tags:
       - Tracks
-  /tracks/{trackID}:
-    delete:
-      description: Deletes a track and associated configurations
-      parameters:
-      - description: Track ID
-        in: path
-        name: trackID
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-          schema:
-            type: string
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-      security:
-      - OAuth2Implicit: []
-      summary: Delete a track
-      tags:
-      - Tracks
+  /api/v1/tracks/{trackID}:
     get:
       description: Returns a track and all associated configurations
       parameters:
@@ -483,8 +874,92 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Retrieve a track with configurations
+      tags:
+      - Tracks
+  /api/v1/users:
+    post:
+      consumes:
+      - application/json
+      description: Verifies Firebase token and creates a local user record
+      parameters:
+      - description: User payload
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateUserInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.User'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Create or link a user
+      tags:
+      - Users
+  /health:
+    get:
+      description: Returns a simple status to indicate the service is up
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.healthResponse'
+      summary: Service health check
+      tags:
+      - Diagnostics
+  /tracks/{trackID}:
+    delete:
+      description: Deletes a track and associated configurations
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete a track
       tags:
       - Tracks
     put:
@@ -523,7 +998,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Update a track
       tags:
       - Tracks
@@ -556,7 +1031,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Get track configurations
       tags:
       - TrackConfigs
@@ -600,7 +1075,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Create a track configuration
       tags:
       - TrackConfigs
@@ -636,7 +1111,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Delete a track configuration
       tags:
       - TrackConfigs
@@ -681,50 +1156,10 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Implicit: []
+      - OAuth2Password: []
       summary: Update a track configuration
       tags:
       - TrackConfigs
-  /users:
-    post:
-      consumes:
-      - application/json
-      description: Verifies Firebase token and creates a local user record
-      parameters:
-      - description: User payload
-        in: body
-        name: user
-        required: true
-        schema:
-          $ref: '#/definitions/model.CreateUserInput'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/model.User'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-      security:
-      - OAuth2Implicit: []
-      summary: Create or link a user
-      tags:
-      - Users
   /version:
     get:
       description: Returns the service name and version metadata
@@ -742,17 +1177,10 @@ schemes:
 - http
 - https
 securityDefinitions:
-  BearerAuth:
-    description: Type "Bearer" followed by a space and your token.
-    in: header
-    name: Authorization
-    type: apiKey
-  OAuth2Implicit:
-    authorizationUrl: https://accounts.google.com/o/oauth2/v2/auth
-    flow: implicit
+  OAuth2Password:
+    flow: password
     scopes:
-      email: email
       openid: openid
-      profile: profile
+    tokenUrl: /api/v1/auth/login
     type: oauth2
 swagger: "2.0"

@@ -31,8 +31,8 @@ func NewTrackHandler(service service.TrackService, log *zap.Logger) *TrackHandle
 
 // RegisterRoutes wires the HTTP routes for tracks and configs on the provided router group.
 func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
-	router.GET("/tracks/:trackID", h.getTrack)
-	router.GET("/tracks", h.listTracks)
+	router.GET("/tracks/:trackID", authMiddleware, h.getTrack)
+	router.GET("/tracks", authMiddleware, h.listTracks)
 	router.POST("/tracks", authMiddleware, h.createTrack)
 	router.PUT("/tracks/:trackID", authMiddleware, h.updateTrack)
 	router.DELETE("/tracks/:trackID", authMiddleware, h.deleteTrack)
@@ -46,14 +46,14 @@ func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gi
 // @Summary      Retrieve a track with configurations
 // @Description  Returns a track and all associated configurations
 // @Tags         Tracks
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Produce      json
 // @Param        trackID  path      string  true  "Track ID"
 // @Success      200      {object}  model.TrackWithConfigs
 // @Failure      400      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
-// @Router       /tracks/{trackID} [get]
+// @Router       /api/v1/tracks/{trackID} [get]
 func (h *TrackHandler) getTrack(c *gin.Context) {
 	trackID := c.Param("trackID")
 	if !isValidUUID(trackID) {
@@ -74,7 +74,7 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 // @Summary      List tracks
 // @Description  Retrieves tracks with optional filters and pagination
 // @Tags         Tracks
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Produce      json
 // @Param        country    query     string  false  "Country"
 // @Param        track_type query     string  false  "Track type"
@@ -83,7 +83,7 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 // @Success      200        {object}  model.TrackListResponse
 // @Failure      400        {object}  model.ErrorResponse
 // @Failure      500        {object}  model.ErrorResponse
-// @Router       /tracks [get]
+// @Router       /api/v1/tracks [get]
 func (h *TrackHandler) listTracks(c *gin.Context) {
 	var filters model.TrackQueryParams
 	if err := c.ShouldBindQuery(&filters); err != nil {
@@ -122,12 +122,12 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 // @Tags         Tracks
 // @Accept       json
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        track  body      model.CreateTrackInput  true  "Track payload"
 // @Success      201    {object}  model.Track
 // @Failure      400    {object}  model.ErrorResponse
 // @Failure      500    {object}  model.ErrorResponse
-// @Router       /tracks [post]
+// @Router       /api/v1/tracks [post]
 func (h *TrackHandler) createTrack(c *gin.Context) {
 	var input model.CreateTrackInput
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -151,7 +151,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 // @Tags         Tracks
 // @Accept       json
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID  path      string                true  "Track ID"
 // @Param        track    body      model.UpdateTrackInput true "Track update payload"
 // @Success      200      {object}  model.Track
@@ -186,7 +186,7 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 // @Summary      Delete a track
 // @Description  Deletes a track and associated configurations
 // @Tags         Tracks
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID  path     string  true  "Track ID"
 // @Success      204      {string} string  ""
 // @Failure      400      {object} model.ErrorResponse
@@ -212,7 +212,7 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 // @Summary      Get track configurations
 // @Description  Retrieves all configurations for a given track
 // @Tags         TrackConfigs
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID  path     string  true  "Track ID"
 // @Success      200      {object}  []model.TrackConfig
 // @Failure      400      {object}  model.ErrorResponse
@@ -241,7 +241,7 @@ func (h *TrackHandler) getTrackConfigs(c *gin.Context) {
 // @Tags         TrackConfigs
 // @Accept       json
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID  path      string                        true  "Track ID"
 // @Param        config   body      model.CreateTrackConfigInput true  "Track configuration payload"
 // @Success      201      {object}  model.TrackConfig
@@ -279,7 +279,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 // @Tags         TrackConfigs
 // @Accept       json
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID   path      string                         true  "Track ID"
 // @Param        configID  path      string                         true  "Configuration ID"
 // @Param        config    body      model.UpdateTrackConfigInput  true  "Track configuration update payload"
@@ -316,7 +316,7 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 // @Summary      Delete a track configuration
 // @Description  Removes a configuration from a track
 // @Tags         TrackConfigs
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Param        trackID   path     string  true  "Track ID"
 // @Param        configID  path     string  true  "Configuration ID"
 // @Success      204       {string} string  ""

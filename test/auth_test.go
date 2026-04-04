@@ -324,14 +324,25 @@ func TestCreateUser_FirebaseUIDMismatch(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestListTracks_NoAuthRequired(t *testing.T) {
+func TestListTracks_RequiresAuth(t *testing.T) {
 	env := setupTestEnv(t)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks", nil)
 	env.router.ServeHTTP(w, req)
 
-	// Public route — no auth needed.
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestListTracks_WithAuth(t *testing.T) {
+	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/tracks", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w, req)
+
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 

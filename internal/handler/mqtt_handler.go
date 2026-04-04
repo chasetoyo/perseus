@@ -33,12 +33,12 @@ func (h *MQTTHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin
 // @Description  Creates an MQTT-specific Firebase user and returns credentials
 // @Tags         MQTT
 // @Produce      json
-// @Security     OAuth2Implicit
+// @Security     OAuth2Password
 // @Success      200  {object}  model.CustomTokenExchangeResponse
 // @Failure      400  {object}  model.ErrorResponse
 // @Failure      401  {object}  model.ErrorResponse
 // @Failure      500  {object}  model.ErrorResponse
-// @Router       /mqtt/credentials [get]
+// @Router       /api/v1/mqtt/credentials [get]
 func (h *MQTTHandler) getCredentials(c *gin.Context) {
 	uid, ok := middleware.FirebaseUIDFromContext(c.Request.Context())
 	if !ok {

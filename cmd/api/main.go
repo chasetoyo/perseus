@@ -43,16 +43,9 @@ import (
 
 // @schemes http https
 
-// @securityDefinitions.oauth2.implicit OAuth2Implicit
-// @authorizationurl https://accounts.google.com/o/oauth2/v2/auth
+// @securityDefinitions.oauth2.password OAuth2Password
+// @tokenUrl /api/v1/auth/login
 // @scope.openid openid
-// @scope.email email
-// @scope.profile profile
-
-// @securityDefinitions.apikey BearerAuth
-// @in header
-// @name Authorization
-// @description Type "Bearer" followed by a space and your token.
 type versionResponse struct {
 	Service string `json:"service"`
 	Version string `json:"version"`
@@ -123,14 +116,13 @@ func main() {
 
 	userRepo := repository.NewUserRepository(database, logger)
 	trackRepo := repository.NewTrackRepository(database, logger)
-
 	userService := service.NewUserService(userRepo, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
 	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, logger)
 	if err != nil {
 		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
 	}
-
+	firebaseAuthService := service.NewFirebaseAuthService(cfg, logger)
 	authenticator := middleware.NewAuthenticator(authClient, logger)
 	authMiddleware := authenticator.Middleware()
 
@@ -148,10 +140,13 @@ func main() {
 	userHandler := handler.NewUserHandler(userService, logger)
 	trackHandler := handler.NewTrackHandler(trackService, logger)
 	mqttHandler := handler.NewMQTTHandler(mqttService, logger)
+	authHandler := handler.NewAuthHandler(userService, firebaseAuthService, logger)
 
-	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
-	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
-	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	v1 := router.Group("/api/v1")
+	userHandler.RegisterRoutes(v1, authMiddleware)
+	trackHandler.RegisterRoutes(v1, authMiddleware)
+	mqttHandler.RegisterRoutes(v1, authMiddleware)
+	authHandler.RegisterRoutes(v1)
 
 	// Redis client
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
@@ -169,7 +164,7 @@ func main() {
 	// Auth chain: Firebase auth + user UUID resolution (registered separately so
 	// gin's c.Next() advances each middleware in order before reaching the handler).
 	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
-	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,
