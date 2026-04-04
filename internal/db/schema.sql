@@ -78,11 +78,95 @@ CREATE TABLE public.cars (
 
 
 --
+-- Name: laps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.laps (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    session_id uuid NOT NULL,
+    lap_number integer NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    duration_ms integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.schema_migrations (
     version character varying NOT NULL
+);
+
+
+--
+-- Name: session_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_summaries (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    session_id uuid NOT NULL,
+    best_lap_ms integer,
+    avg_lap_ms integer,
+    top_speed_mph double precision,
+    lap_count integer,
+    total_time_ms integer,
+    top_accel_g double precision,
+    sector_times_ms jsonb,
+    score_consistency double precision,
+    score_handling double precision,
+    score_performance double precision,
+    score_overall double precision,
+    computed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sessions (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    track_config_id uuid,
+    status text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
+);
+
+
+--
+-- Name: telemetry_samples; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.telemetry_samples (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    session_id uuid NOT NULL,
+    lap_id uuid,
+    elapsed_s double precision NOT NULL,
+    lap_number integer,
+    gps_update boolean DEFAULT false NOT NULL,
+    gps_delay_s double precision DEFAULT 0 NOT NULL,
+    accuracy_m double precision DEFAULT 0 NOT NULL,
+    lat double precision DEFAULT 0 NOT NULL,
+    lng double precision DEFAULT 0 NOT NULL,
+    altitude_m double precision DEFAULT 0 NOT NULL,
+    speed_mph double precision DEFAULT 0 NOT NULL,
+    heading double precision DEFAULT 0 NOT NULL,
+    accel_x double precision DEFAULT 0 NOT NULL,
+    accel_y double precision DEFAULT 0 NOT NULL,
+    accel_z double precision DEFAULT 0 NOT NULL,
+    obd_update boolean DEFAULT false NOT NULL,
+    obd jsonb,
+    recorded_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -172,11 +256,59 @@ ALTER TABLE ONLY public.cars
 
 
 --
+-- Name: laps laps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.laps
+    ADD CONSTRAINT laps_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: laps laps_session_id_lap_number_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.laps
+    ADD CONSTRAINT laps_session_id_lap_number_key UNIQUE (session_id, lap_number);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.schema_migrations
     ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);
+
+
+--
+-- Name: session_summaries session_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_summaries
+    ADD CONSTRAINT session_summaries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_summaries session_summaries_session_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_summaries
+    ADD CONSTRAINT session_summaries_session_id_key UNIQUE (session_id);
+
+
+--
+-- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sessions
+    ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: telemetry_samples telemetry_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.telemetry_samples
+    ADD CONSTRAINT telemetry_samples_pkey PRIMARY KEY (id);
 
 
 --
@@ -217,6 +349,41 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_laps_session_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
+
+
+--
+-- Name: idx_sessions_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
+
+
+--
+-- Name: idx_sessions_user_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, status);
+
+
+--
+-- Name: idx_telemetry_session_lap_elapsed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_telemetry_session_lap_elapsed ON public.telemetry_samples USING btree (session_id, lap_number, elapsed_s);
+
+
+--
+-- Name: idx_telemetry_session_recorded_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_telemetry_session_recorded_at ON public.telemetry_samples USING btree (session_id, recorded_at);
 
 
 --
@@ -298,6 +465,54 @@ ALTER TABLE ONLY public.cars
 
 
 --
+-- Name: laps laps_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.laps
+    ADD CONSTRAINT laps_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_summaries session_summaries_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_summaries
+    ADD CONSTRAINT session_summaries_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sessions sessions_track_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sessions
+    ADD CONSTRAINT sessions_track_config_id_fkey FOREIGN KEY (track_config_id) REFERENCES public.track_configs(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sessions sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sessions
+    ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: telemetry_samples telemetry_samples_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.telemetry_samples
+    ADD CONSTRAINT telemetry_samples_lap_id_fkey FOREIGN KEY (lap_id) REFERENCES public.laps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: telemetry_samples telemetry_samples_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.telemetry_samples
+    ADD CONSTRAINT telemetry_samples_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: track_configs track_configs_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -336,4 +551,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20251018000000'),
     ('20251028053135'),
     ('20260402000001'),
-    ('20260402000002');
+    ('20260402000002'),
+    ('20260404000001');
