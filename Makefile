@@ -57,6 +57,11 @@ build: clean swagger
 	$(MKDIR)
 	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)$(EXT) ./cmd/api
 
+build-worker:
+	@echo "Building telemetry-worker..."
+	$(MKDIR)
+	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/telemetry-worker$(EXT) ./cmd/telemetry-worker
+
 # Run the application (build first)
 run: build
 	@echo "Starting $(BINARY_NAME)..."
