@@ -13,9 +13,10 @@ import (
 
 // Common errors used across repository, service, and handler layers.
 var (
-	ErrNotFound   = errors.New("resource not found")
-	ErrConflict   = errors.New("resource conflict")
-	ErrBadRequest = errors.New("invalid request")
+	ErrNotFound      = errors.New("resource not found")
+	ErrConflict      = errors.New("resource conflict")
+	ErrBadRequest    = errors.New("invalid request")
+	ErrNotImplemented = errors.New("not implemented")
 )
 
 // ErrorResponse represents a standard error payload.
@@ -270,4 +271,143 @@ type TrackQueryParams struct {
 	BoundsWest  *float64   `form:"bounds_west"`
 	Limit       int        `form:"limit"`
 	Offset      int        `form:"offset"`
+}
+
+// ── Telemetry domain ────────────────────────────────────────────────────────
+
+// SessionStatus represents the lifecycle state of a session.
+type SessionStatus string
+
+const (
+	SessionStatusStaging    SessionStatus = "staging"
+	SessionStatusActive     SessionStatus = "active"
+	SessionStatusClosed     SessionStatus = "closed"
+	SessionStatusHistorical SessionStatus = "historical"
+)
+
+// Session represents a single track-visit recording.
+type Session struct {
+	ID            uuid.UUID     `db:"id"              json:"id"`
+	UserID        uuid.UUID     `db:"user_id"         json:"user_id"`
+	TrackConfigID *uuid.UUID    `db:"track_config_id" json:"track_config_id,omitempty"`
+	Status        SessionStatus `db:"status"          json:"status"`
+	StartedAt     time.Time     `db:"started_at"      json:"started_at"`
+	EndedAt       *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	CreatedAt     time.Time     `db:"created_at"      json:"created_at"`
+	UpdatedAt     time.Time     `db:"updated_at"      json:"updated_at"`
+}
+
+// Lap represents one lap within a session.
+type Lap struct {
+	ID         uuid.UUID  `db:"id"          json:"id"`
+	SessionID  uuid.UUID  `db:"session_id"  json:"session_id"`
+	LapNumber  int        `db:"lap_number"  json:"lap_number"`
+	StartedAt  time.Time  `db:"started_at"  json:"started_at"`
+	EndedAt    *time.Time `db:"ended_at"    json:"ended_at,omitempty"`
+	DurationMS *int       `db:"duration_ms" json:"duration_ms,omitempty"`
+	CreatedAt  time.Time  `db:"created_at"  json:"created_at"`
+}
+
+// TelemetrySample is one device data point within a session.
+type TelemetrySample struct {
+	ID         uuid.UUID       `db:"id"          json:"id"`
+	SessionID  uuid.UUID       `db:"session_id"  json:"session_id"`
+	LapID      *uuid.UUID      `db:"lap_id"      json:"lap_id,omitempty"`
+	ElapsedS   float64         `db:"elapsed_s"   json:"elapsed_s"`
+	LapNumber  *int            `db:"lap_number"  json:"lap_number,omitempty"`
+	GPSUpdate  bool            `db:"gps_update"  json:"gps_update"`
+	GPSDelayS  float64         `db:"gps_delay_s" json:"gps_delay_s"`
+	AccuracyM  float64         `db:"accuracy_m"  json:"accuracy_m"`
+	Lat        float64         `db:"lat"         json:"lat"`
+	Lng        float64         `db:"lng"         json:"lng"`
+	AltitudeM  float64         `db:"altitude_m"  json:"altitude_m"`
+	SpeedMPH   float64         `db:"speed_mph"   json:"speed_mph"`
+	Heading    float64         `db:"heading"     json:"heading"`
+	AccelX     float64         `db:"accel_x"     json:"accel_x"`
+	AccelY     float64         `db:"accel_y"     json:"accel_y"`
+	AccelZ     float64         `db:"accel_z"     json:"accel_z"`
+	OBDUpdate  bool            `db:"obd_update"  json:"obd_update"`
+	OBD        json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
+	RecordedAt time.Time       `db:"recorded_at" json:"recorded_at"`
+}
+
+// SessionSummary holds computed stats for a closed session.
+// All stats fields are nullable; populated by a future ComputeSummary job.
+type SessionSummary struct {
+	ID               uuid.UUID       `db:"id"                json:"id"`
+	SessionID        uuid.UUID       `db:"session_id"        json:"session_id"`
+	BestLapMS        *int            `db:"best_lap_ms"       json:"best_lap_ms,omitempty"`
+	AvgLapMS         *int            `db:"avg_lap_ms"        json:"avg_lap_ms,omitempty"`
+	TopSpeedMPH      *float64        `db:"top_speed_mph"     json:"top_speed_mph,omitempty"`
+	LapCount         *int            `db:"lap_count"         json:"lap_count,omitempty"`
+	TotalTimeMS      *int            `db:"total_time_ms"     json:"total_time_ms,omitempty"`
+	TopAccelG        *float64        `db:"top_accel_g"       json:"top_accel_g,omitempty"`
+	SectorTimesMS    json.RawMessage `db:"sector_times_ms"   json:"sector_times_ms,omitempty" swaggertype:"object"`
+	ScoreConsistency *float64        `db:"score_consistency" json:"score_consistency,omitempty"`
+	ScoreHandling    *float64        `db:"score_handling"    json:"score_handling,omitempty"`
+	ScorePerformance *float64        `db:"score_performance" json:"score_performance,omitempty"`
+	ScoreOverall     *float64        `db:"score_overall"     json:"score_overall,omitempty"`
+	ComputedAt       *time.Time      `db:"computed_at"       json:"computed_at,omitempty"`
+}
+
+// ── Telemetry input DTOs ─────────────────────────────────────────────────────
+
+// IngestSampleInput is one telemetry row from the device (MQTT or REST backfill).
+type IngestSampleInput struct {
+	ElapsedS   float64            `json:"elapsed_s"   binding:"required"`
+	LapNumber  int                `json:"lap_number"`
+	GPSUpdate  bool               `json:"gps_update"`
+	GPSDelayS  float64            `json:"gps_delay_s"`
+	AccuracyM  float64            `json:"accuracy_m"`
+	Lat        float64            `json:"lat"`
+	Lng        float64            `json:"lng"`
+	AltitudeM  float64            `json:"altitude_m"`
+	SpeedMPH   float64            `json:"speed_mph"`
+	Heading    float64            `json:"heading"`
+	AccelX     float64            `json:"accel_x"`
+	AccelY     float64            `json:"accel_y"`
+	AccelZ     float64            `json:"accel_z"`
+	OBDUpdate  bool               `json:"obd_update"`
+	OBD        map[string]float64 `json:"obd,omitempty"`
+	RecordedAt time.Time          `json:"recorded_at" binding:"required"`
+}
+
+// BackfillSessionInput is the REST payload for uploading a completed offline session.
+type BackfillSessionInput struct {
+	TrackConfigID *uuid.UUID          `json:"track_config_id"`
+	StartedAt     time.Time           `json:"started_at" binding:"required"`
+	EndedAt       time.Time           `json:"ended_at"   binding:"required"`
+	Samples       []IngestSampleInput `json:"samples"    binding:"required,min=1"`
+}
+
+// ── Telemetry response DTOs ──────────────────────────────────────────────────
+
+// SampleListResponse wraps paginated telemetry sample results.
+type SampleListResponse struct {
+	Samples    []TelemetrySample `json:"samples"`
+	SessionID  uuid.UUID         `json:"session_id"`
+	Limit      int               `json:"limit"`
+	Offset     int               `json:"offset"`
+	TotalCount int               `json:"total_count"`
+}
+
+// SessionListResponse wraps paginated session results.
+type SessionListResponse struct {
+	Sessions []Session `json:"sessions"`
+	Limit    int       `json:"limit"`
+	Offset   int       `json:"offset"`
+}
+
+// TelemetryQueryParams are query filters for GET /sessions/:id/samples.
+type TelemetryQueryParams struct {
+	Lap    *int `form:"lap"`
+	Limit  int  `form:"limit"`
+	Offset int  `form:"offset"`
+}
+
+// SessionQueryParams are query filters for GET /sessions.
+type SessionQueryParams struct {
+	Status SessionStatus `form:"status"`
+	Limit  int           `form:"limit"`
+	Offset int           `form:"offset"`
 }
