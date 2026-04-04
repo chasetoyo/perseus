@@ -1,0 +1,314 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"go.uber.org/zap"
+
+	"perseus/internal/model"
+)
+
+// TelemetryRepository describes persistence operations for telemetry data.
+type TelemetryRepository interface {
+	// Sessions
+	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
+	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
+	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
+	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
+	ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error)
+	FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error)
+	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
+
+	// Laps
+	CreateLap(ctx context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error)
+	GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error)
+	CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error
+	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
+
+	// Samples
+	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
+	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+}
+
+const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, created_at, updated_at`
+
+const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
+
+const sampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
+	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
+	speed_mph, heading, accel_x, accel_y, accel_z,
+	obd_update, obd, recorded_at`
+
+// telemetryRepository is a sqlx-backed TelemetryRepository implementation.
+type telemetryRepository struct {
+	db  *sqlx.DB
+	log *zap.Logger
+}
+
+// NewTelemetryRepository constructs a TelemetryRepository backed by sqlx.
+func NewTelemetryRepository(db *sqlx.DB, log *zap.Logger) TelemetryRepository {
+	return &telemetryRepository{db: db, log: log}
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────────
+
+func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx, `
+		INSERT INTO sessions (id, user_id, track_config_id, status, started_at, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, NOW(), NOW())
+		RETURNING `+sessionColumns,
+		userID, trackConfigID, string(status), startedAt,
+	).StructScan(&s)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+	return &s, nil
+}
+
+func (r *telemetryRepository) GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+sessionColumns+` FROM sessions WHERE id = $1`, id,
+	).StructScan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get session: %w", err)
+	}
+	return &s, nil
+}
+
+func (r *telemetryRepository) GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT `+sessionColumns+`
+		FROM sessions
+		WHERE user_id = $1
+		  AND status IN ('staging', 'active')
+		  AND updated_at > $2
+		ORDER BY updated_at DESC
+		LIMIT 1`,
+		userID, cutoff,
+	).StructScan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get active session: %w", err)
+	}
+	return &s, nil
+}
+
+func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE sessions SET status = $1, ended_at = $2, updated_at = NOW()
+		WHERE id = $3`,
+		string(status), endedAt, id,
+	)
+	if err != nil {
+		return fmt.Errorf("update session: %w", err)
+	}
+	return nil
+}
+
+func (r *telemetryRepository) ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error) {
+	whereClause := `WHERE user_id = $1`
+	args := []interface{}{userID}
+
+	if params.Status != "" {
+		whereClause += ` AND status = $2`
+		args = append(args, string(params.Status))
+	}
+
+	var total int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions `+whereClause, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count sessions: %w", err)
+	}
+
+	limitArg := len(args) + 1
+	offsetArg := len(args) + 2
+	query := fmt.Sprintf(`SELECT `+sessionColumns+` FROM sessions `+whereClause+
+		` ORDER BY started_at DESC LIMIT $%d OFFSET $%d`, limitArg, offsetArg)
+	args = append(args, params.Limit, params.Offset)
+
+	var sessions []model.Session
+	if err := r.db.SelectContext(ctx, &sessions, query, args...); err != nil {
+		return nil, 0, fmt.Errorf("list sessions: %w", err)
+	}
+	return sessions, total, nil
+}
+
+func (r *telemetryRepository) FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT `+sessionColumns+`
+		FROM sessions
+		WHERE user_id = $1
+		  AND started_at <= $3
+		  AND (ended_at IS NULL OR ended_at >= $2)
+		  AND status != 'historical'
+		ORDER BY started_at DESC
+		LIMIT 1`,
+		userID, startedAt, endedAt,
+	).StructScan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find overlapping session: %w", err)
+	}
+	return &s, nil
+}
+
+func (r *telemetryRepository) ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error) {
+	var sessions []model.Session
+	err := r.db.SelectContext(ctx, &sessions, `
+		SELECT `+sessionColumns+`
+		FROM sessions
+		WHERE status IN ('staging', 'active')
+		  AND updated_at < $1`,
+		cutoff,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list expired sessions: %w", err)
+	}
+	return sessions, nil
+}
+
+// ── Laps ─────────────────────────────────────────────────────────────────────
+
+func (r *telemetryRepository) CreateLap(ctx context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error) {
+	var l model.Lap
+	err := r.db.QueryRowxContext(ctx, `
+		INSERT INTO laps (id, session_id, lap_number, started_at, created_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, NOW())
+		RETURNING `+lapColumns,
+		sessionID, lapNumber, startedAt,
+	).StructScan(&l)
+	if err != nil {
+		return nil, fmt.Errorf("create lap: %w", err)
+	}
+	return &l, nil
+}
+
+func (r *telemetryRepository) GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error) {
+	var l model.Lap
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+lapColumns+` FROM laps WHERE session_id = $1 AND lap_number = $2`,
+		sessionID, lapNumber,
+	).StructScan(&l)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get lap: %w", err)
+	}
+	return &l, nil
+}
+
+func (r *telemetryRepository) CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps
+		SET ended_at    = $1,
+		    duration_ms = EXTRACT(EPOCH FROM ($1 - started_at))::INTEGER * 1000
+		WHERE id = $2`,
+		endedAt, lapID,
+	)
+	if err != nil {
+		return fmt.Errorf("close lap: %w", err)
+	}
+	return nil
+}
+
+func (r *telemetryRepository) ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error) {
+	var laps []model.Lap
+	err := r.db.SelectContext(ctx, &laps,
+		`SELECT `+lapColumns+` FROM laps WHERE session_id = $1 ORDER BY lap_number ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list laps: %w", err)
+	}
+	return laps, nil
+}
+
+// ── Samples ───────────────────────────────────────────────────────────────────
+
+func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error {
+	if len(samples) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO telemetry_samples (
+			id, session_id, lap_id, elapsed_s, lap_number,
+			gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
+			speed_mph, heading, accel_x, accel_y, accel_z,
+			obd_update, obd, recorded_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for i := range samples {
+		s := &samples[i]
+		if _, err := stmt.ExecContext(ctx,
+			s.ID, s.SessionID, s.LapID, s.ElapsedS, s.LapNumber,
+			s.GPSUpdate, s.GPSDelayS, s.AccuracyM, s.Lat, s.Lng, s.AltitudeM,
+			s.SpeedMPH, s.Heading, s.AccelX, s.AccelY, s.AccelZ,
+			s.OBDUpdate, s.OBD, s.RecordedAt,
+		); err != nil {
+			return fmt.Errorf("insert sample %d: %w", i, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
+	lapFilter := ""
+	countArgs := []interface{}{sessionID}
+	selectArgs := []interface{}{sessionID}
+
+	if params.Lap != nil {
+		lapFilter = " AND lap_number = $2"
+		countArgs = append(countArgs, *params.Lap)
+		selectArgs = append(selectArgs, *params.Lap)
+	}
+
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`+lapFilter,
+		countArgs...,
+	).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count samples: %w", err)
+	}
+
+	limitIdx := len(selectArgs) + 1
+	offsetIdx := len(selectArgs) + 2
+	query := fmt.Sprintf(
+		`SELECT `+sampleColumns+` FROM telemetry_samples WHERE session_id = $1`+lapFilter+
+			` ORDER BY elapsed_s ASC LIMIT $%d OFFSET $%d`,
+		limitIdx, offsetIdx,
+	)
+	selectArgs = append(selectArgs, params.Limit, params.Offset)
+
+	var samples []model.TelemetrySample
+	if err := r.db.SelectContext(ctx, &samples, query, selectArgs...); err != nil {
+		return nil, 0, fmt.Errorf("list samples: %w", err)
+	}
+	return samples, total, nil
+}
