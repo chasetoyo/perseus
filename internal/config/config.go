@@ -36,7 +36,7 @@ func Load() (*Config, error) {
 		ServiceVersion:         getEnv("SERVICE_VERSION", "0.1.0"),
 		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379"),
 		MQTTBrokerURL:          getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
-		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "raceline"),
+		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "orion"),
 	}
 
 	if cfg.DatabaseURL == "" {

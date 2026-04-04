@@ -118,7 +118,16 @@ func main() {
 	trackRepo := repository.NewTrackRepository(database, logger)
 	userService := service.NewUserService(userRepo, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
-	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, logger)
+
+	// Redis client
+	redisOpts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		logger.Fatal("invalid REDIS_URL", zap.Error(err))
+	}
+	redisClient := redis.NewClient(redisOpts)
+	defer redisClient.Close()
+
+	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, service.NewRedisCache(redisClient), logger)
 	if err != nil {
 		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
 	}
@@ -147,14 +156,6 @@ func main() {
 	trackHandler.RegisterRoutes(v1, authMiddleware)
 	mqttHandler.RegisterRoutes(v1, authMiddleware)
 	authHandler.RegisterRoutes(v1)
-
-	// Redis client
-	redisOpts, err := redis.ParseURL(cfg.RedisURL)
-	if err != nil {
-		logger.Fatal("invalid REDIS_URL", zap.Error(err))
-	}
-	redisClient := redis.NewClient(redisOpts)
-	defer redisClient.Close()
 
 	// Telemetry stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)

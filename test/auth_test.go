@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/joho/godotenv"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -72,7 +73,12 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userService := service.NewUserService(userRepo, log)
 	trackService := service.NewTrackService(trackRepo, log)
-	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, log)
+	redisOpts, err := redis.ParseURL(cfg.RedisURL)
+	require.NoError(t, err, "invalid REDIS_URL")
+	redisClient := redis.NewClient(redisOpts)
+	t.Cleanup(func() { redisClient.Close() })
+
+	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, service.NewRedisCache(redisClient), log)
 	require.NoError(t, err, "failed to initialize mqtt service")
 
 	authenticator := middleware.NewAuthenticator(authClient, log)
