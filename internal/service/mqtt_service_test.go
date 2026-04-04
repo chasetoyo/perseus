@@ -45,8 +45,8 @@ func (f *fakeFirebaseAuthClient) CreateUser(_ context.Context, _ *firebaseauth.U
 // fakeMQTTCache satisfies service.MQTTCache using an in-memory map.
 type fakeMQTTCache struct {
 	data     map[string]string
-	getErr   error
-	setErr   error
+	getErr   error    // if non-nil, Get returns this error
+	setErr   error    // if non-nil, Set returns this error
 	setCalls []string
 }
 

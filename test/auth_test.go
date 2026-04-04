@@ -154,7 +154,7 @@ func exchangeCustomToken(apiKey, customToken string) (string, error) {
 		apiKey,
 	)
 
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"token":             customToken,
 		"returnSecureToken": true,
 	})

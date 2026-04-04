@@ -127,6 +127,10 @@ func main() {
 	redisClient := redis.NewClient(redisOpts)
 	defer redisClient.Close()
 
+	if err := redisClient.Ping(ctx).Err(); err != nil {
+		logger.Warn("redis ping failed at startup; mqtt user cache will be unavailable", zap.Error(err))
+	}
+
 	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, service.NewRedisCache(redisClient), logger)
 	if err != nil {
 		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
