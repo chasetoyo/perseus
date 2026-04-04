@@ -26,6 +26,7 @@ type TrackRepository interface {
 	CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
+	FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error)
 }
 
 // trackRepository is a sqlx-backed TrackRepository implementation.
@@ -463,6 +464,33 @@ func pgErrCode(err error) string {
 		return pgErr.Code
 	}
 	return ""
+}
+
+// FindTrackConfigByLocation returns the default (non-deleted) TrackConfig for the
+// first track whose bounding box contains the given lat/lng, or ErrNotFound.
+func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error) {
+	var cfg model.TrackConfig
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT `+configColumns+`
+		FROM track_configs tc
+		JOIN tracks t ON t.id = tc.track_id
+		WHERE t.bounds_north >= $1
+		  AND t.bounds_south <= $1
+		  AND t.bounds_east  >= $2
+		  AND t.bounds_west  <= $2
+		  AND tc.is_default = true
+		  AND tc.deleted    = false
+		ORDER BY t.id
+		LIMIT 1`,
+		lat, lng,
+	).StructScan(&cfg)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find track config by location: %w", err)
+	}
+	return &cfg, nil
 }
 
 func nullableJSON(raw interface{}) interface{} {
