@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	firebase "firebase.google.com/go/v4"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -88,14 +86,13 @@ func main() {
 	if token := client.Connect(); token.Wait() && token.Error() != nil {
 		logger.Fatal("failed to connect to MQTT broker", zap.Error(token.Error()))
 	}
-	defer client.Disconnect(250)
 
 	logger.Info("telemetry-worker started")
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+	<-ctx.Done()
 	logger.Info("shutting down telemetry-worker")
+	client.Disconnect(250)
+	sessionMgr.StopSweeper()
+	logger.Info("telemetry-worker stopped")
 }
 
 func subscribeTopics(

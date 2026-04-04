@@ -64,13 +64,14 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 			lapID = &lap.ID
 		}
 
-		var obd json.RawMessage
+		var obd *json.RawMessage
 		if len(inp.OBD) > 0 {
-			var err error
-			obd, err = json.Marshal(inp.OBD)
+			raw, err := json.Marshal(inp.OBD)
 			if err != nil {
 				return fmt.Errorf("marshal obd: %w", err)
 			}
+			rm := json.RawMessage(raw)
+			obd = &rm
 		}
 
 		lapNum := inp.LapNumber
@@ -131,6 +132,9 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 }
 
 func (s *telemetryService) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error) {
+	if params.Offset < 0 {
+		params.Offset = 0
+	}
 	if params.Limit <= 0 {
 		params.Limit = 100
 	}

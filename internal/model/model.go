@@ -327,7 +327,7 @@ type TelemetrySample struct {
 	AccelY     float64         `db:"accel_y"     json:"accel_y"`
 	AccelZ     float64         `db:"accel_z"     json:"accel_z"`
 	OBDUpdate  bool            `db:"obd_update"  json:"obd_update"`
-	OBD        json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
+	OBD        *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
 	RecordedAt time.Time       `db:"recorded_at" json:"recorded_at"`
 }
 

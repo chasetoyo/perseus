@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +51,7 @@ type SessionManager interface {
 	ActivateSession(ctx context.Context, userID string, trackConfigID uuid.UUID) (*model.Session, error)
 	CloseSession(ctx context.Context, userID string) error
 	RunSweeper(ctx context.Context)
+	StopSweeper()
 }
 
 // cacheEntry is stored in Redis under session:active:{userID}.
@@ -60,10 +62,11 @@ type cacheEntry struct {
 }
 
 type sessionManager struct {
-	repo   sessionRepository
-	bounds TrackBoundsQuerier
-	rdb    redisClient
-	log    *zap.Logger
+	repo     sessionRepository
+	bounds   TrackBoundsQuerier
+	rdb      redisClient
+	log      *zap.Logger
+	stopChan chan struct{}
 }
 
 // NewSessionManager constructs a SessionManager.
@@ -71,7 +74,7 @@ func NewSessionManager(repo sessionRepository, bounds TrackBoundsQuerier, rdb re
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &sessionManager{repo: repo, bounds: bounds, rdb: rdb, log: log}
+	return &sessionManager{repo: repo, bounds: bounds, rdb: rdb, log: log, stopChan: make(chan struct{})}
 }
 
 func cacheKey(userID string) string { return sessionKeyPrefix + userID }
@@ -195,18 +198,27 @@ func (m *sessionManager) CloseSession(ctx context.Context, userID string) error 
 // RunSweeper starts a background goroutine that closes sessions with no
 // activity for > 20 minutes. Call it once from the telemetry-worker main().
 func (m *sessionManager) RunSweeper(ctx context.Context) {
-	go func() {
+	m.stopChan = make(chan struct{})
+
+	var once sync.Once
+	once.Do(func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-m.stopChan:
+				return
 			case <-ticker.C:
 				m.sweep(ctx)
 			}
 		}
-	}()
+	})
+}
+
+func (m *sessionManager) StopSweeper() {
+	close(m.stopChan)
 }
 
 func (m *sessionManager) sweep(ctx context.Context) {

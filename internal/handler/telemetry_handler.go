@@ -25,14 +25,18 @@ func NewTelemetryHandler(svc service.TelemetryService, log *zap.Logger) *Telemet
 }
 
 // RegisterRoutes wires telemetry routes into the router group.
-// All routes require auth.
-func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
-	router.POST("/sessions/backfill", authMiddleware, h.backfill)
-	router.GET("/sessions", authMiddleware, h.listSessions)
-	router.GET("/sessions/:sessionID", authMiddleware, h.getSession)
-	router.GET("/sessions/:sessionID/laps", authMiddleware, h.listLaps)
-	router.GET("/sessions/:sessionID/samples", authMiddleware, h.listSamples)
-	router.GET("/sessions/:sessionID/summary", authMiddleware, h.getSummary)
+// All routes require auth. Pass middlewares (e.g. authMiddleware, userUUIDMiddleware)
+// as separate arguments so gin chains them in order before the handler.
+func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares ...gin.HandlerFunc) {
+	chain := func(handler gin.HandlerFunc) []gin.HandlerFunc {
+		return append(append([]gin.HandlerFunc{}, middlewares...), handler)
+	}
+	router.POST("/sessions/backfill", chain(h.backfill)...)
+	router.GET("/sessions", chain(h.listSessions)...)
+	router.GET("/sessions/:sessionID", chain(h.getSession)...)
+	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
+	router.GET("/sessions/:sessionID/samples", chain(h.listSamples)...)
+	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
 }
 
 func (h *TelemetryHandler) backfill(c *gin.Context) {

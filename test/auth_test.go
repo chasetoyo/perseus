@@ -95,14 +95,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, log)
 
 	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, log)
-	telemetryAuthMiddleware := func(c *gin.Context) {
-		authMiddleware(c)
-		if c.IsAborted() {
-			return
-		}
-		userUUIDMiddleware(c)
-	}
-	telemetryHandler.RegisterRoutes(router.Group(""), telemetryAuthMiddleware)
+	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	return &testEnv{
 		router:     router,

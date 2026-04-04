@@ -166,17 +166,10 @@ func main() {
 	telemetryService := service.NewTelemetryService(telemetryRepo, logger)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, logger)
 
-	// Auth chain: Firebase auth + user UUID resolution
+	// Auth chain: Firebase auth + user UUID resolution (registered separately so
+	// gin's c.Next() advances each middleware in order before reaching the handler).
 	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
-	telemetryAuthMiddleware := func(c *gin.Context) {
-		authMiddleware(c)
-		if c.IsAborted() {
-			return
-		}
-		userUUIDMiddleware(c)
-	}
-
-	telemetryHandler.RegisterRoutes(router.Group(""), telemetryAuthMiddleware)
+	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,
