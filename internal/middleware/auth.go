@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -10,6 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+
+	"perseus/internal/model"
+	"perseus/internal/repository"
 )
 
 type contextKey string
@@ -84,6 +88,32 @@ func requestIDFromContext(ctx context.Context) string {
 		return id
 	}
 	return ""
+}
+
+// UserUUIDMiddleware resolves the Firebase UID (set by AuthMiddleware) to an internal user UUID
+// and stores it in the Gin context under the key "user_uuid".
+func UserUUIDMiddleware(userRepo repository.UserRepository, log *zap.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		firebaseUID, ok := FirebaseUIDFromContext(c.Request.Context())
+		if !ok {
+			c.Next()
+			return
+		}
+		user, err := userRepo.GetByFirebaseID(c.Request.Context(), firebaseUID)
+		if err != nil {
+			if errors.Is(err, model.ErrNotFound) {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "user not registered"})
+				c.Abort()
+				return
+			}
+			log.Error("failed to resolve user uuid", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			c.Abort()
+			return
+		}
+		c.Set("user_uuid", user.ID.String())
+		c.Next()
+	}
 }
 
 // Logger provides structured logging for each HTTP request, including a unique request ID.

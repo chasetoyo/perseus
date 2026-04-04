@@ -11,6 +11,7 @@ import (
 	firebase "firebase.google.com/go/v4"
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"google.golang.org/api/option"
 
@@ -151,6 +152,31 @@ func main() {
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
+
+	// Redis client
+	redisOpts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		logger.Fatal("invalid REDIS_URL", zap.Error(err))
+	}
+	redisClient := redis.NewClient(redisOpts)
+	defer redisClient.Close()
+
+	// Telemetry stack
+	telemetryRepo := repository.NewTelemetryRepository(database, logger)
+	telemetryService := service.NewTelemetryService(telemetryRepo, logger)
+	telemetryHandler := handler.NewTelemetryHandler(telemetryService, logger)
+
+	// Auth chain: Firebase auth + user UUID resolution
+	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
+	telemetryAuthMiddleware := func(c *gin.Context) {
+		authMiddleware(c)
+		if c.IsAborted() {
+			return
+		}
+		userUUIDMiddleware(c)
+	}
+
+	telemetryHandler.RegisterRoutes(router.Group(""), telemetryAuthMiddleware)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,
