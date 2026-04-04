@@ -19,6 +19,19 @@ services:
     networks:
       - perseus-network
 
+  redis:
+    image: redis:7-alpine
+    container_name: perseus-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - perseus-network
+
   app:
     build:
       context: .
@@ -31,10 +44,13 @@ services:
       - DB_PASSWORD=${DB_PASSWORD:-postgres}
       - DB_NAME=${DB_NAME:-perseus}
       - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
+      - REDIS_URL=redis://redis:6379
     ports:
       - "8080:8080"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - perseus-network

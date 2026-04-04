@@ -15,6 +15,9 @@ type Config struct {
 	FirebaseServiceAccount string
 	ServiceName            string
 	ServiceVersion         string
+	RedisURL               string
+	MQTTBrokerURL          string
+	MQTTTopicPrefix        string
 }
 
 // Load reads configuration values from environment variables, optionally loading
@@ -29,6 +32,9 @@ func Load() (*Config, error) {
 		FirebaseServiceAccount: os.Getenv("FIREBASE_SERVICE_ACCOUNT"),
 		ServiceName:            getEnv("SERVICE_NAME", "perseus"),
 		ServiceVersion:         getEnv("SERVICE_VERSION", "0.1.0"),
+		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379"),
+		MQTTBrokerURL:          getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
+		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "raceline"),
 	}
 
 	if cfg.DatabaseURL == "" {
