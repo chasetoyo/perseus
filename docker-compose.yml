@@ -56,6 +56,26 @@ services:
       - perseus-network
     restart: unless-stopped
 
+  telemetry-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: perseus-telemetry-worker
+    environment:
+      - DATABASE_URL=postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
+      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
+      - REDIS_URL=redis://redis:6379
+      - MQTT_BROKER_URL=${MQTT_BROKER_URL:-tcp://mosquitto:1883}
+      - MQTT_TOPIC_PREFIX=${MQTT_TOPIC_PREFIX:-raceline}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - perseus-network
+    restart: unless-stopped
+
   dbmate:
     image: ghcr.io/amacneil/dbmate
     environment:
