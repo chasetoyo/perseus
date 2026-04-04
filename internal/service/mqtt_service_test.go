@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ func (f *fakeFirebaseAuthClient) CreateUser(_ context.Context, _ *firebaseauth.U
 type fakeMQTTCache struct {
 	data     map[string]string
 	getErr   error
+	setErr   error
 	setCalls []string
 }
 
@@ -64,6 +66,9 @@ func (f *fakeMQTTCache) Get(_ context.Context, key string) (string, error) {
 }
 
 func (f *fakeMQTTCache) Set(_ context.Context, key string, _ string, _ time.Duration) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
 	f.data[key] = "1"
 	f.setCalls = append(f.setCalls, key)
 	return nil
@@ -156,6 +161,22 @@ func TestGenerateCredentials_RedisError_FallsThroughToFirebase(t *testing.T) {
 	require.NoError(t, err, "Redis error must not fail the overall request")
 	assert.NotEmpty(t, resp.AccessToken)
 	assert.Len(t, authClient.getCalls, 1, "Firebase must still be called when Redis errors")
+	assert.Len(t, cache.setCalls, 1, "Redis Set must be attempted after Firebase success even when Get errored")
+}
+
+func TestGenerateCredentials_CacheSetFailure_StillReturnsCredentials(t *testing.T) {
+	t.Parallel()
+	authClient := &fakeFirebaseAuthClient{}
+	cache := newFakeMQTTCache()
+	cache.setErr = errors.New("redis write failed")
+
+	uid := "test-firebase-uid-setfail"
+	svc := newTestMQTTService(t, authClient, cache)
+	resp, err := svc.GenerateCredentials(context.Background(), uid)
+
+	require.NoError(t, err, "cache Set failure must not fail the request")
+	assert.NotEmpty(t, resp.AccessToken)
+	assert.Len(t, authClient.getCalls, 1, "Firebase must still be called")
 }
 
 func TestBuildMQTTUID_Short(t *testing.T) {
@@ -166,7 +187,7 @@ func TestBuildMQTTUID_Short(t *testing.T) {
 
 func TestBuildMQTTUID_Long(t *testing.T) {
 	t.Parallel()
-	longUID := string(make([]byte, 130))
+	longUID := strings.Repeat("a", 130)
 	uid := service.BuildMQTTUID(longUID)
 	assert.LessOrEqual(t, len(uid), 128)
 	assert.Greater(t, len(uid), 0)

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"time"
 
@@ -119,7 +120,7 @@ func (s *mqttService) GenerateCredentials(ctx context.Context, ownerUID string) 
 		return nil, err
 	}
 
-	claims := map[string]interface{}{
+	claims := map[string]any{
 		"mqtt":       true,
 		"parent_uid": ownerUID,
 		"clientid":   uid,
@@ -197,7 +198,7 @@ func (s *mqttService) ensureFirebaseUser(ctx context.Context, uid string) error 
 	return nil
 }
 
-func (s *mqttService) signJWT(uid string, customClaims map[string]interface{}) (string, error) {
+func (s *mqttService) signJWT(uid string, customClaims map[string]any) (string, error) {
 	now := time.Now().UTC()
 
 	claims := jwt.MapClaims{
@@ -209,9 +210,7 @@ func (s *mqttService) signJWT(uid string, customClaims map[string]interface{}) (
 		"uid": uid,
 	}
 
-	for key, val := range customClaims {
-		claims[key] = val
-	}
+	maps.Copy(claims, customClaims)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	if s.privateKeyID != "" {
