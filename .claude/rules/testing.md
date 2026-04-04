@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/api/**/*.ts"
+  - "test/**/*.go"
 ---
 
 

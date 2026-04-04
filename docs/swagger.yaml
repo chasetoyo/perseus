@@ -1,245 +1,12 @@
+basePath: /
 definitions:
-  dto.CarResponse:
-    properties:
-      color:
-        type: string
-      created_at:
-        type: string
-      id:
-        type: string
-      is_default:
-        type: boolean
-      license_plate:
-        type: string
-      make:
-        type: string
-      model:
-        type: string
-      updated_at:
-        type: string
-      user_id:
-        type: string
-      vin:
-        type: string
-      year:
-        type: integer
-    type: object
-  dto.CreateCarRequest:
-    properties:
-      color:
-        maxLength: 50
-        type: string
-      is_default:
-        type: boolean
-      license_plate:
-        maxLength: 20
-        type: string
-      make:
-        maxLength: 100
-        minLength: 1
-        type: string
-      model:
-        maxLength: 100
-        minLength: 1
-        type: string
-      vin:
-        maxLength: 17
-        minLength: 17
-        type: string
-      year:
-        maximum: 2099
-        type: integer
-    required:
-    - make
-    - model
-    - year
-    type: object
-  dto.CreateTrackRequest:
-    properties:
-      country:
-        type: string
-      description:
-        type: string
-      length:
-        type: number
-      location:
-        maxLength: 255
-        type: string
-      name:
-        maxLength: 255
-        minLength: 1
-        type: string
-      turns:
-        minimum: 0
-        type: integer
-    required:
-    - length
-    - name
-    type: object
-  dto.CreateUserRequest:
-    properties:
-      email:
-        type: string
-      first_name:
-        maxLength: 100
-        type: string
-      last_name:
-        maxLength: 100
-        type: string
-      role:
-        enum:
-        - user
-        - admin
-        type: string
-      username:
-        maxLength: 50
-        minLength: 3
-        type: string
-    required:
-    - email
-    - role
-    - username
-    type: object
-  dto.Error:
-    properties:
-      code:
-        type: string
-      details: {}
-      message:
-        type: string
-    type: object
-  dto.OutlineResponse:
-    properties:
-      created_at:
-        type: string
-      description:
-        type: string
-      direction:
-        type: string
-      geojson: {}
-      id:
-        type: string
-      is_default:
-        type: boolean
-      length:
-        type: number
-      name:
-        type: string
-      surface_type:
-        type: string
-      track_id:
-        type: string
-      track_type:
-        type: string
-      updated_at:
-        type: string
-    type: object
-  dto.Response:
-    properties:
-      data: {}
-      error:
-        $ref: '#/definitions/dto.Error'
-      success:
-        type: boolean
-      timestamp:
-        type: string
-    type: object
-  dto.TrackResponse:
-    properties:
-      country:
-        type: string
-      created_at:
-        type: string
-      description:
-        type: string
-      id:
-        type: string
-      is_active:
-        type: boolean
-      length:
-        type: number
-      location:
-        type: string
-      name:
-        type: string
-      outlines:
-        items:
-          $ref: '#/definitions/dto.OutlineResponse'
-        type: array
-      turns:
-        type: integer
-      updated_at:
-        type: string
-    type: object
-  dto.UpdateCarRequest:
-    properties:
-      color:
-        maxLength: 50
-        type: string
-      is_default:
-        type: boolean
-      license_plate:
-        maxLength: 20
-        type: string
-      make:
-        maxLength: 100
-        minLength: 1
-        type: string
-      model:
-        maxLength: 100
-        minLength: 1
-        type: string
-      vin:
-        maxLength: 17
-        minLength: 17
-        type: string
-      year:
-        maximum: 2099
-        type: integer
-    type: object
-  dto.UpdateUserRequest:
-    properties:
-      email:
-        type: string
-      first_name:
-        maxLength: 100
-        type: string
-      last_name:
-        maxLength: 100
-        type: string
-      role:
-        enum:
-        - user
-        - admin
-        type: string
-      username:
-        maxLength: 50
-        minLength: 3
-        type: string
-    type: object
-  dto.UserResponse:
-    properties:
-      email:
-        type: string
-      first_name:
-        type: string
-      id:
-        type: string
-      last_name:
-        type: string
-      roles:
-        items:
-          type: string
-        type: array
-      username:
-        type: string
-    type: object
   main.healthResponse:
     properties:
       status:
         type: string
     type: object
   main.versionResponse:
+    description: Type "Bearer" followed by a space and your token.
     properties:
       service:
         type: string
@@ -263,6 +30,7 @@ definitions:
       length_m:
         type: number
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -280,14 +48,15 @@ definitions:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       length_m:
         type: integer
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -340,9 +109,9 @@ definitions:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       created_at:
@@ -363,6 +132,26 @@ definitions:
         type: array
       updated_at:
         type: string
+      user_id:
+        type: string
+    type: object
+  model.TrackBounds:
+    properties:
+      east:
+        type: number
+      north:
+        type: number
+      south:
+        type: number
+      west:
+        type: number
+    type: object
+  model.TrackCenter:
+    properties:
+      lat:
+        type: number
+      lng:
+        type: number
     type: object
   model.TrackConfig:
     properties:
@@ -371,6 +160,8 @@ definitions:
       corners:
         type: object
       created_at:
+        type: string
+      created_by:
         type: string
       deleted:
         type: boolean
@@ -465,9 +256,9 @@ definitions:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       length_m:
@@ -506,603 +297,19 @@ definitions:
       weight_kg:
         type: number
     type: object
-  models.Profile:
-    properties:
-      address:
-        type: string
-      avatar_url:
-        type: string
-      bio:
-        type: string
-      city:
-        type: string
-      country:
-        type: string
-      created_at:
-        type: string
-      date_of_birth:
-        type: string
-      deleted_at:
-        type: string
-      id:
-        type: string
-      phone_number:
-        type: string
-      postal_code:
-        type: string
-      updated_at:
-        type: string
-      user_id:
-        type: string
-    type: object
+host: localhost:8080
 info:
-  contact: {}
-  description: Perseus API for RaceLine — track and session management
-  title: Perseus API
+  contact:
+    email: engineering@perseus.io
+    name: Perseus Engineering Team
+  description: APIs for managing race tracks, configurations, and user linking.
+  license:
+    name: Apache 2.0
+    url: http://www.apache.org/licenses/LICENSE-2.0.html
+  termsOfService: https://github.com/chasetoyo/perseus
+  title: Perseus Track Manager API
   version: "1.0"
 paths:
-  /api/v1/cars:
-    get:
-      description: List all cars for the current user
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  items:
-                    $ref: '#/definitions/dto.CarResponse'
-                  type: array
-              type: object
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: List cars
-      tags:
-      - cars
-    post:
-      consumes:
-      - application/json
-      description: Create a new car for the current user
-      parameters:
-      - description: Car data
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/dto.CreateCarRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.CarResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Create a new car
-      tags:
-      - cars
-  /api/v1/cars/{id}:
-    delete:
-      description: Delete a car by ID
-      parameters:
-      - description: Car ID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Delete a car
-      tags:
-      - cars
-    get:
-      description: Get a car by ID
-      parameters:
-      - description: Car ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.CarResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Get a car
-      tags:
-      - cars
-    put:
-      consumes:
-      - application/json
-      description: Update a car by ID
-      parameters:
-      - description: Car ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Car update data
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/dto.UpdateCarRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.CarResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Update a car
-      tags:
-      - cars
-  /api/v1/tracks:
-    get:
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  items:
-                    $ref: '#/definitions/dto.TrackResponse'
-                  type: array
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-    post:
-      consumes:
-      - application/json
-      description: Create a new track with the provided information
-      parameters:
-      - description: Track data
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/dto.CreateTrackRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.TrackResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Create a new track
-      tags:
-      - tracks
-  /api/v1/tracks/{id}:
-    get:
-      description: Get a track by ID with optional includes
-      parameters:
-      - description: Track ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Comma-separated list of relationships to include (outlines)
-        enum:
-        - outlines
-        in: query
-        name: include
-        type: string
-      produces:
-      - application/json
-      responses:
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      summary: Get a track
-      tags:
-      - tracks
-  /api/v1/users:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: User creation data
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/dto.CreateUserRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.UserResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Create a new user (admin only)
-      tags:
-      - admin
-  /api/v1/users/{id}:
-    delete:
-      parameters:
-      - description: User ID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-      security:
-      - BearerAuth: []
-      summary: Delete a user (admin only)
-      tags:
-      - admin
-    get:
-      parameters:
-      - description: User ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.UserResponse'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Get user by ID (admin only)
-      tags:
-      - admin
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: User ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: User update data
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/dto.UpdateUserRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/dto.UserResponse'
-              type: object
-      security:
-      - BearerAuth: []
-      summary: Update a user (admin only)
-      tags:
-      - admin
-  /api/v1/users/{id}/cars:
-    get:
-      parameters:
-      - description: User ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  items:
-                    $ref: '#/definitions/dto.CarResponse'
-                  type: array
-              type: object
-      security:
-      - BearerAuth: []
-      summary: Get user's cars (admin only)
-      tags:
-      - admin
-  /api/v1/users/{id}/tracks:
-    get:
-      parameters:
-      - description: User ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  items:
-                    $ref: '#/definitions/dto.TrackResponse'
-                  type: array
-              type: object
-      security:
-      - BearerAuth: []
-      summary: Get user's tracks (admin only)
-      tags:
-      - admin
-  /api/v1/users/me:
-    get:
-      description: Get the profile of the currently authenticated user
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/models.Profile'
-              type: object
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Get current user profile
-      tags:
-      - users
-    put:
-      consumes:
-      - application/json
-      description: Update the profile of the currently authenticated user
-      parameters:
-      - description: Profile data to update
-        in: body
-        name: input
-        required: true
-        schema:
-          $ref: '#/definitions/models.Profile'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/dto.Response'
-            - properties:
-                data:
-                  $ref: '#/definitions/models.Profile'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/dto.Response'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/dto.Response'
-      security:
-      - BearerAuth: []
-      summary: Update current user profile
-      tags:
-      - users
   /health:
     get:
       description: Returns a simple status to indicate the service is up
@@ -1139,7 +346,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Generate MQTT credentials
       tags:
       - MQTT
@@ -1182,7 +389,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: List tracks
       tags:
       - Tracks
@@ -1213,7 +420,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Create a new track
       tags:
       - Tracks
@@ -1244,7 +451,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Delete a track
       tags:
       - Tracks
@@ -1276,7 +483,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Retrieve a track with configurations
       tags:
       - Tracks
@@ -1316,7 +523,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Update a track
       tags:
       - Tracks
@@ -1349,7 +556,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Get track configurations
       tags:
       - TrackConfigs
@@ -1393,7 +600,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Create a track configuration
       tags:
       - TrackConfigs
@@ -1429,7 +636,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Delete a track configuration
       tags:
       - TrackConfigs
@@ -1474,7 +681,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Update a track configuration
       tags:
       - TrackConfigs
@@ -1514,7 +721,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Implicit: []
       summary: Create or link a user
       tags:
       - Users
@@ -1531,10 +738,21 @@ paths:
       summary: Service version
       tags:
       - Diagnostics
+schemes:
+- http
+- https
 securityDefinitions:
   BearerAuth:
-    description: Firebase ID token prefixed with "Bearer ".
+    description: Type "Bearer" followed by a space and your token.
     in: header
     name: Authorization
     type: apiKey
+  OAuth2Implicit:
+    authorizationUrl: https://accounts.google.com/o/oauth2/v2/auth
+    flow: implicit
+    scopes:
+      email: email
+      openid: openid
+      profile: profile
+    type: oauth2
 swagger: "2.0"

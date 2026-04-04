@@ -1,68 +1,51 @@
 package config
 
 import (
+	"fmt"
 	"os"
-	"time"
+
+	"github.com/joho/godotenv"
 )
 
+// Config holds all runtime configuration values required by the service.
 type Config struct {
-	Environment   string
-	ServerAddress string
-	DB            DBConfig
-	Firebase      FirebaseConfig
-	JWT           JWTConfig
+	Environment            string
+	Port                   string
+	DatabaseURL            string
+	FirebaseServiceAccount string
+	ServiceName            string
+	ServiceVersion         string
 }
 
-type DBConfig struct {
-	Host            string
-	Port            string
-	User            string
-	Password        string
-	Name            string
-	SSLMode         string
-	MaxIdleConns    int
-	MaxOpenConns    int
-	ConnMaxLifetime time.Duration
-}
+// Load reads configuration values from environment variables, optionally loading
+// them from a .env file when present.
+func Load() (*Config, error) {
+	_ = godotenv.Load()
 
-type FirebaseConfig struct {
-	ServiceAccountPath string
-}
-
-type JWTConfig struct {
-	SecretKey  string
-	Expiration time.Duration
-}
-
-func LoadConfig() (*Config, error) {
-	return &Config{
-		Environment:   getEnv("ENV", "development"),
-		ServerAddress: getEnv("SERVER_ADDRESS", ":8080"),
-		DB: DBConfig{
-			Host:            getEnv("DB_HOST", "localhost"),
-			Port:            getEnv("DB_PORT", "5432"),
-			User:            getEnv("DB_USER", "postgres"),
-			Password:        getEnv("DB_PASSWORD", "postgres"),
-			Name:            getEnv("DB_NAME", "perseus"),
-			SSLMode:         getEnv("DB_SSLMODE", "disable"),
-			MaxIdleConns:    10,
-			MaxOpenConns:    100,
-			ConnMaxLifetime: time.Hour,
-		},
-		Firebase: FirebaseConfig{
-			ServiceAccountPath: getEnv("FIREBASE_SERVICE_ACCOUNT", ""),
-		},
-		JWT: JWTConfig{
-			SecretKey:  getEnv("JWT_SECRET_KEY", "default-secret-key"),
-			Expiration: 24 * time.Hour,
-		},
-	}, nil
-}
-
-func getEnv(key, defaultValue string) string {
-	value := os.Getenv(key)
-	if value == "" {
-		return defaultValue
+	cfg := &Config{
+		Environment:            getEnv("APP_ENV", "development"),
+		Port:                   getEnv("PORT", "8080"),
+		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		FirebaseServiceAccount: os.Getenv("FIREBASE_SERVICE_ACCOUNT"),
+		ServiceName:            getEnv("SERVICE_NAME", "perseus"),
+		ServiceVersion:         getEnv("SERVICE_VERSION", "0.1.0"),
 	}
-	return value
+
+	if cfg.DatabaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL must be provided")
+	}
+
+	if cfg.FirebaseServiceAccount == "" {
+		return nil, fmt.Errorf("FIREBASE_SERVICE_ACCOUNT must be provided")
+	}
+
+	return cfg, nil
+}
+
+func getEnv(key, fallback string) string {
+	val := os.Getenv(key)
+	if val == "" {
+		return fallback
+	}
+	return val
 }

@@ -65,7 +65,8 @@ run: build
 # Run tests
 test:
 	@echo "Running tests..."
-	$(GOTEST) -v -coverprofile=coverage.out ./...
+	$(GOCLEAN) -testcache
+	$(GOTEST) -v -coverprofile=coverage.out ./test
 
 # Database migrations
 migrate-up:

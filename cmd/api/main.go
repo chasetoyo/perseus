@@ -1,57 +1,178 @@
 package main
 
 import (
-	"log"
+	"context"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
+	firebase "firebase.google.com/go/v4"
 	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
+	"go.uber.org/zap"
+	"google.golang.org/api/option"
 
-	"perseus/internal/api"
+	_ "perseus/docs"
 	"perseus/internal/config"
+	"perseus/internal/db"
+	"perseus/internal/handler"
+	"perseus/internal/middleware"
+	"perseus/internal/repository"
 	"perseus/internal/service"
-	firebasepkg "perseus/pkg/firebase"
-	"perseus/pkg/logger"
+
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
-// @title           Perseus API
+// @title           Perseus Track Manager API
 // @version         1.0
-// @description     Perseus API for RaceLine — track and session management
+// @description     APIs for managing race tracks, configurations, and user linking.
+// @termsOfService  https://github.com/chasetoyo/perseus
+
+// @contact.name   Perseus Engineering Team
+// @contact.email  engineering@perseus.io
+
+// @license.name   Apache 2.0
+// @license.url    http://www.apache.org/licenses/LICENSE-2.0.html
+
+// @host      localhost:8080
+// @BasePath  /
+
+// @schemes http https
+
+// @securityDefinitions.oauth2.implicit OAuth2Implicit
+// @authorizationurl https://accounts.google.com/o/oauth2/v2/auth
+// @scope.openid openid
+// @scope.email email
+// @scope.profile profile
+
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description Firebase ID token prefixed with "Bearer ".
+// @description Type "Bearer" followed by a space and your token.
+type versionResponse struct {
+	Service string `json:"service"`
+	Version string `json:"version"`
+}
+
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
+// Health godoc
+// @Summary      Service health check
+// @Description  Returns a simple status to indicate the service is up
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  healthResponse
+// @Router       /health [get]
+func healthHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, healthResponse{Status: "ok"})
+}
+
+// Version godoc
+// @Summary      Service version
+// @Description  Returns the service name and version metadata
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  versionResponse
+// @Router       /version [get]
+func versionHandler(serviceName, serviceVersion string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, versionResponse{Service: serviceName, Version: serviceVersion})
+	}
+}
+
 func main() {
-	if err := godotenv.Load("../../.env"); err != nil {
-		log.Println("Warning: no .env file found, relying on environment variables")
-	}
-
-	log := logger.InitLogger()
-
-	cfg, err := config.LoadConfig()
+	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		panic(err)
 	}
+
+	logger, err := zap.NewProduction()
+	if err != nil {
+		panic(err)
+	}
+	defer logger.Sync()
 
 	if cfg.Environment == "production" {
 		gin.SetMode(gin.ReleaseMode)
-	} else {
-		gin.SetMode(gin.DebugMode)
 	}
 
-	services, err := service.NewService(cfg, log)
+	database := db.New(*cfg, logger)
+	defer database.Close()
+
+	database.SetMaxOpenConns(25)
+	database.SetMaxIdleConns(25)
+	database.SetConnMaxLifetime(time.Hour)
+
+	ctx := context.Background()
+	opt := option.WithCredentialsFile(cfg.FirebaseServiceAccount)
+	app, err := firebase.NewApp(ctx, nil, opt)
 	if err != nil {
-		log.Fatalf("Failed to initialize services: %v", err)
+		logger.Fatal("failed to create firebase app", zap.Error(err))
 	}
 
-	firebaseClient, err := firebasepkg.NewAuthClient(cfg)
+	authClient, err := app.Auth(ctx)
 	if err != nil {
-		log.Fatalf("Failed to initialize Firebase auth client: %v", err)
+		logger.Fatal("failed to create firebase auth client", zap.Error(err))
 	}
 
-	router := api.SetupRouter(cfg, services, firebaseClient, log)
+	userRepo := repository.NewUserRepository(database, logger)
+	trackRepo := repository.NewTrackRepository(database, logger)
 
-	log.Infof("Starting server on %s", cfg.ServerAddress)
-	if err := router.Run(cfg.ServerAddress); err != nil {
-		log.Fatalf("Failed to start server: %v", err)
+	userService := service.NewUserService(userRepo, logger)
+	trackService := service.NewTrackService(trackRepo, logger)
+	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, logger)
+	if err != nil {
+		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
+	}
+
+	authenticator := middleware.NewAuthenticator(authClient, logger)
+	authMiddleware := authenticator.Middleware()
+
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.Use(middleware.Logger(logger))
+
+	router.GET("/health", healthHandler)
+	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
+	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	router.GET("/oauth2-redirect.html", func(c *gin.Context) {
+		c.File("./docs/oauth2-redirect.html")
+	})
+
+	userHandler := handler.NewUserHandler(userService, logger)
+	trackHandler := handler.NewTrackHandler(trackService, logger)
+	mqttHandler := handler.NewMQTTHandler(mqttService, logger)
+
+	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
+
+	srv := &http.Server{
+		Addr:    ":" + cfg.Port,
+		Handler: router,
+	}
+
+	shutdownCh := make(chan os.Signal, 1)
+	signal.Notify(shutdownCh, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("server failed", zap.Error(err))
+		}
+	}()
+
+	sig := <-shutdownCh
+	logger.Info("shutdown signal received", zap.String("signal", sig.String()))
+
+	ctxShutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(ctxShutdown); err != nil {
+		logger.Error("server shutdown error", zap.Error(err))
 	}
 }

@@ -49,15 +49,15 @@
 
 ## Epic 3 — Track Management
 
-- [ ] **TRACK-01** · Go: PostgreSQL `tracks` table schema + migration · **S**
-- [ ] **TRACK-02** · Go: Echo REST endpoints — `GET /tracks`, `GET /tracks/:id`, `GET /tracks?search=` · **M**
-- [ ] **TRACK-03** · Go: Seed initial track data in PostgreSQL (popular circuits with GPS boundaries as GeoJSON) · **L**
+- [x] **TRACK-01** · Go: PostgreSQL `tracks` table schema + migration · **S** ✅ _migrations/20260402000001_track_schema_upgrade.sql_
+- [x] **TRACK-02** · Go: Echo REST endpoints — `GET /tracks`, `GET /tracks/:id`, `GET /tracks?search=` · **M** ✅ _internal/handler/track_handler.go_
+- [x] **TRACK-03** · Go: Seed initial track data in PostgreSQL (popular circuits with GPS boundaries as GeoJSON) · **L** ✅ _migrations/20260402000002_seed_tracks.sql (295 US car tracks + 701 configs, stable UUIDs)_
 - [ ] **TRACK-04** · Flutter: Track Browser screen — list + search (calls `GET /tracks`) · **M**
 - [ ] **TRACK-05** · Flutter: Track Detail screen — name, layout image, location, circuit length · **M**
 - [ ] **TRACK-06** · Flutter: Custom track creation — place start/finish line on map · **L**
 - [ ] **TRACK-07** · Flutter: Custom track — optional sector boundary placement · **M**
 - [ ] **TRACK-08** · Flutter: Save custom tracks to local SQLite (drift) · **S**
-- [ ] **TRACK-09** · Go: `POST /tracks` endpoint — accept custom track from user, store in PostgreSQL · **M**
+- [x] **TRACK-09** · Go: `POST /tracks` endpoint — accept custom track from user, store in PostgreSQL · **M** ✅ _internal/handler/track_handler.go, full CRUD for tracks + configs_
 - [ ] **TRACK-10** · Flutter: Publish custom track to backend (optional, user-triggered) · **S**
 
 ---

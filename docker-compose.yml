@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:17-alpine
@@ -10,7 +8,7 @@ services:
       POSTGRES_DB: ${DB_NAME:-perseus}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init-db:/docker-entrypoint-initdb.d
+      - ./internal/db:/docker-entrypoint-initdb.d
     ports:
       - "5432:5432"
     healthcheck:
@@ -33,7 +31,6 @@ services:
       - DB_PASSWORD=${DB_PASSWORD:-postgres}
       - DB_NAME=${DB_NAME:-perseus}
       - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
-      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
     ports:
       - "8080:8080"
     depends_on:
@@ -42,6 +39,18 @@ services:
     networks:
       - perseus-network
     restart: unless-stopped
+
+  dbmate:
+    image: ghcr.io/amacneil/dbmate
+    environment:
+      DATABASE_URL: postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
+    volumes:
+      - ./internal/db:/db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - perseus-network
 
   pgadmin:
     image: dpage/pgadmin4:latest

@@ -1,0 +1,490 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
+	"go.uber.org/zap"
+
+	"perseus/internal/model"
+)
+
+// TrackRepository defines data access functions related to tracks and configurations.
+type TrackRepository interface {
+	Create(ctx context.Context, input model.CreateTrackInput) (*model.Track, error)
+	Update(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error)
+	Delete(ctx context.Context, id string) error
+	GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error)
+	List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error)
+	GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error)
+	CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
+	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
+	DeleteConfig(ctx context.Context, trackID, configID string) error
+}
+
+// trackRepository is a sqlx-backed TrackRepository implementation.
+type trackRepository struct {
+	db  *sqlx.DB
+	log *zap.Logger
+}
+
+// NewTrackRepository constructs a new TrackRepository instance.
+func NewTrackRepository(db *sqlx.DB, log *zap.Logger) TrackRepository {
+	return &trackRepository{db: db, log: log}
+}
+
+// trackColumns is the standard SELECT column list for the tracks table.
+const trackColumns = `
+	id, name, length_m, altitude_m, country, official, track_type,
+	bounds_north, bounds_east, bounds_south, bounds_west,
+	center_lat, center_lng, types, user_id, created_at, updated_at`
+
+// configColumns is the standard SELECT column list for the track_configs table.
+const configColumns = `
+	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
+	length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_by, created_at, updated_at`
+
+func (r *trackRepository) Create(ctx context.Context, input model.CreateTrackInput) (*model.Track, error) {
+	var boundsNorth, boundsEast, boundsSouth, boundsWest, centerLat, centerLng *float64
+	if input.Bounds != nil {
+		boundsNorth = &input.Bounds.North
+		boundsEast = &input.Bounds.East
+		boundsSouth = &input.Bounds.South
+		boundsWest = &input.Bounds.West
+	}
+	if input.Center != nil {
+		centerLat = &input.Center.Lat
+		centerLng = &input.Center.Lng
+	}
+
+	official := false
+	if input.Official != nil {
+		official = *input.Official
+	}
+
+	query := fmt.Sprintf(`
+		INSERT INTO tracks (
+			name, length_m, altitude_m, country, official, track_type,
+			bounds_north, bounds_east, bounds_south, bounds_west,
+			center_lat, center_lng, types
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12, $13
+		)
+		RETURNING %s`, trackColumns)
+
+	var track model.Track
+	if err := r.db.QueryRowxContext(
+		ctx, query,
+		input.Name, input.LengthM, input.AltitudeM, input.Country, official, input.TrackType,
+		boundsNorth, boundsEast, boundsSouth, boundsWest,
+		centerLat, centerLng, input.Types,
+	).StructScan(&track); err != nil {
+		r.log.Error("failed to create track", zap.String("name", input.Name), zap.Error(err))
+		return nil, err
+	}
+
+	r.log.Debug("track created", zap.String("track_id", track.ID.String()), zap.String("name", track.Name))
+	track.PopulateComputed()
+	return &track, nil
+}
+
+func (r *trackRepository) Update(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error) {
+	setClauses := make([]string, 0)
+	args := make([]interface{}, 0)
+	idx := 1
+
+	if input.Name != nil {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", idx))
+		args = append(args, *input.Name)
+		idx++
+	}
+	if input.LengthM != nil {
+		setClauses = append(setClauses, fmt.Sprintf("length_m = $%d", idx))
+		args = append(args, *input.LengthM)
+		idx++
+	}
+	if input.AltitudeM != nil {
+		setClauses = append(setClauses, fmt.Sprintf("altitude_m = $%d", idx))
+		args = append(args, *input.AltitudeM)
+		idx++
+	}
+	if input.Country != nil {
+		setClauses = append(setClauses, fmt.Sprintf("country = $%d", idx))
+		args = append(args, *input.Country)
+		idx++
+	}
+	if input.Official != nil {
+		setClauses = append(setClauses, fmt.Sprintf("official = $%d", idx))
+		args = append(args, *input.Official)
+		idx++
+	}
+	if input.TrackType != nil {
+		setClauses = append(setClauses, fmt.Sprintf("track_type = $%d", idx))
+		args = append(args, *input.TrackType)
+		idx++
+	}
+	if input.Bounds != nil {
+		setClauses = append(setClauses,
+			fmt.Sprintf("bounds_north = $%d, bounds_east = $%d, bounds_south = $%d, bounds_west = $%d",
+				idx, idx+1, idx+2, idx+3))
+		args = append(args, input.Bounds.North, input.Bounds.East, input.Bounds.South, input.Bounds.West)
+		idx += 4
+	}
+	if input.Center != nil {
+		setClauses = append(setClauses,
+			fmt.Sprintf("center_lat = $%d, center_lng = $%d", idx, idx+1))
+		args = append(args, input.Center.Lat, input.Center.Lng)
+		idx += 2
+	}
+	if input.Types != nil {
+		setClauses = append(setClauses, fmt.Sprintf("types = $%d", idx))
+		args = append(args, input.Types)
+		idx++
+	}
+
+	setClauses = append(setClauses, "updated_at = NOW()")
+
+	query := fmt.Sprintf(`
+		UPDATE tracks SET %s WHERE id = $%d
+		RETURNING %s`,
+		strings.Join(setClauses, ", "), idx, trackColumns)
+
+	args = append(args, id)
+
+	var track model.Track
+	if err := r.db.QueryRowxContext(ctx, query, args...).StructScan(&track); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, model.ErrNotFound
+		}
+		r.log.Error("failed to update track", zap.String("track_id", id), zap.Error(err))
+		return nil, err
+	}
+
+	r.log.Debug("track updated", zap.String("track_id", id))
+	track.PopulateComputed()
+	return &track, nil
+}
+
+func (r *trackRepository) Delete(ctx context.Context, id string) error {
+	res, err := r.db.ExecContext(ctx, "DELETE FROM tracks WHERE id = $1", id)
+	if err != nil {
+		r.log.Error("failed to delete track", zap.String("track_id", id), zap.Error(err))
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return model.ErrNotFound
+	}
+
+	r.log.Debug("track deleted", zap.String("track_id", id))
+	return nil
+}
+
+func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error) {
+	trackQuery := fmt.Sprintf(`SELECT %s FROM tracks WHERE id = $1`, trackColumns)
+
+	var track model.Track
+	if err := r.db.GetContext(ctx, &track, trackQuery, id); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, model.ErrNotFound
+		}
+		r.log.Error("failed to retrieve track", zap.String("track_id", id), zap.Error(err))
+		return nil, err
+	}
+	track.PopulateComputed()
+
+	configQuery := fmt.Sprintf(`
+		SELECT %s FROM track_configs
+		WHERE track_id = $1 AND deleted = false
+		ORDER BY created_at ASC`, configColumns)
+
+	configs := make([]model.TrackConfig, 0)
+	if err := r.db.SelectContext(ctx, &configs, configQuery, id); err != nil {
+		r.log.Error("failed to retrieve track configs", zap.String("track_id", id), zap.Error(err))
+		return nil, err
+	}
+
+	return &model.TrackWithConfigs{Track: track, Configs: configs}, nil
+}
+
+func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error) {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE 1=1`, trackColumns))
+
+	args := make([]interface{}, 0)
+	idx := 1
+
+	if filters.Country != nil && *filters.Country != "" {
+		sb.WriteString(fmt.Sprintf(" AND country = $%d", idx))
+		args = append(args, *filters.Country)
+		idx++
+	}
+	if filters.TrackType != nil && *filters.TrackType != "" {
+		sb.WriteString(fmt.Sprintf(" AND track_type = $%d", idx))
+		args = append(args, *filters.TrackType)
+		idx++
+	}
+	if filters.Search != nil && *filters.Search != "" {
+		sb.WriteString(fmt.Sprintf(" AND name ILIKE $%d", idx))
+		args = append(args, "%"+*filters.Search+"%")
+		idx++
+	}
+	// Viewport filter: select tracks whose bounds overlap the given viewport rectangle.
+	if filters.BoundsNorth != nil && filters.BoundsSouth != nil &&
+		filters.BoundsEast != nil && filters.BoundsWest != nil {
+		sb.WriteString(fmt.Sprintf(
+			" AND bounds_north >= $%d AND bounds_south <= $%d AND bounds_east >= $%d AND bounds_west <= $%d",
+			idx, idx+1, idx+2, idx+3))
+		args = append(args, *filters.BoundsSouth, *filters.BoundsNorth, *filters.BoundsWest, *filters.BoundsEast)
+		idx += 4
+	}
+
+	limit := filters.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := filters.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	sb.WriteString(fmt.Sprintf(" ORDER BY official DESC, name ASC LIMIT $%d OFFSET $%d", idx, idx+1))
+	args = append(args, limit, offset)
+
+	rows, err := r.db.QueryxContext(ctx, sb.String(), args...)
+	if err != nil {
+		r.log.Error("failed to list tracks", zap.Error(err))
+		return nil, err
+	}
+	defer rows.Close()
+
+	tracks := make([]model.Track, 0)
+	for rows.Next() {
+		var track model.Track
+		if err := rows.StructScan(&track); err != nil {
+			r.log.Error("failed scanning track row", zap.Error(err))
+			return nil, err
+		}
+		track.PopulateComputed()
+		tracks = append(tracks, track)
+	}
+
+	return tracks, nil
+}
+
+func (r *trackRepository) GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error) {
+	query := fmt.Sprintf(`
+		SELECT %s FROM track_configs
+		WHERE track_id = $1 AND deleted = false
+		ORDER BY created_at ASC`, configColumns)
+
+	configs := make([]model.TrackConfig, 0)
+	if err := r.db.SelectContext(ctx, &configs, query, trackID); err != nil {
+		r.log.Error("failed to retrieve track configs", zap.String("track_id", trackID), zap.Error(err))
+		return nil, err
+	}
+
+	return configs, nil
+}
+
+func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
+	query := fmt.Sprintf(`
+		INSERT INTO track_configs (
+			track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
+			length_m, start_line, split_lines, finish_line, corners, sample_driving_line
+		) VALUES (
+			$1, $2, COALESCE($3, false), COALESCE($4, false), false, COALESCE($5, false), COALESCE($6, false), COALESCE($7, false),
+			$8, $9, $10, $11, $12, $13
+		)
+		RETURNING %s`, configColumns)
+
+	var config model.TrackConfig
+	err := r.db.QueryRowxContext(
+		ctx, query,
+		trackID, input.Name,
+		input.IsDefault, input.Official, input.BridgeToGate, input.HillClimb, input.HillClimbWithoutStart,
+		input.LengthM,
+		nullableJSON(input.StartLine),
+		nullableJSON(input.SplitLines),
+		nullableJSON(input.FinishLine),
+		nullableJSON(input.Corners),
+		nullableJSON(input.SampleDrivingLine),
+	).StructScan(&config)
+	if err != nil {
+		if pgErr := pgErrCode(err); pgErr != "" {
+			switch pgErr {
+			case "23505": // unique_violation
+				r.log.Warn("track config conflict", zap.String("track_id", trackID), zap.String("name", input.Name))
+				return nil, model.ErrConflict
+			case "23503": // foreign_key_violation
+				return nil, model.ErrNotFound
+			}
+		}
+		r.log.Error("failed to create track config", zap.String("track_id", trackID), zap.Error(err))
+		return nil, err
+	}
+
+	r.log.Debug("track config created", zap.String("config_id", config.ID.String()), zap.String("track_id", trackID))
+	return &config, nil
+}
+
+func (r *trackRepository) UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error) {
+	setClauses := make([]string, 0)
+	args := make([]interface{}, 0)
+	idx := 1
+
+	if input.Name != nil {
+		setClauses = append(setClauses, fmt.Sprintf("name = $%d", idx))
+		args = append(args, *input.Name)
+		idx++
+	}
+	if input.IsDefault != nil {
+		setClauses = append(setClauses, fmt.Sprintf("is_default = $%d", idx))
+		args = append(args, *input.IsDefault)
+		idx++
+	}
+	if input.Official != nil {
+		setClauses = append(setClauses, fmt.Sprintf("official = $%d", idx))
+		args = append(args, *input.Official)
+		idx++
+	}
+	if input.Deleted != nil {
+		setClauses = append(setClauses, fmt.Sprintf("deleted = $%d", idx))
+		args = append(args, *input.Deleted)
+		idx++
+	}
+	if input.BridgeToGate != nil {
+		setClauses = append(setClauses, fmt.Sprintf("bridge_to_gate = $%d", idx))
+		args = append(args, *input.BridgeToGate)
+		idx++
+	}
+	if input.HillClimb != nil {
+		setClauses = append(setClauses, fmt.Sprintf("hill_climb = $%d", idx))
+		args = append(args, *input.HillClimb)
+		idx++
+	}
+	if input.HillClimbWithoutStart != nil {
+		setClauses = append(setClauses, fmt.Sprintf("hill_climb_without_start = $%d", idx))
+		args = append(args, *input.HillClimbWithoutStart)
+		idx++
+	}
+	if input.LengthM != nil {
+		setClauses = append(setClauses, fmt.Sprintf("length_m = $%d", idx))
+		args = append(args, *input.LengthM)
+		idx++
+	}
+	if input.StartLine != nil {
+		setClauses = append(setClauses, fmt.Sprintf("start_line = $%d", idx))
+		args = append(args, nullableJSON(input.StartLine))
+		idx++
+	}
+	if input.SplitLines != nil {
+		setClauses = append(setClauses, fmt.Sprintf("split_lines = $%d", idx))
+		args = append(args, nullableJSON(input.SplitLines))
+		idx++
+	}
+	if input.FinishLine != nil {
+		setClauses = append(setClauses, fmt.Sprintf("finish_line = $%d", idx))
+		args = append(args, nullableJSON(input.FinishLine))
+		idx++
+	}
+	if input.Corners != nil {
+		setClauses = append(setClauses, fmt.Sprintf("corners = $%d", idx))
+		args = append(args, nullableJSON(input.Corners))
+		idx++
+	}
+	if input.SampleDrivingLine != nil {
+		setClauses = append(setClauses, fmt.Sprintf("sample_driving_line = $%d", idx))
+		args = append(args, nullableJSON(input.SampleDrivingLine))
+		idx++
+	}
+
+	setClauses = append(setClauses, "updated_at = NOW()")
+
+	query := fmt.Sprintf(`
+		UPDATE track_configs SET %s
+		WHERE id = $%d AND track_id = $%d
+		RETURNING %s`,
+		strings.Join(setClauses, ", "), idx, idx+1, configColumns)
+
+	args = append(args, configID, trackID)
+
+	var config model.TrackConfig
+	if err := r.db.QueryRowxContext(ctx, query, args...).StructScan(&config); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, model.ErrNotFound
+		}
+		r.log.Error("failed to update track config", zap.String("config_id", configID), zap.Error(err))
+		return nil, err
+	}
+
+	r.log.Debug("track config updated", zap.String("config_id", configID))
+	return &config, nil
+}
+
+func (r *trackRepository) DeleteConfig(ctx context.Context, trackID, configID string) error {
+	res, err := r.db.ExecContext(ctx, "DELETE FROM track_configs WHERE id = $1 AND track_id = $2", configID, trackID)
+	if err != nil {
+		r.log.Error("failed to delete track config", zap.String("config_id", configID), zap.Error(err))
+		return err
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return model.ErrNotFound
+	}
+
+	r.log.Debug("track config deleted", zap.String("config_id", configID))
+	return nil
+}
+
+// pgErrCode extracts the PostgreSQL error code from pgconn errors returned by pgx.
+// Returns an empty string if err is not a postgres error.
+func pgErrCode(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+func nullableJSON(raw interface{}) interface{} {
+	switch v := raw.(type) {
+	case nil:
+		return nil
+	case json.RawMessage:
+		if len(v) == 0 {
+			return nil
+		}
+		return []byte(v)
+	case *json.RawMessage:
+		if v == nil || len(*v) == 0 {
+			return nil
+		}
+		return []byte(*v)
+	case []byte:
+		if len(v) == 0 {
+			return nil
+		}
+		return v
+	default:
+		return v
+	}
+}
