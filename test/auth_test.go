@@ -15,6 +15,7 @@ import (
 	firebase "firebase.google.com/go/v4"
 	firebaseauth "firebase.google.com/go/v4/auth"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
@@ -71,6 +72,8 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userService := service.NewUserService(userRepo, log)
 	trackService := service.NewTrackService(trackRepo, log)
+	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, log)
+	require.NoError(t, err, "failed to initialize mqtt service")
 
 	authenticator := middleware.NewAuthenticator(authClient, log)
 	authMiddleware := authenticator.Middleware()
@@ -81,9 +84,25 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userHandler := handler.NewUserHandler(userService, log)
 	trackHandler := handler.NewTrackHandler(trackService, log)
+	mqttHandler := handler.NewMQTTHandler(mqttService, log)
 
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
+
+	telemetryRepo := repository.NewTelemetryRepository(database, log)
+	telemetryService := service.NewTelemetryService(telemetryRepo, log)
+	telemetryHandler := handler.NewTelemetryHandler(telemetryService, log)
+
+	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, log)
+	telemetryAuthMiddleware := func(c *gin.Context) {
+		authMiddleware(c)
+		if c.IsAborted() {
+			return
+		}
+		userUUIDMiddleware(c)
+	}
+	telemetryHandler.RegisterRoutes(router.Group(""), telemetryAuthMiddleware)
 
 	return &testEnv{
 		router:     router,
@@ -167,6 +186,41 @@ func exchangeCustomToken(apiKey, customToken string) (string, error) {
 
 func randomInt() int64 {
 	return time.Now().UnixNano()
+}
+
+// firebaseAndDBUser holds a Firebase user with a corresponding DB user row.
+type firebaseAndDBUser struct {
+	UID        string
+	IDToken    string
+	InternalID uuid.UUID
+}
+
+// createFirebaseAndDBUser creates a Firebase user, a matching users row in the DB, and returns both IDs.
+func createFirebaseAndDBUser(t *testing.T, env *testEnv) *firebaseAndDBUser {
+	t.Helper()
+	fbUser := createFirebaseUser(t, env)
+
+	payload := model.CreateUserInput{
+		FirebaseAuthID: fbUser.UID,
+		FirstName:      "Test",
+		LastName:       "User",
+	}
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusCreated, w.Code, "create db user: %s", w.Body.String())
+
+	var created model.User
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+
+	return &firebaseAndDBUser{
+		UID:        fbUser.UID,
+		IDToken:    fbUser.IDToken,
+		InternalID: created.ID,
+	}
 }
 
 // --- Tests ---
