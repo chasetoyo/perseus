@@ -393,9 +393,10 @@ type SampleListResponse struct {
 
 // SessionListResponse wraps paginated session results.
 type SessionListResponse struct {
-	Sessions []Session `json:"sessions"`
-	Limit    int       `json:"limit"`
-	Offset   int       `json:"offset"`
+	Sessions   []Session `json:"sessions"`
+	Limit      int       `json:"limit"`
+	Offset     int       `json:"offset"`
+	TotalCount int       `json:"total_count"`
 }
 
 // TelemetryQueryParams are query filters for GET /sessions/:id/samples.

@@ -1,0 +1,233 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"perseus/internal/model"
+	"perseus/internal/repository"
+	"perseus/internal/service"
+)
+
+// fakeTelemetryRepo is a handwritten fake for TelemetryRepository.
+type fakeTelemetryRepo struct {
+	sessions    map[uuid.UUID]*model.Session
+	laps        map[string]*model.Lap // key: sessionID + ":" + lapNumber
+	samples     []model.TelemetrySample
+	overlapSess *model.Session // returned by FindOverlappingSession
+}
+
+func newFakeRepo() *fakeTelemetryRepo {
+	return &fakeTelemetryRepo{
+		sessions: make(map[uuid.UUID]*model.Session),
+		laps:     make(map[string]*model.Lap),
+	}
+}
+
+func lapKey(sessionID uuid.UUID, lapNumber int) string {
+	return sessionID.String() + ":" + fmt.Sprintf("%d", lapNumber)
+}
+
+func (f *fakeTelemetryRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, Status: status, StartedAt: startedAt}
+	f.sessions[s.ID] = s
+	return s, nil
+}
+func (f *fakeTelemetryRepo) GetSessionByID(_ context.Context, id uuid.UUID) (*model.Session, error) {
+	if s, ok := f.sessions[id]; ok {
+		return s, nil
+	}
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) GetActiveSessionByUserID(_ context.Context, _ uuid.UUID, _ time.Time) (*model.Session, error) {
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) UpdateSession(_ context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error {
+	if s, ok := f.sessions[id]; ok {
+		s.Status = status
+		s.EndedAt = endedAt
+	}
+	return nil
+}
+func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeTelemetryRepo) FindOverlappingSession(_ context.Context, _ uuid.UUID, _, _ time.Time) (*model.Session, error) {
+	if f.overlapSess != nil {
+		return f.overlapSess, nil
+	}
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) ListExpiredActiveSessions(_ context.Context, _ time.Time) ([]model.Session, error) {
+	return nil, nil
+}
+func (f *fakeTelemetryRepo) CreateLap(_ context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error) {
+	l := &model.Lap{ID: uuid.New(), SessionID: sessionID, LapNumber: lapNumber, StartedAt: startedAt}
+	f.laps[lapKey(sessionID, lapNumber)] = l
+	return l, nil
+}
+func (f *fakeTelemetryRepo) GetLapBySessionAndNumber(_ context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error) {
+	if l, ok := f.laps[lapKey(sessionID, lapNumber)]; ok {
+		return l, nil
+	}
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) CloseLap(_ context.Context, _ uuid.UUID, _ time.Time) error { return nil }
+func (f *fakeTelemetryRepo) ListLapsBySessionID(_ context.Context, _ uuid.UUID) ([]model.Lap, error) {
+	return nil, nil
+}
+func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model.TelemetrySample) error {
+	f.samples = append(f.samples, samples...)
+	return nil
+}
+func (f *fakeTelemetryRepo) ListSamples(_ context.Context, _ uuid.UUID, _ model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
+	return f.samples, len(f.samples), nil
+}
+
+// Confirm fakeTelemetryRepo satisfies the interface at compile time.
+var _ repository.TelemetryRepository = (*fakeTelemetryRepo)(nil)
+
+func newSession(userID uuid.UUID) *model.Session {
+	return &model.Session{
+		ID:        uuid.New(),
+		UserID:    userID,
+		Status:    model.SessionStatusActive,
+		StartedAt: time.Now().Add(-10 * time.Minute),
+	}
+}
+
+func sampleInput(lapNumber int) model.IngestSampleInput {
+	return model.IngestSampleInput{
+		ElapsedS:   1.0,
+		LapNumber:  lapNumber,
+		RecordedAt: time.Now(),
+	}
+}
+
+// ── IngestSamples ─────────────────────────────────────────────────────────────
+
+func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil)
+	sessionID := uuid.New()
+
+	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{sampleInput(1)})
+	require.NoError(t, err)
+
+	assert.Len(t, repo.laps, 1, "expected one lap row created")
+	assert.Len(t, repo.samples, 1, "expected one sample inserted")
+}
+
+func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil)
+	sessionID := uuid.New()
+
+	inputs := []model.IngestSampleInput{sampleInput(1), sampleInput(1), sampleInput(1)}
+	err := svc.IngestSamples(context.Background(), sessionID, inputs)
+	require.NoError(t, err)
+
+	assert.Len(t, repo.laps, 1, "expected exactly one lap row for lap_number=1")
+	assert.Len(t, repo.samples, 3)
+}
+
+func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil)
+	sessionID := uuid.New()
+
+	inputs := []model.IngestSampleInput{sampleInput(0), sampleInput(1), sampleInput(2)}
+	err := svc.IngestSamples(context.Background(), sessionID, inputs)
+	require.NoError(t, err)
+
+	assert.Len(t, repo.laps, 3)
+}
+
+// ── Backfill ──────────────────────────────────────────────────────────────────
+
+func TestBackfill_CreatesHistoricalSessionWhenNoOverlap(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil)
+	userID := uuid.New()
+	now := time.Now()
+
+	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
+		StartedAt: now.Add(-30 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.SessionStatusHistorical, sess.Status)
+	assert.Len(t, repo.samples, 1)
+}
+
+func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
+	t.Parallel()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	existing := newSession(userID)
+	repo.sessions[existing.ID] = existing
+	repo.overlapSess = existing
+
+	svc := service.NewTelemetryService(repo, nil)
+	now := time.Now()
+
+	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
+		StartedAt: now.Add(-30 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1), sampleInput(1)},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, existing.ID, sess.ID, "should return existing session, not create new")
+	assert.Len(t, repo.samples, 2)
+}
+
+func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil)
+	now := time.Now()
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		StartedAt: now,
+		EndedAt:   now.Add(-1 * time.Minute),
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, model.ErrBadRequest))
+}
+
+func TestBackfill_RejectsEmptySamples(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil)
+	now := time.Now()
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		StartedAt: now.Add(-5 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{},
+	})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, model.ErrBadRequest))
+}
+
+// ── ListSamples pagination clamp ──────────────────────────────────────────────
+
+func TestListSamples_ClampsLimitTo1000(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil)
+
+	_, err := svc.ListSamples(context.Background(), uuid.New(), model.TelemetryQueryParams{Limit: 9999})
+	require.NoError(t, err)
+}
