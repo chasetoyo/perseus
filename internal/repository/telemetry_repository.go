@@ -218,7 +218,7 @@ func (r *telemetryRepository) CloseLap(ctx context.Context, lapID uuid.UUID, end
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE laps
 		SET ended_at    = $1,
-		    duration_ms = EXTRACT(EPOCH FROM ($1 - started_at))::INTEGER * 1000
+		    duration_ms = ROUND(EXTRACT(EPOCH FROM ($1 - started_at)) * 1000)::INTEGER
 		WHERE id = $2`,
 		endedAt, lapID,
 	)
