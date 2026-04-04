@@ -9,4 +9,4 @@ paths:
 - **Mock external interfaces** cleanly using generated or handwritten mocks.
 - Separate **fast unit tests** from slower integration and E2E tests.
 - Ensure **test coverage** for every exported function, with behavioral checks.
-- Use tools like 'go test -cover' to ensure adequate test coverage.
+- Run tests with `go test -v -coverpkg=./... -coverprofile=coverage.out ./...` or use the `test` target in the Makefile.
