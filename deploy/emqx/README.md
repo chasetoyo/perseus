@@ -6,9 +6,8 @@ EMQX verifies JWT signatures using the RSA public key from the Firebase service 
 Run this once and commit the result (it is a public key — no secrets).
 
 ```bash
-cat /path/to/firebase-service-account.json \
-  | jq -r '.private_key' \
-  | openssl rsa -pubout \
+jq -r '.private_key' /path/to/firebase-service-account.json \
+  | openssl pkey -pubout \
   > deploy/emqx/jwt_public_key.pem
 ```
 

@@ -65,7 +65,7 @@ services:
       - DATABASE_URL=postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
       - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
       - REDIS_URL=redis://redis:6379
-      - MQTT_BROKER_URL=${MQTT_BROKER_URL:-tcp://mosquitto:1883}
+      - MQTT_BROKER_URL=${MQTT_BROKER_URL:-tcp://emqx:1883}
       - MQTT_TOPIC_PREFIX=${MQTT_TOPIC_PREFIX:-raceline}
     depends_on:
       db:
@@ -81,7 +81,6 @@ services:
     container_name: perseus-emqx
     ports:
       - "1883:1883"
-      - "8083:8083"
       - "18083:18083"
     volumes:
       - ./deploy/emqx/emqx.conf:/opt/emqx/etc/emqx.conf
