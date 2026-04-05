@@ -846,6 +846,36 @@ paths:
       tags:
       - Tracks
   /api/v1/tracks/{trackID}:
+    delete:
+      description: Deletes a track and associated configurations
+      parameters:
+      - description: Track ID
+        in: path
+        name: trackID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete a track
+      tags:
+      - Tracks
     get:
       description: Returns a track and all associated configurations
       parameters:
@@ -876,90 +906,6 @@ paths:
       security:
       - OAuth2Password: []
       summary: Retrieve a track with configurations
-      tags:
-      - Tracks
-  /api/v1/users:
-    post:
-      consumes:
-      - application/json
-      description: Verifies Firebase token and creates a local user record
-      parameters:
-      - description: User payload
-        in: body
-        name: user
-        required: true
-        schema:
-          $ref: '#/definitions/model.CreateUserInput'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/model.User'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-      security:
-      - OAuth2Password: []
-      summary: Create or link a user
-      tags:
-      - Users
-  /health:
-    get:
-      description: Returns a simple status to indicate the service is up
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/main.healthResponse'
-      summary: Service health check
-      tags:
-      - Diagnostics
-  /tracks/{trackID}:
-    delete:
-      description: Deletes a track and associated configurations
-      parameters:
-      - description: Track ID
-        in: path
-        name: trackID
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-          schema:
-            type: string
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/model.ErrorResponse'
-      security:
-      - OAuth2Password: []
-      summary: Delete a track
       tags:
       - Tracks
     put:
@@ -1002,7 +948,7 @@ paths:
       summary: Update a track
       tags:
       - Tracks
-  /tracks/{trackID}/configs:
+  /api/v1/tracks/{trackID}/configs:
     get:
       description: Retrieves all configurations for a given track
       parameters:
@@ -1079,7 +1025,7 @@ paths:
       summary: Create a track configuration
       tags:
       - TrackConfigs
-  /tracks/{trackID}/configs/{configID}:
+  /api/v1/tracks/{trackID}/configs/{configID}:
     delete:
       description: Removes a configuration from a track
       parameters:
@@ -1160,6 +1106,59 @@ paths:
       summary: Update a track configuration
       tags:
       - TrackConfigs
+  /api/v1/users:
+    post:
+      consumes:
+      - application/json
+      description: Verifies Firebase token and creates a local user record
+      parameters:
+      - description: User payload
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateUserInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.User'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Create or link a user
+      tags:
+      - Users
+  /health:
+    get:
+      description: Returns a simple status to indicate the service is up
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.healthResponse'
+      summary: Service health check
+      tags:
+      - Diagnostics
   /version:
     get:
       description: Returns the service name and version metadata

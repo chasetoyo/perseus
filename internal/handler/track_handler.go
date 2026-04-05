@@ -158,7 +158,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 // @Failure      400      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
-// @Router       /tracks/{trackID} [put]
+// @Router       /api/v1/tracks/{trackID} [put]
 func (h *TrackHandler) updateTrack(c *gin.Context) {
 	trackID := c.Param("trackID")
 	if !isValidUUID(trackID) {
@@ -192,7 +192,7 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 // @Failure      400      {object} model.ErrorResponse
 // @Failure      404      {object} model.ErrorResponse
 // @Failure      500      {object} model.ErrorResponse
-// @Router       /tracks/{trackID} [delete]
+// @Router       /api/v1/tracks/{trackID} [delete]
 func (h *TrackHandler) deleteTrack(c *gin.Context) {
 	trackID := c.Param("trackID")
 	if !isValidUUID(trackID) {
@@ -218,7 +218,7 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 // @Failure      400      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
-// @Router       /tracks/{trackID}/configs [get]
+// @Router       /api/v1/tracks/{trackID}/configs [get]
 func (h *TrackHandler) getTrackConfigs(c *gin.Context) {
 	trackID := c.Param("trackID")
 	if !isValidUUID(trackID) {
@@ -249,7 +249,7 @@ func (h *TrackHandler) getTrackConfigs(c *gin.Context) {
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      409      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
-// @Router       /tracks/{trackID}/configs [post]
+// @Router       /api/v1/tracks/{trackID}/configs [post]
 func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 	if !isValidUUID(trackID) {
@@ -287,7 +287,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 // @Failure      400       {object}  model.ErrorResponse
 // @Failure      404       {object}  model.ErrorResponse
 // @Failure      500       {object}  model.ErrorResponse
-// @Router       /tracks/{trackID}/configs/{configID} [put]
+// @Router       /api/v1/tracks/{trackID}/configs/{configID} [put]
 func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 	configID := c.Param("configID")
@@ -323,7 +323,7 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 // @Failure      400       {object} model.ErrorResponse
 // @Failure      404       {object} model.ErrorResponse
 // @Failure      500       {object} model.ErrorResponse
-// @Router       /tracks/{trackID}/configs/{configID} [delete]
+// @Router       /api/v1/tracks/{trackID}/configs/{configID} [delete]
 func (h *TrackHandler) deleteTrackConfig(c *gin.Context) {
 	trackID := c.Param("trackID")
 	configID := c.Param("configID")
