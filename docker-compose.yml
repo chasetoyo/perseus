@@ -77,15 +77,18 @@ services:
     restart: unless-stopped
 
   emqx:
-    image: emqx/emqx:5.8
+    image: emqx/emqx:6.2.0
     container_name: perseus-emqx
     ports:
       - "1883:1883"
       - "18083:18083"
     volumes:
-      - ./deploy/emqx/emqx.conf:/opt/emqx/etc/emqx.conf
+      - ./deploy/emqx/base.hocon:/opt/emqx/etc/base.hocon
       - ./deploy/emqx/acl.conf:/opt/emqx/etc/acl.conf
       - ./deploy/emqx/jwt_public_key.pem:/opt/emqx/etc/jwt_public_key.pem
+    environment:
+      - EMQX_NODE__COOKIE=emqxsecretcookie
+      - EMQX_NODE__NAME=emqx@127.0.0.1
     networks:
       - perseus-network
     restart: unless-stopped

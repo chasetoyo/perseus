@@ -103,7 +103,7 @@ func TestMQTTCredentials_JWTClaimsAreCorrect(t *testing.T) {
 	var claims map[string]any
 	require.NoError(t, json.Unmarshal(raw, &claims))
 
-	assert.Equal(t, true, claims["mqtt"], "mqtt claim must be true")
+	assert.Equal(t, "true", claims["mqtt"], "mqtt claim must be true")
 	assert.Equal(t, fbUser.UID, claims["parent_uid"], "parent_uid must equal the Firebase UID")
 	assert.Equal(t, resp.UserID, claims["username"], "username claim must match returned user_id")
 	assert.Equal(t, resp.UserID, claims["clientid"], "clientid claim must match returned user_id")

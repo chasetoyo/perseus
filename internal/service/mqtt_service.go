@@ -121,7 +121,7 @@ func (s *mqttService) GenerateCredentials(ctx context.Context, ownerUID string) 
 	}
 
 	claims := map[string]any{
-		"mqtt":       true,
+		"mqtt":       "true",
 		"parent_uid": ownerUID,
 		"clientid":   uid,
 		"username":   uid,
