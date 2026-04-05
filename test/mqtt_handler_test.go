@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"perseus/internal/config"
 	"perseus/internal/model"
 )
 
@@ -97,12 +96,8 @@ func TestMQTTCredentials_JWTClaimsAreCorrect(t *testing.T) {
 	parts := strings.Split(resp.AccessToken, ".")
 	require.Len(t, parts, 3, "access_token must be a three-part JWT")
 
-	// Decode the payload (second part). Add padding if needed.
-	payload := parts[1]
-	if rem := len(payload) % 4; rem != 0 {
-		payload += strings.Repeat("=", 4-rem)
-	}
-	raw, err := base64.URLEncoding.DecodeString(payload)
+	// Decode the payload (second part).
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	require.NoError(t, err, "JWT payload must be valid base64url")
 
 	var claims map[string]any
@@ -131,9 +126,7 @@ func TestMQTTCredentials_CacheWarms(t *testing.T) {
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 
 	// Inspect Redis directly.
-	cfg, err := config.Load()
-	require.NoError(t, err)
-	opts, err := redis.ParseURL(cfg.RedisURL)
+	opts, err := redis.ParseURL(env.redisURL)
 	require.NoError(t, err)
 	rc := redis.NewClient(opts)
 	t.Cleanup(func() { rc.Close() })

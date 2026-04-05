@@ -39,6 +39,7 @@ type testEnv struct {
 	firebaseDB *sqlx.DB
 	authClient *firebaseauth.Client
 	apiKey     string
+	redisURL   string
 }
 
 // setupTestEnv creates a real Gin router wired to a real Firebase client and PostgreSQL DB.
@@ -108,6 +109,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 		firebaseDB: database,
 		authClient: authClient,
 		apiKey:     apiKey,
+		redisURL:   cfg.RedisURL,
 	}
 }
 
