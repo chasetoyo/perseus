@@ -44,7 +44,7 @@ func NewTrackRepository(db *sqlx.DB, log *zap.Logger) TrackRepository {
 const trackColumns = `
 	id, name, length_m, altitude_m, country, official, track_type,
 	bounds_north, bounds_east, bounds_south, bounds_west,
-	center_lat, center_lng, types, user_id, created_at, updated_at`
+	center_lat, center_lng, types, user_id, deleted, deleted_at, created_at, updated_at`
 
 // configColumns is the standard SELECT column list for the track_configs table.
 const configColumns = `
@@ -193,7 +193,7 @@ func (r *trackRepository) Delete(ctx context.Context, id string) error {
 }
 
 func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error) {
-	trackQuery := fmt.Sprintf(`SELECT %s FROM tracks WHERE id = $1`, trackColumns)
+	trackQuery := fmt.Sprintf(`SELECT %s FROM tracks WHERE id = $1 AND deleted = false`, trackColumns)
 
 	var track model.Track
 	if err := r.db.GetContext(ctx, &track, trackQuery, id); err != nil {
@@ -221,7 +221,7 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model
 
 func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error) {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE 1=1`, trackColumns))
+	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE deleted = false`, trackColumns))
 
 	args := make([]interface{}, 0)
 	idx := 1
@@ -478,8 +478,9 @@ func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, lat, ln
 		  AND t.bounds_south <= $1
 		  AND t.bounds_east  >= $2
 		  AND t.bounds_west  <= $2
-		  AND tc.is_default = true
-		  AND tc.deleted    = false
+		  AND t.deleted      = false
+		  AND tc.is_default  = true
+		  AND tc.deleted     = false
 		ORDER BY t.id
 		LIMIT 1`,
 		lat, lng,
