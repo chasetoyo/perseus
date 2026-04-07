@@ -22,6 +22,7 @@ const (
 	authorizationHeader = "Authorization"
 	bearerPrefix        = "Bearer "
 	firebaseUIDKey      = contextKey("firebase_uid")
+	firebaseTokenKey    = contextKey("firebase_token")
 	requestIDKey        = contextKey("request_id")
 	requestIDHeader     = "X-Request-ID"
 )
@@ -65,8 +66,10 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 
 		uid := token.UID
 		ctx := context.WithValue(c.Request.Context(), firebaseUIDKey, uid)
+		ctx = context.WithValue(ctx, firebaseTokenKey, token)
 		c.Request = c.Request.WithContext(ctx)
 		c.Set(string(firebaseUIDKey), uid)
+		c.Set(string(firebaseTokenKey), token)
 
 		c.Next()
 	}
@@ -79,6 +82,15 @@ func FirebaseUIDFromContext(ctx context.Context) (string, bool) {
 		return uid, true
 	}
 	return "", false
+}
+
+// FirebaseTokenFromContext retrieves the verified Firebase token from context.
+func FirebaseTokenFromContext(ctx context.Context) (*auth.Token, bool) {
+	val := ctx.Value(firebaseTokenKey)
+	if t, ok := val.(*auth.Token); ok && t != nil {
+		return t, true
+	}
+	return nil, false
 }
 
 // RequestIDFromContext retrieves the request ID from context.
