@@ -36,7 +36,7 @@ type TelemetryRepository interface {
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
 }
 
-const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, created_at, updated_at`
+const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
 
@@ -75,7 +75,7 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 func (r *telemetryRepository) GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error) {
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx,
-		`SELECT `+sessionColumns+` FROM sessions WHERE id = $1`, id,
+		`SELECT `+sessionColumns+` FROM sessions WHERE id = $1 AND deleted = false`, id,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, model.ErrNotFound
@@ -94,6 +94,7 @@ func (r *telemetryRepository) GetActiveSessionByUserID(ctx context.Context, user
 		WHERE user_id = $1
 		  AND status IN ('staging', 'active')
 		  AND updated_at > $2
+		  AND deleted = false
 		ORDER BY updated_at DESC
 		LIMIT 1`,
 		userID, cutoff,
@@ -120,7 +121,7 @@ func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, s
 }
 
 func (r *telemetryRepository) ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error) {
-	whereClause := `WHERE user_id = $1`
+	whereClause := `WHERE user_id = $1 AND deleted = false`
 	args := []interface{}{userID}
 
 	if params.Status != "" {
@@ -155,6 +156,7 @@ func (r *telemetryRepository) FindOverlappingSession(ctx context.Context, userID
 		  AND started_at <= $3
 		  AND (ended_at IS NULL OR ended_at >= $2)
 		  AND status != 'historical'
+		  AND deleted = false
 		ORDER BY started_at DESC
 		LIMIT 1`,
 		userID, startedAt, endedAt,
@@ -174,7 +176,8 @@ func (r *telemetryRepository) ListExpiredActiveSessions(ctx context.Context, cut
 		SELECT `+sessionColumns+`
 		FROM sessions
 		WHERE status IN ('staging', 'active')
-		  AND updated_at < $1`,
+		  AND updated_at < $1
+		  AND deleted = false`,
 		cutoff,
 	)
 	if err != nil {
