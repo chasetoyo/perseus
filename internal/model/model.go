@@ -125,7 +125,7 @@ type CreateProfileInput struct {
 type UpdateProfileInput struct {
 	FirstName *string  `json:"first_name"`
 	LastName  *string  `json:"last_name"`
-	Username  *string  `json:"username"`
+	Username  *string  `json:"username" binding:"omitempty,min=3,max=30"`
 	Birthday  *string  `json:"birthday"`
 	Gender    *string  `json:"gender"`
 	HeightCM  *float64 `json:"height_cm"`
