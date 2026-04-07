@@ -26,7 +26,7 @@ SELECT
     id,
     first_name,
     last_name,
-    'user_' || SUBSTRING(id::TEXT, 1, 8),
+    'user_' || REPLACE(id::TEXT, '-', ''),
     birthday,
     gender,
     height_cm,
