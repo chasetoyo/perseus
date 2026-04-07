@@ -3,12 +3,12 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -38,6 +38,7 @@ func NewUserRepository(db *sqlx.DB, log *zap.Logger) UserRepository {
 	return &userRepository{db: db, log: log}
 }
 
+// Create inserts a new user identity record and returns it.
 func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*model.User, error) {
 	const query = `
 		INSERT INTO users (firebase_auth_id)
@@ -47,7 +48,7 @@ func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*
 
 	var user model.User
 	if err := r.db.QueryRowxContext(ctx, query, params.FirebaseAuthID).StructScan(&user); err != nil {
-		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+		if pgErrCode(err) == "23505" {
 			r.log.Warn("conflict creating user", zap.String("firebase_auth_id", params.FirebaseAuthID))
 			return nil, model.ErrConflict
 		}
@@ -59,6 +60,7 @@ func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*
 	return &user, nil
 }
 
+// GetByFirebaseID retrieves a non-deleted user by their Firebase UID.
 func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error) {
 	const query = `
 		SELECT id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
@@ -68,7 +70,7 @@ func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string)
 
 	var user model.User
 	if err := r.db.GetContext(ctx, &user, query, firebaseID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, model.ErrNotFound
 		}
 		r.log.Error("failed to retrieve user by firebase id", zap.String("firebase_id", firebaseID), zap.Error(err))
@@ -78,6 +80,7 @@ func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string)
 	return &user, nil
 }
 
+// GetByID retrieves a non-deleted user by their internal UUID.
 func (r *userRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User, error) {
 	const query = `
 		SELECT id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
@@ -87,7 +90,7 @@ func (r *userRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User
 
 	var user model.User
 	if err := r.db.GetContext(ctx, &user, query, id); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, model.ErrNotFound
 		}
 		r.log.Error("failed to retrieve user by id", zap.String("user_id", id.String()), zap.Error(err))
@@ -97,6 +100,7 @@ func (r *userRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User
 	return &user, nil
 }
 
+// SoftDelete marks a user as deleted and cascades to their sessions and tracks in a single transaction.
 func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -104,7 +108,7 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	now := time.Now()
+	now := time.Now().UTC()
 
 	res, err := tx.ExecContext(ctx,
 		`UPDATE users SET deleted = true, deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted = false`,
@@ -132,6 +136,10 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	); err != nil {
 		return fmt.Errorf("cascade tracks: %w", err)
 	}
+
+	// track_configs are accessed only through their parent tracks; since tracks are
+	// soft-deleted above, their configs become unreachable once Task 8's GetWithConfigs
+	// filter is applied. No direct cascade to track_configs is needed.
 
 	return tx.Commit()
 }
