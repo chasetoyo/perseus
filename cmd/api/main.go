@@ -116,8 +116,11 @@ func main() {
 
 	userRepo := repository.NewUserRepository(database, logger)
 	trackRepo := repository.NewTrackRepository(database, logger)
+	profileRepo := repository.NewProfileRepository(database, logger)
+
 	userService := service.NewUserService(userRepo, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
+	profileService := service.NewProfileService(profileRepo, logger)
 
 	// Redis client
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
@@ -150,25 +153,26 @@ func main() {
 		c.File("./docs/oauth2-redirect.html")
 	})
 
+	adminMiddleware := middleware.RequireAdmin(logger)
+	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
+
 	userHandler := handler.NewUserHandler(userService, logger)
 	trackHandler := handler.NewTrackHandler(trackService, logger)
 	mqttHandler := handler.NewMQTTHandler(mqttService, logger)
 	authHandler := handler.NewAuthHandler(userService, firebaseAuthService, logger)
+	profileHandler := handler.NewProfileHandler(profileService, logger)
 
 	v1 := router.Group("/api/v1")
-	userHandler.RegisterRoutes(v1, authMiddleware)
+	userHandler.RegisterRoutes(v1, authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(v1, authMiddleware)
 	mqttHandler.RegisterRoutes(v1, authMiddleware)
 	authHandler.RegisterRoutes(v1)
+	profileHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	// Telemetry stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
 	telemetryService := service.NewTelemetryService(telemetryRepo, logger)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, logger)
-
-	// Auth chain: Firebase auth + user UUID resolution (registered separately so
-	// gin's c.Next() advances each middleware in order before reaching the handler).
-	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	srv := &http.Server{
