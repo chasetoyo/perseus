@@ -1212,31 +1212,11 @@ const docTemplate = `{
         "model.CreateUserInput": {
             "type": "object",
             "required": [
-                "firebase_auth_id",
-                "first_name",
-                "last_name"
+                "firebase_auth_id"
             ],
             "properties": {
-                "birthday": {
-                    "type": "string"
-                },
                 "firebase_auth_id": {
                     "type": "string"
-                },
-                "first_name": {
-                    "type": "string"
-                },
-                "gender": {
-                    "type": "string"
-                },
-                "height_cm": {
-                    "type": "number"
-                },
-                "last_name": {
-                    "type": "string"
-                },
-                "weight_kg": {
-                    "type": "number"
                 }
             }
         },
@@ -1397,6 +1377,12 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
+                    "type": "string"
+                },
                 "ended_at": {
                     "type": "string"
                 },
@@ -1533,6 +1519,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
                     "type": "string"
                 },
                 "id": {
@@ -1777,35 +1769,23 @@ const docTemplate = `{
         "model.User": {
             "type": "object",
             "properties": {
-                "birthday": {
+                "created_at": {
                     "type": "string"
                 },
-                "created_at": {
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
                     "type": "string"
                 },
                 "firebase_auth_id": {
                     "type": "string"
                 },
-                "first_name": {
-                    "type": "string"
-                },
-                "gender": {
-                    "type": "string"
-                },
-                "height_cm": {
-                    "type": "number"
-                },
                 "id": {
-                    "type": "string"
-                },
-                "last_name": {
                     "type": "string"
                 },
                 "updated_at": {
                     "type": "string"
-                },
-                "weight_kg": {
-                    "type": "number"
                 }
             }
         }

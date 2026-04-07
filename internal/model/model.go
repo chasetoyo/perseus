@@ -17,6 +17,8 @@ var (
 	ErrConflict       = errors.New("resource conflict")
 	ErrBadRequest     = errors.New("invalid request")
 	ErrNotImplemented = errors.New("not implemented")
+	ErrForbidden      = errors.New("forbidden")
+	ErrDeleted        = errors.New("resource deleted")
 )
 
 // ErrorResponse represents a standard error payload.
@@ -77,29 +79,62 @@ type TrackCenter struct {
 	Lng float64 `json:"lng"`
 }
 
-// User represents the users table.
+// User represents the users table — a pure Firebase ↔ internal UUID identity mapping.
 type User struct {
-	ID             uuid.UUID  `db:"id" json:"id"`
+	ID             uuid.UUID  `db:"id"               json:"id"`
 	FirebaseAuthID string     `db:"firebase_auth_id" json:"firebase_auth_id"`
-	FirstName      string     `db:"first_name" json:"first_name"`
-	LastName       string     `db:"last_name" json:"last_name"`
-	Birthday       *time.Time `db:"birthday" json:"birthday,omitempty"`
-	Gender         *string    `db:"gender" json:"gender,omitempty"`
-	HeightCM       *float64   `db:"height_cm" json:"height_cm,omitempty"`
-	WeightKG       *float64   `db:"weight_kg" json:"weight_kg,omitempty"`
-	CreatedAt      time.Time  `db:"created_at" json:"created_at"`
-	UpdatedAt      time.Time  `db:"updated_at" json:"updated_at"`
+	Deleted        bool       `db:"deleted"          json:"deleted"`
+	DeletedAt      *time.Time `db:"deleted_at"       json:"deleted_at,omitempty"`
+	CreatedAt      time.Time  `db:"created_at"       json:"created_at"`
+	UpdatedAt      time.Time  `db:"updated_at"       json:"updated_at"`
 }
 
-// CreateUserInput represents data required to create a user.
+// CreateUserInput is the payload sent by the GCF on user creation.
 type CreateUserInput struct {
-	FirebaseAuthID string   `json:"firebase_auth_id" binding:"required"`
-	FirstName      string   `json:"first_name" binding:"required"`
-	LastName       string   `json:"last_name" binding:"required"`
-	Birthday       *string  `json:"birthday"`
-	Gender         *string  `json:"gender"`
-	HeightCM       *float64 `json:"height_cm"`
-	WeightKG       *float64 `json:"weight_kg"`
+	FirebaseAuthID string `json:"firebase_auth_id" binding:"required"`
+}
+
+// Profile represents the profiles table — user-supplied personal data.
+type Profile struct {
+	ID              uuid.UUID  `db:"id"                json:"id"`
+	UserID          uuid.UUID  `db:"user_id"           json:"user_id"`
+	FirstName       string     `db:"first_name"        json:"first_name"`
+	LastName        string     `db:"last_name"         json:"last_name"`
+	Username        string     `db:"username"          json:"username"`
+	Birthday        *time.Time `db:"birthday"          json:"birthday,omitempty"`
+	Gender          *string    `db:"gender"            json:"gender,omitempty"`
+	HeightCM        *float64   `db:"height_cm"         json:"height_cm,omitempty"`
+	WeightKG        *float64   `db:"weight_kg"         json:"weight_kg,omitempty"`
+	ProfilePhotoURL *string    `db:"profile_photo_url" json:"profile_photo_url,omitempty"`
+	CreatedAt       time.Time  `db:"created_at"        json:"created_at"`
+	UpdatedAt       time.Time  `db:"updated_at"        json:"updated_at"`
+}
+
+// CreateProfileInput is the payload to create a user profile.
+type CreateProfileInput struct {
+	FirstName string   `json:"first_name" binding:"required"`
+	LastName  string   `json:"last_name"  binding:"required"`
+	Username  string   `json:"username"   binding:"required,min=3,max=30"`
+	Birthday  *string  `json:"birthday"`
+	Gender    *string  `json:"gender"`
+	HeightCM  *float64 `json:"height_cm"`
+	WeightKG  *float64 `json:"weight_kg"`
+}
+
+// UpdateProfileInput is a partial-update payload for a profile (photo excluded).
+type UpdateProfileInput struct {
+	FirstName *string  `json:"first_name"`
+	LastName  *string  `json:"last_name"`
+	Username  *string  `json:"username"`
+	Birthday  *string  `json:"birthday"`
+	Gender    *string  `json:"gender"`
+	HeightCM  *float64 `json:"height_cm"`
+	WeightKG  *float64 `json:"weight_kg"`
+}
+
+// UpdateProfilePhotoInput carries the new profile photo URL.
+type UpdateProfilePhotoInput struct {
+	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url"`
 }
 
 // Track represents the tracks table.
@@ -125,6 +160,8 @@ type Track struct {
 	Center      *TrackCenter  `db:"-" json:"center,omitempty"`
 	CreatedAt   time.Time     `db:"created_at" json:"created_at"`
 	UpdatedAt   time.Time     `db:"updated_at" json:"updated_at"`
+	Deleted     bool          `db:"deleted"    json:"deleted"`
+	DeletedAt   *time.Time    `db:"deleted_at" json:"deleted_at,omitempty"`
 }
 
 // PopulateComputed builds the Bounds and Center response fields from flat DB columns.
@@ -323,6 +360,8 @@ type Session struct {
 	EndedAt       *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
 	CreatedAt     time.Time     `db:"created_at"      json:"created_at"`
 	UpdatedAt     time.Time     `db:"updated_at"      json:"updated_at"`
+	Deleted       bool          `db:"deleted"         json:"deleted"`
+	DeletedAt     *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
 }
 
 // Lap represents one lap within a session.
