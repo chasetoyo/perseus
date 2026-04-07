@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -80,36 +78,11 @@ func (s *userService) GetUserByFirebaseID(ctx context.Context, firebaseUID strin
 // DeleteUser soft-deletes a user and cascades to their sessions and tracks.
 func (s *userService) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	if err := s.repo.SoftDelete(ctx, id); err != nil {
-		s.log.Error("failed to delete user", zap.String("user_id", id.String()), zap.Error(err))
+		if !errors.Is(err, model.ErrNotFound) {
+			s.log.Error("failed to delete user", zap.String("user_id", id.String()), zap.Error(err))
+		}
 		return err
 	}
 	s.log.Info("user soft-deleted", zap.String("user_id", id.String()))
 	return nil
-}
-
-func parseBirthday(value *string) *sql.NullTime {
-	if value == nil || *value == "" {
-		return nil
-	}
-
-	t, err := time.Parse("2006-01-02", *value)
-	if err != nil {
-		return nil
-	}
-
-	return &sql.NullTime{Time: t, Valid: true}
-}
-
-func parseNullableString(value *string) *sql.NullString {
-	if value == nil || *value == "" {
-		return nil
-	}
-	return &sql.NullString{String: *value, Valid: true}
-}
-
-func parseNullableFloat(value *float64) *sql.NullFloat64 {
-	if value == nil {
-		return nil
-	}
-	return &sql.NullFloat64{Float64: *value, Valid: true}
 }
