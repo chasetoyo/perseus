@@ -3,7 +3,10 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 	"go.uber.org/zap"
@@ -15,17 +18,13 @@ import (
 type UserRepository interface {
 	Create(ctx context.Context, params CreateUserParams) (*model.User, error)
 	GetByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error)
+	GetByID(ctx context.Context, id uuid.UUID) (*model.User, error)
+	SoftDelete(ctx context.Context, id uuid.UUID) error
 }
 
-// CreateUserParams captures the inputs required to create a user record.
+// CreateUserParams captures inputs to create a user identity record.
 type CreateUserParams struct {
 	FirebaseAuthID string
-	FirstName      string
-	LastName       string
-	Birthday       *sql.NullTime
-	Gender         *sql.NullString
-	HeightCM       *sql.NullFloat64
-	WeightKG       *sql.NullFloat64
 }
 
 // userRepository is a sqlx-backed implementation of UserRepository.
@@ -40,31 +39,18 @@ func NewUserRepository(db *sqlx.DB, log *zap.Logger) UserRepository {
 }
 
 func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*model.User, error) {
-	query := `
-		INSERT INTO users (
-			firebase_auth_id, first_name, last_name, birthday, gender, height_cm, weight_kg
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7
-		) RETURNING id, firebase_auth_id, first_name, last_name, birthday, gender, height_cm, weight_kg, created_at, updated_at
+	const query = `
+		INSERT INTO users (firebase_auth_id)
+		VALUES ($1)
+		RETURNING id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
 	`
 
 	var user model.User
-	if err := r.db.QueryRowxContext(
-		ctx,
-		query,
-		params.FirebaseAuthID,
-		params.FirstName,
-		params.LastName,
-		nullableTimeValue(params.Birthday),
-		nullableStringValue(params.Gender),
-		nullableFloatValue(params.HeightCM),
-		nullableFloatValue(params.WeightKG),
-	).StructScan(&user); err != nil {
+	if err := r.db.QueryRowxContext(ctx, query, params.FirebaseAuthID).StructScan(&user); err != nil {
 		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
 			r.log.Warn("conflict creating user", zap.String("firebase_auth_id", params.FirebaseAuthID))
 			return nil, model.ErrConflict
 		}
-
 		r.log.Error("failed to create user", zap.String("firebase_auth_id", params.FirebaseAuthID), zap.Error(err))
 		return nil, err
 	}
@@ -75,9 +61,9 @@ func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*
 
 func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error) {
 	const query = `
-		SELECT id, firebase_auth_id, first_name, last_name, birthday, gender, height_cm, weight_kg, created_at, updated_at
+		SELECT id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
 		FROM users
-		WHERE firebase_auth_id = $1
+		WHERE firebase_auth_id = $1 AND deleted = false
 	`
 
 	var user model.User
@@ -85,7 +71,6 @@ func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string)
 		if err == sql.ErrNoRows {
 			return nil, model.ErrNotFound
 		}
-
 		r.log.Error("failed to retrieve user by firebase id", zap.String("firebase_id", firebaseID), zap.Error(err))
 		return nil, err
 	}
@@ -93,23 +78,60 @@ func (r *userRepository) GetByFirebaseID(ctx context.Context, firebaseID string)
 	return &user, nil
 }
 
-func nullableTimeValue(val *sql.NullTime) interface{} {
-	if val == nil || !val.Valid {
-		return nil
+func (r *userRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User, error) {
+	const query = `
+		SELECT id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
+		FROM users
+		WHERE id = $1 AND deleted = false
+	`
+
+	var user model.User
+	if err := r.db.GetContext(ctx, &user, query, id); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, model.ErrNotFound
+		}
+		r.log.Error("failed to retrieve user by id", zap.String("user_id", id.String()), zap.Error(err))
+		return nil, err
 	}
-	return val.Time
+
+	return &user, nil
 }
 
-func nullableStringValue(val *sql.NullString) interface{} {
-	if val == nil || !val.Valid {
-		return nil
+func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
 	}
-	return val.String
-}
+	defer tx.Rollback() //nolint:errcheck
 
-func nullableFloatValue(val *sql.NullFloat64) interface{} {
-	if val == nil || !val.Valid {
-		return nil
+	now := time.Now()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE users SET deleted = true, deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted = false`,
+		now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("soft delete user: %w", err)
 	}
-	return val.Float64
+	if rows, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("rows affected: %w", err)
+	} else if rows == 0 {
+		return model.ErrNotFound
+	}
+
+	if _, err = tx.ExecContext(ctx,
+		`UPDATE sessions SET deleted = true, deleted_at = $1, updated_at = $1 WHERE user_id = $2 AND deleted = false`,
+		now, id,
+	); err != nil {
+		return fmt.Errorf("cascade sessions: %w", err)
+	}
+
+	if _, err = tx.ExecContext(ctx,
+		`UPDATE tracks SET deleted = true, deleted_at = $1, updated_at = $1 WHERE user_id = $2 AND deleted = false`,
+		now, id,
+	); err != nil {
+		return fmt.Errorf("cascade tracks: %w", err)
+	}
+
+	return tx.Commit()
 }
