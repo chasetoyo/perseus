@@ -11,9 +11,12 @@ import (
 // Must be chained after the auth Middleware.
 func RequireAdmin(log *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		reqID := requestIDFromContext(c.Request.Context())
+
 		token, ok := FirebaseTokenFromContext(c.Request.Context())
 		if !ok {
-			log.Warn("require_admin: no token in context")
+			log.Warn("require_admin: token missing from context — possible middleware chain misconfiguration",
+				zap.String("request_id", reqID))
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
@@ -21,7 +24,8 @@ func RequireAdmin(log *zap.Logger) gin.HandlerFunc {
 		isAdmin, _ := token.Claims["admin"].(bool)
 		if !isAdmin {
 			log.Warn("require_admin: caller lacks admin claim",
-				zap.String("uid", token.UID))
+				zap.String("uid", token.UID),
+				zap.String("request_id", reqID))
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
