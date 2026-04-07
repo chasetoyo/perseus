@@ -49,7 +49,8 @@ func TestBackfill_NoAuth_Returns401(t *testing.T) {
 
 func TestBackfill_InvalidPayload_Returns400(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
@@ -63,7 +64,8 @@ func TestBackfill_InvalidPayload_Returns400(t *testing.T) {
 
 func TestBackfill_ValidPayload_Returns201WithHistoricalSession(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
@@ -87,7 +89,8 @@ func TestBackfill_ValidPayload_Returns201WithHistoricalSession(t *testing.T) {
 
 func TestListSessions_Returns200WithUserSessionsOnly(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w1 := httptest.NewRecorder()
 	req1 := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
@@ -120,7 +123,8 @@ func TestListSessions_Returns200WithUserSessionsOnly(t *testing.T) {
 
 func TestListSamples_Returns200PaginatedWithTotalCount(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
@@ -152,7 +156,8 @@ func TestListSamples_Returns200PaginatedWithTotalCount(t *testing.T) {
 
 func TestListSamples_LapFilter_ReturnsOnlyMatchingLap(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
@@ -199,7 +204,8 @@ func TestListSamples_LapFilter_ReturnsOnlyMatchingLap(t *testing.T) {
 
 func TestListLaps_Returns200InOrder(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
@@ -243,7 +249,8 @@ func TestListLaps_Returns200InOrder(t *testing.T) {
 
 func TestGetSummary_Returns501(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseAndDBUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet,

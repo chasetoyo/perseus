@@ -89,19 +89,25 @@ func setupTestEnv(t *testing.T) *testEnv {
 	router := gin.New()
 	router.Use(gin.Recovery())
 
+	adminMiddleware := middleware.RequireAdmin(log)
+	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, log)
+
 	userHandler := handler.NewUserHandler(userService, log)
 	trackHandler := handler.NewTrackHandler(trackService, log)
 	mqttHandler := handler.NewMQTTHandler(mqttService, log)
 
-	userHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	profileRepo := repository.NewProfileRepository(database, log)
+	profileService := service.NewProfileService(profileRepo, log)
+	profileHandler := handler.NewProfileHandler(profileService, log)
+
+	userHandler.RegisterRoutes(router.Group(""), authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	profileHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
 	telemetryService := service.NewTelemetryService(telemetryRepo, log)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, log)
-
-	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, log)
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	return &testEnv{
@@ -147,6 +153,44 @@ func createFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	require.NoError(t, err, "failed to exchange custom token for ID token")
 
 	return &firebaseTestUser{UID: record.UID, IDToken: idToken}
+}
+
+// createAdminFirebaseUser creates a Firebase user with the admin:true custom claim.
+// The returned IDToken carries the admin claim and can be used for admin-protected endpoints.
+func createAdminFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
+	t.Helper()
+
+	ctx := context.Background()
+
+	params := (&firebaseauth.UserToCreate{}).
+		Email(fmt.Sprintf("admin+%d@integration.example.com", randomInt())).
+		Password("TestPass123!")
+
+	record, err := env.authClient.CreateUser(ctx, params)
+	require.NoError(t, err, "failed to create admin firebase user")
+
+	t.Cleanup(func() {
+		if err := env.authClient.DeleteUser(ctx, record.UID); err != nil {
+			t.Logf("warning: failed to delete admin firebase user %s: %v", record.UID, err)
+		}
+	})
+
+	err = env.authClient.SetCustomUserClaims(ctx, record.UID, map[string]interface{}{"admin": true})
+	require.NoError(t, err, "failed to set admin custom claim")
+
+	// Mint custom token AFTER setting claims so the exchanged ID token carries them.
+	customToken, err := env.authClient.CustomToken(ctx, record.UID)
+	require.NoError(t, err, "failed to mint admin custom token")
+
+	idToken, err := exchangeCustomToken(env.apiKey, customToken)
+	require.NoError(t, err, "failed to exchange admin custom token for ID token")
+
+	return &firebaseTestUser{UID: record.UID, IDToken: idToken}
+}
+
+func getFirebaseUserByEmail(env *testEnv, email string) (*firebaseauth.UserRecord, error) {
+	ctx := context.Background()
+	return env.authClient.GetUserByEmail(ctx, email)
 }
 
 // exchangeCustomToken exchanges a Firebase custom token for an ID token using the REST API.
@@ -196,20 +240,19 @@ type firebaseAndDBUser struct {
 	InternalID uuid.UUID
 }
 
-// createFirebaseAndDBUser creates a Firebase user, a matching users row in the DB, and returns both IDs.
-func createFirebaseAndDBUser(t *testing.T, env *testEnv) *firebaseAndDBUser {
+// createFirebaseAndDBUser creates a Firebase user, then uses an admin token to register
+// them in the database. Returns both the Firebase UID and the internal UUID.
+func createFirebaseAndDBUser(t *testing.T, env *testEnv, adminUser *firebaseTestUser) *firebaseAndDBUser {
 	t.Helper()
 	fbUser := createFirebaseUser(t, env)
 
 	payload := model.CreateUserInput{
 		FirebaseAuthID: fbUser.UID,
-		FirstName:      "Test",
-		LastName:       "User",
 	}
 	body, _ := json.Marshal(payload)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated, w.Code, "create db user: %s", w.Body.String())
@@ -249,18 +292,17 @@ func TestAuth_InvalidToken(t *testing.T) {
 
 func TestCreateUser_Success(t *testing.T) {
 	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
 	fbUser := createFirebaseUser(t, env)
 
 	payload := model.CreateUserInput{
 		FirebaseAuthID: fbUser.UID,
-		FirstName:      "Integration",
-		LastName:       "Test",
 	}
 	body, _ := json.Marshal(payload)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -269,13 +311,11 @@ func TestCreateUser_Success(t *testing.T) {
 	var created model.User
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
 	assert.Equal(t, fbUser.UID, created.FirebaseAuthID)
-	assert.Equal(t, "Integration", created.FirstName)
-	assert.Equal(t, "Test", created.LastName)
+	assert.False(t, created.Deleted)
 
-	// Verify the row exists in PostgreSQL.
 	var dbUser model.User
 	err := env.firebaseDB.GetContext(context.Background(), &dbUser,
-		"SELECT id, firebase_auth_id, first_name, last_name FROM users WHERE firebase_auth_id = $1",
+		"SELECT id, firebase_auth_id, deleted FROM users WHERE firebase_auth_id = $1",
 		fbUser.UID,
 	)
 	require.NoError(t, err, "user should be persisted in PostgreSQL")
@@ -284,43 +324,33 @@ func TestCreateUser_Success(t *testing.T) {
 
 func TestCreateUser_Conflict(t *testing.T) {
 	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
 	fbUser := createFirebaseUser(t, env)
 
-	payload := model.CreateUserInput{
-		FirebaseAuthID: fbUser.UID,
-		FirstName:      "Integration",
-		LastName:       "Test",
-	}
+	payload := model.CreateUserInput{FirebaseAuthID: fbUser.UID}
 	body, _ := json.Marshal(payload)
 
-	// First call — must succeed.
 	w1 := httptest.NewRecorder()
 	req1 := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req1.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req1.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
 	req1.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w1, req1)
 	require.Equal(t, http.StatusCreated, w1.Code)
 
-	// Second call — must conflict.
 	body2, _ := json.Marshal(payload)
 	w2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body2))
-	req2.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req2.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
 	req2.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w2, req2)
 	assert.Equal(t, http.StatusConflict, w2.Code)
 }
 
-func TestCreateUser_FirebaseUIDMismatch(t *testing.T) {
+func TestCreateUser_NonAdminForbidden(t *testing.T) {
 	env := setupTestEnv(t)
 	fbUser := createFirebaseUser(t, env)
 
-	// Supply a different firebase_auth_id in the payload than the one in the token.
-	payload := model.CreateUserInput{
-		FirebaseAuthID: "wrong-uid-not-matching-token",
-		FirstName:      "Integration",
-		LastName:       "Test",
-	}
+	payload := model.CreateUserInput{FirebaseAuthID: fbUser.UID}
 	body, _ := json.Marshal(payload)
 
 	w := httptest.NewRecorder()
@@ -329,7 +359,7 @@ func TestCreateUser_FirebaseUIDMismatch(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
 func TestListTracks_RequiresAuth(t *testing.T) {
