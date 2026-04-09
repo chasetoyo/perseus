@@ -18,8 +18,10 @@ import (
 type UserRepository interface {
 	Create(ctx context.Context, params CreateUserParams) (*model.User, error)
 	GetByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error)
+	GetDeletedByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*model.User, error)
 	SoftDelete(ctx context.Context, id uuid.UUID) error
+	Restore(ctx context.Context, id uuid.UUID) (*model.User, error)
 }
 
 // CreateUserParams captures inputs to create a user identity record.
@@ -97,6 +99,62 @@ func (r *userRepository) GetByID(ctx context.Context, id uuid.UUID) (*model.User
 		return nil, err
 	}
 
+	return &user, nil
+}
+
+// GetDeletedByFirebaseID retrieves a soft-deleted user by their Firebase UID.
+func (r *userRepository) GetDeletedByFirebaseID(ctx context.Context, firebaseID string) (*model.User, error) {
+	const query = `
+		SELECT id, firebase_auth_id, deleted, deleted_at, created_at, updated_at
+		FROM users
+		WHERE firebase_auth_id = $1 AND deleted = true
+	`
+
+	var user model.User
+	if err := r.db.GetContext(ctx, &user, query, firebaseID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, model.ErrNotFound
+		}
+		r.log.Error("failed to retrieve deleted user by firebase id", zap.String("firebase_id", firebaseID), zap.Error(err))
+		return nil, err
+	}
+
+	return &user, nil
+}
+
+// Restore un-soft-deletes a user and removes their profile so they start fresh.
+// Sessions and tracks from the previous account remain soft-deleted.
+func (r *userRepository) Restore(ctx context.Context, id uuid.UUID) (*model.User, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var user model.User
+	if err := tx.QueryRowxContext(ctx,
+		`UPDATE users SET deleted = false, deleted_at = NULL, updated_at = NOW()
+		 WHERE id = $1
+		 RETURNING id, firebase_auth_id, deleted, deleted_at, created_at, updated_at`,
+		id,
+	).StructScan(&user); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, model.ErrNotFound
+		}
+		return nil, fmt.Errorf("restore user: %w", err)
+	}
+
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM profiles WHERE user_id = $1`, id,
+	); err != nil {
+		return nil, fmt.Errorf("clear profile on restore: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit restore: %w", err)
+	}
+
+	r.log.Debug("user restored", zap.String("user_id", id.String()))
 	return &user, nil
 }
 

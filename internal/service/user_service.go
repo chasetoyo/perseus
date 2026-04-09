@@ -30,6 +30,8 @@ func NewUserService(repo repository.UserRepository, log *zap.Logger) UserService
 
 // CreateUser creates a new user identity record. The endpoint is admin-only;
 // validation of firebase_auth_id against the caller's token is not performed here.
+// If a soft-deleted record exists for the Firebase UID (user previously deleted their
+// account and re-registered), it is restored with a clean profile instead of 409ing.
 func (s *userService) CreateUser(ctx context.Context, input model.CreateUserInput) (*model.User, error) {
 	if input.FirebaseAuthID == "" {
 		return nil, model.ErrBadRequest
@@ -42,6 +44,22 @@ func (s *userService) CreateUser(ctx context.Context, input model.CreateUserInpu
 	}
 	if !errors.Is(err, model.ErrNotFound) {
 		s.log.Error("failed to check existing user", zap.String("firebase_uid", input.FirebaseAuthID), zap.Error(err))
+		return nil, err
+	}
+
+	// Check for a soft-deleted row — user deleted their account and is re-registering.
+	deleted, err := s.repo.GetDeletedByFirebaseID(ctx, input.FirebaseAuthID)
+	if err == nil {
+		restored, err := s.repo.Restore(ctx, deleted.ID)
+		if err != nil {
+			s.log.Error("failed to restore deleted user", zap.String("firebase_uid", input.FirebaseAuthID), zap.Error(err))
+			return nil, err
+		}
+		s.log.Info("user restored", zap.String("user_id", restored.ID.String()), zap.String("firebase_uid", input.FirebaseAuthID))
+		return restored, nil
+	}
+	if !errors.Is(err, model.ErrNotFound) {
+		s.log.Error("failed to check deleted user", zap.String("firebase_uid", input.FirebaseAuthID), zap.Error(err))
 		return nil, err
 	}
 
