@@ -6,6 +6,7 @@ definitions:
         type: string
     type: object
   main.versionResponse:
+    description: Type 'Bearer ' followed by your token.
     properties:
       service:
         type: string
@@ -29,6 +30,29 @@ definitions:
     - ended_at
     - samples
     - started_at
+    type: object
+  model.CreateProfileInput:
+    properties:
+      birthday:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      last_name:
+        type: string
+      username:
+        maxLength: 30
+        minLength: 3
+        type: string
+      weight_kg:
+        type: number
+    required:
+    - first_name
+    - last_name
+    - username
     type: object
   model.CreateTrackConfigInput:
     properties:
@@ -177,6 +201,33 @@ definitions:
         type: string
       username:
         type: string
+    type: object
+  model.Profile:
+    properties:
+      birthday:
+        type: string
+      created_at:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      id:
+        type: string
+      last_name:
+        type: string
+      profile_photo_url:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+      username:
+        type: string
+      weight_kg:
+        type: number
     type: object
   model.SampleListResponse:
     properties:
@@ -404,6 +455,32 @@ definitions:
       track:
         $ref: '#/definitions/model.Track'
     type: object
+  model.UpdateProfileInput:
+    properties:
+      birthday:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      last_name:
+        type: string
+      username:
+        maxLength: 30
+        minLength: 3
+        type: string
+      weight_kg:
+        type: number
+    type: object
+  model.UpdateProfilePhotoInput:
+    properties:
+      profile_photo_url:
+        type: string
+    required:
+    - profile_photo_url
+    type: object
   model.UpdateTrackConfigInput:
     properties:
       bridge_to_gate:
@@ -520,16 +597,25 @@ paths:
       summary: Login a user
       tags:
       - Auth
-  /api/v1/mqtt/credentials:
-    get:
-      description: Creates an MQTT-specific Firebase user and returns credentials
+  /api/v1/profile:
+    post:
+      consumes:
+      - application/json
+      description: Creates the profile for the authenticated user
+      parameters:
+      - description: Profile payload
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateProfileInput'
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "201":
+          description: Created
           schema:
-            $ref: '#/definitions/model.CustomTokenExchangeResponse'
+            $ref: '#/definitions/model.Profile'
         "400":
           description: Bad Request
           schema:
@@ -538,15 +624,139 @@ paths:
           description: Unauthorized
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
       - OAuth2Password: []
-      summary: Generate MQTT credentials
+      summary: Create user profile
       tags:
-      - MQTT
+      - Profiles
+    put:
+      consumes:
+      - application/json
+      description: Partial update of the authenticated user's profile (photo excluded)
+      parameters:
+      - description: Partial profile update
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfileInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update user profile
+      tags:
+      - Profiles
+  /api/v1/profile/photo:
+    put:
+      consumes:
+      - application/json
+      description: Sets the profile photo URL for the authenticated user
+      parameters:
+      - description: Photo URL
+        in: body
+        name: photo
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfilePhotoInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update profile photo URL
+      tags:
+      - Profiles
+  /api/v1/profiles/{user_id}:
+    get:
+      description: Returns the profile for the given internal user UUID
+      parameters:
+      - description: Internal user UUID
+        in: path
+        name: user_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get user profile
+      tags:
+      - Profiles
   /api/v1/sessions:
     get:
       description: Returns the authenticated user's sessions, paginated
@@ -796,7 +1006,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - OAuth2Password: []
+      - BearerAuth: []
       summary: List tracks
       tags:
       - Tracks
@@ -1096,7 +1306,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Verifies Firebase token and creates a local user record
+      description: Admin-only. Called by the Google Cloud Function on Firebase user
+        creation.
       parameters:
       - description: User payload
         in: body
@@ -1119,6 +1330,10 @@ paths:
           description: Unauthorized
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "409":
           description: Conflict
           schema:
@@ -1129,7 +1344,45 @@ paths:
             $ref: '#/definitions/model.ErrorResponse'
       security:
       - OAuth2Password: []
-      summary: Create or link a user
+      summary: Create a user record
+      tags:
+      - Users
+  /api/v1/users/{id}:
+    delete:
+      description: Soft-deletes a user and cascades to their sessions and tracks.
+        Caller must be the user themselves or an admin.
+      parameters:
+      - description: Internal user UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete a user
       tags:
       - Users
   /health:
@@ -1162,6 +1415,11 @@ schemes:
 - http
 - https
 securityDefinitions:
+  BearerAuth:
+    description: Type 'Bearer ' followed by your token.
+    in: header
+    name: Authorization
+    type: apiKey
   OAuth2Password:
     flow: password
     scopes:
