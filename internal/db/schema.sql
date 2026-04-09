@@ -93,6 +93,26 @@ CREATE TABLE public.laps (
 
 
 --
+-- Name: profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.profiles (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    first_name text DEFAULT ''::text NOT NULL,
+    last_name text DEFAULT ''::text NOT NULL,
+    username text NOT NULL,
+    birthday date,
+    gender character varying(10),
+    height_cm numeric(5,2),
+    weight_kg numeric(5,2),
+    profile_photo_url text,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now()
+);
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -138,6 +158,8 @@ CREATE TABLE public.sessions (
     ended_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted boolean DEFAULT false NOT NULL,
+    deleted_at timestamp with time zone,
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
 
@@ -192,7 +214,8 @@ CREATE TABLE public.track_configs (
     sample_driving_line jsonb,
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now(),
-    created_by uuid
+    created_by uuid,
+    deleted_at timestamp with time zone
 );
 
 
@@ -217,7 +240,9 @@ CREATE TABLE public.tracks (
     bounds_west double precision,
     center_lat double precision,
     center_lng double precision,
-    user_id uuid
+    user_id uuid,
+    deleted boolean DEFAULT false NOT NULL,
+    deleted_at timestamp with time zone
 );
 
 
@@ -228,14 +253,10 @@ CREATE TABLE public.tracks (
 CREATE TABLE public.users (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     firebase_auth_id text NOT NULL,
-    first_name text NOT NULL,
-    last_name text NOT NULL,
-    birthday date,
-    gender character varying(10),
-    height_cm numeric(5,2),
-    weight_kg numeric(5,2),
     created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now()
+    updated_at timestamp with time zone DEFAULT now(),
+    deleted boolean DEFAULT false NOT NULL,
+    deleted_at timestamp with time zone
 );
 
 
@@ -269,6 +290,30 @@ ALTER TABLE ONLY public.laps
 
 ALTER TABLE ONLY public.laps
     ADD CONSTRAINT laps_session_id_lap_number_key UNIQUE (session_id, lap_number);
+
+
+--
+-- Name: profiles profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profiles
+    ADD CONSTRAINT profiles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: profiles profiles_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profiles
+    ADD CONSTRAINT profiles_user_id_key UNIQUE (user_id);
+
+
+--
+-- Name: profiles profiles_username_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profiles
+    ADD CONSTRAINT profiles_username_key UNIQUE (username);
 
 
 --
@@ -356,6 +401,13 @@ ALTER TABLE ONLY public.users
 --
 
 CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
+
+
+--
+-- Name: idx_profiles_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
 
 
 --
@@ -473,6 +525,14 @@ ALTER TABLE ONLY public.laps
 
 
 --
+-- Name: profiles profiles_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profiles
+    ADD CONSTRAINT profiles_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: session_summaries session_summaries_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -552,4 +612,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20251028053135'),
     ('20260402000001'),
     ('20260402000002'),
-    ('20260404000001');
+    ('20260404000001'),
+    ('20260406000001'),
+    ('20260406000002');
