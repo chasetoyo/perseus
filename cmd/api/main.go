@@ -12,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
+	limiter "github.com/ulule/limiter/v3"
+	redisstore "github.com/ulule/limiter/v3/drivers/store/redis"
 	"go.uber.org/zap"
 	"google.golang.org/api/option"
 
@@ -46,6 +48,7 @@ import (
 // @securityDefinitions.oauth2.password OAuth2Password
 // @tokenUrl /api/v1/auth/login
 // @scope.openid openid
+
 type versionResponse struct {
 	Service string `json:"service"`
 	Version string `json:"version"`
@@ -131,13 +134,19 @@ func main() {
 	defer redisClient.Close()
 
 	if err := redisClient.Ping(ctx).Err(); err != nil {
-		logger.Warn("redis ping failed at startup; mqtt user cache will be unavailable", zap.Error(err))
+		logger.Warn("redis ping failed at startup; rate limiting will be unavailable", zap.Error(err))
 	}
 
-	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, service.NewRedisCache(redisClient), logger)
+	rateLimitRate, err := limiter.NewRateFromFormatted(cfg.RateLimitRate)
 	if err != nil {
-		logger.Fatal("failed to initialize mqtt service", zap.Error(err))
+		logger.Fatal("invalid RATE_LIMIT format", zap.String("rate", cfg.RateLimitRate), zap.Error(err))
 	}
+	rateLimitStore, err := redisstore.NewStore(redisClient)
+	if err != nil {
+		logger.Fatal("failed to create rate limit store", zap.Error(err))
+	}
+	rateLimiter := limiter.New(rateLimitStore, rateLimitRate)
+
 	firebaseAuthService := service.NewFirebaseAuthService(cfg, logger)
 	authenticator := middleware.NewAuthenticator(authClient, logger)
 	authMiddleware := authenticator.Middleware()
@@ -145,6 +154,7 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(middleware.Logger(logger))
+	router.Use(middleware.RateLimit(rateLimiter))
 
 	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
@@ -158,14 +168,12 @@ func main() {
 
 	userHandler := handler.NewUserHandler(userService, logger)
 	trackHandler := handler.NewTrackHandler(trackService, logger)
-	mqttHandler := handler.NewMQTTHandler(mqttService, logger)
 	authHandler := handler.NewAuthHandler(userService, firebaseAuthService, logger)
 	profileHandler := handler.NewProfileHandler(profileService, logger)
 
 	v1 := router.Group("/api/v1")
 	userHandler.RegisterRoutes(v1, authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(v1, authMiddleware)
-	mqttHandler.RegisterRoutes(v1, authMiddleware)
 	authHandler.RegisterRoutes(v1)
 	profileHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 

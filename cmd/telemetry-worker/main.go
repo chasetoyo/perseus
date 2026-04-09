@@ -35,8 +35,11 @@ func main() {
 	}
 
 	// DB
+	logger.Info("connecting to database", zap.String("dsn", cfg.DatabaseURL))
 	database := db.New(*cfg, logger)
 	defer database.Close()
+
+	logger.Info("database connected")
 
 	// Firebase (needed to resolve Firebase UID → internal user)
 	ctx := context.Background()
@@ -50,6 +53,8 @@ func main() {
 		logger.Fatal("failed to create firebase auth client", zap.Error(err))
 	}
 
+	logger.Info("firebase initialized")
+
 	// Redis
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -57,6 +62,8 @@ func main() {
 	}
 	redisClient := redis.NewClient(redisOpts)
 	defer redisClient.Close() //nolint:errcheck
+
+	logger.Info("redis initialized")
 
 	// Repositories & services
 	userRepo := repository.NewUserRepository(database, logger)
@@ -67,6 +74,8 @@ func main() {
 
 	// Start background sweeper
 	sessionMgr.RunSweeper(ctx)
+
+	logger.Info("session manager started")
 
 	// MQTT subscriber
 	clientID := fmt.Sprintf("perseus-worker-%d", os.Getpid())

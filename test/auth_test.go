@@ -79,9 +79,6 @@ func setupTestEnv(t *testing.T) *testEnv {
 	redisClient := redis.NewClient(redisOpts)
 	t.Cleanup(func() { redisClient.Close() })
 
-	mqttService, err := service.NewMQTTService(authClient, cfg.FirebaseServiceAccount, service.NewRedisCache(redisClient), log)
-	require.NoError(t, err, "failed to initialize mqtt service")
-
 	authenticator := middleware.NewAuthenticator(authClient, log)
 	authMiddleware := authenticator.Middleware()
 
@@ -94,7 +91,6 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userHandler := handler.NewUserHandler(userService, log)
 	trackHandler := handler.NewTrackHandler(trackService, log)
-	mqttHandler := handler.NewMQTTHandler(mqttService, log)
 
 	profileRepo := repository.NewProfileRepository(database, log)
 	profileService := service.NewProfileService(profileRepo, log)
@@ -102,7 +98,6 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
-	mqttHandler.RegisterRoutes(router.Group(""), authMiddleware)
 	profileHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
