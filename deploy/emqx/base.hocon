@@ -14,14 +14,39 @@ dashboard {
 
 # Authentication (JWT using RS256)
 authentication {
-  algorithm = "public-key"
-  public_key = "/opt/emqx/etc/jwt_public_key.pem"
+  use_jwks = true
+  endpoint = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+  headers = {
+    Accept = "application/json"
+  }
+  pool_size = 8
+  refresh_interval = 300
   mechanism = "jwt"
   acl_claim_name = "acl"
-  use_jwks = false
+  ssl = {
+      cacertfile = ""
+      certfile = ""
+      keyfile = ""
+      verify = "verify_none"
+      reuse_sessions = true
+      depth = 10
+      password = ""
+      versions = [
+        "tlsv1.3",
+        "tlsv1.2"
+      ]
+      ciphers = []
+      secure_renegotiate = true
+      log_level = "notice"
+      hibernate_after = "5s"
+      partial_chain = "false"
+      verify_peer_ext_key_usage = ""
+      enable = true
+      middlebox_comp_mode = false
+      server_name_indication = "disable"
+  }
   verify_claims = {
-    username = "${clientid}"
-    mqtt = "true"
+    user_id = "${username}"
   }
   disconnect_after_expire = true
   from = "password"
