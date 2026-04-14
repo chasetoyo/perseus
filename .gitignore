@@ -36,3 +36,7 @@ Thumbs.db
 emqx/data
 emqx/log
 emqx/certs
+
+# Agents
+.claude
+docs/superpowers
