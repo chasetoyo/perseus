@@ -12,6 +12,47 @@ definitions:
       version:
         type: string
     type: object
+  model.BackfillSessionInput:
+    properties:
+      ended_at:
+        type: string
+      samples:
+        items:
+          $ref: '#/definitions/model.IngestSampleInput'
+        minItems: 1
+        type: array
+      started_at:
+        type: string
+      track_config_id:
+        type: string
+    required:
+    - ended_at
+    - samples
+    - started_at
+    type: object
+  model.CreateProfileInput:
+    properties:
+      birthday:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      last_name:
+        type: string
+      username:
+        maxLength: 30
+        minLength: 3
+        type: string
+      weight_kg:
+        type: number
+    required:
+    - first_name
+    - last_name
+    - username
+    type: object
   model.CreateTrackConfigInput:
     properties:
       bridge_to_gate:
@@ -29,6 +70,7 @@ definitions:
       length_m:
         type: number
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -46,14 +88,15 @@ definitions:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       length_m:
         type: integer
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -68,32 +111,20 @@ definitions:
     type: object
   model.CreateUserInput:
     properties:
-      birthday:
-        type: string
       firebase_auth_id:
         type: string
-      first_name:
-        type: string
-      gender:
-        type: string
-      height_cm:
-        type: number
-      last_name:
-        type: string
-      weight_kg:
-        type: number
     required:
     - firebase_auth_id
-    - first_name
-    - last_name
     type: object
   model.CustomTokenExchangeResponse:
     properties:
-      expiresIn:
+      access_token:
         type: string
-      idToken:
+      expires_in:
         type: string
-      localId:
+      token_type:
+        type: string
+      user_id:
         type: string
     type: object
   model.ErrorResponse:
@@ -101,17 +132,221 @@ definitions:
       error:
         type: string
     type: object
+  model.IngestSampleInput:
+    properties:
+      accel_x:
+        type: number
+      accel_y:
+        type: number
+      accel_z:
+        type: number
+      accuracy_m:
+        type: number
+      altitude_m:
+        type: number
+      elapsed_s:
+        type: number
+      gps_delay_s:
+        type: number
+      gps_update:
+        type: boolean
+      heading:
+        type: number
+      lap_number:
+        type: integer
+      lat:
+        type: number
+      lng:
+        type: number
+      obd:
+        additionalProperties:
+          format: float64
+          type: number
+        type: object
+      obd_update:
+        type: boolean
+      recorded_at:
+        type: string
+      speed_mph:
+        type: number
+    required:
+    - elapsed_s
+    - recorded_at
+    type: object
+  model.Lap:
+    properties:
+      created_at:
+        type: string
+      duration_ms:
+        type: integer
+      ended_at:
+        type: string
+      id:
+        type: string
+      lap_number:
+        type: integer
+      session_id:
+        type: string
+      started_at:
+        type: string
+    type: object
+  model.LoginRequest:
+    properties:
+      password:
+        minLength: 6
+        type: string
+      token:
+        minLength: 1
+        type: string
+      username:
+        type: string
+    type: object
+  model.Profile:
+    properties:
+      birthday:
+        type: string
+      created_at:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      id:
+        type: string
+      last_name:
+        type: string
+      profile_photo_url:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+      username:
+        type: string
+      weight_kg:
+        type: number
+    type: object
+  model.SampleListResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      samples:
+        items:
+          $ref: '#/definitions/model.TelemetrySample'
+        type: array
+      session_id:
+        type: string
+      total_count:
+        type: integer
+    type: object
+  model.Session:
+    properties:
+      created_at:
+        type: string
+      deleted:
+        type: boolean
+      deleted_at:
+        type: string
+      ended_at:
+        type: string
+      id:
+        type: string
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/model.SessionStatus'
+      track_config_id:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  model.SessionListResponse:
+    properties:
+      limit:
+        type: integer
+      offset:
+        type: integer
+      sessions:
+        items:
+          $ref: '#/definitions/model.Session'
+        type: array
+      total_count:
+        type: integer
+    type: object
+  model.SessionStatus:
+    enum:
+    - staging
+    - active
+    - closed
+    - historical
+    type: string
+    x-enum-varnames:
+    - SessionStatusStaging
+    - SessionStatusActive
+    - SessionStatusClosed
+    - SessionStatusHistorical
+  model.TelemetrySample:
+    properties:
+      accel_x:
+        type: number
+      accel_y:
+        type: number
+      accel_z:
+        type: number
+      accuracy_m:
+        type: number
+      altitude_m:
+        type: number
+      elapsed_s:
+        type: number
+      gps_delay_s:
+        type: number
+      gps_update:
+        type: boolean
+      heading:
+        type: number
+      id:
+        type: string
+      lap_id:
+        type: string
+      lap_number:
+        type: integer
+      lat:
+        type: number
+      lng:
+        type: number
+      obd:
+        type: object
+      obd_update:
+        type: boolean
+      recorded_at:
+        type: string
+      session_id:
+        type: string
+      speed_mph:
+        type: number
+    type: object
   model.Track:
     properties:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       created_at:
+        type: string
+      deleted:
+        type: boolean
+      deleted_at:
         type: string
       id:
         type: string
@@ -129,6 +364,26 @@ definitions:
         type: array
       updated_at:
         type: string
+      user_id:
+        type: string
+    type: object
+  model.TrackBounds:
+    properties:
+      east:
+        type: number
+      north:
+        type: number
+      south:
+        type: number
+      west:
+        type: number
+    type: object
+  model.TrackCenter:
+    properties:
+      lat:
+        type: number
+      lng:
+        type: number
     type: object
   model.TrackConfig:
     properties:
@@ -137,6 +392,8 @@ definitions:
       corners:
         type: object
       created_at:
+        type: string
+      created_by:
         type: string
       deleted:
         type: boolean
@@ -197,6 +454,32 @@ definitions:
       track:
         $ref: '#/definitions/model.Track'
     type: object
+  model.UpdateProfileInput:
+    properties:
+      birthday:
+        type: string
+      first_name:
+        type: string
+      gender:
+        type: string
+      height_cm:
+        type: number
+      last_name:
+        type: string
+      username:
+        maxLength: 30
+        minLength: 3
+        type: string
+      weight_kg:
+        type: number
+    type: object
+  model.UpdateProfilePhotoInput:
+    properties:
+      profile_photo_url:
+        type: string
+    required:
+    - profile_photo_url
+    type: object
   model.UpdateTrackConfigInput:
     properties:
       bridge_to_gate:
@@ -231,9 +514,9 @@ definitions:
       altitude_m:
         type: integer
       bounds:
-        type: object
+        $ref: '#/definitions/model.TrackBounds'
       center:
-        type: object
+        $ref: '#/definitions/model.TrackCenter'
       country:
         type: string
       length_m:
@@ -251,26 +534,18 @@ definitions:
     type: object
   model.User:
     properties:
-      birthday:
-        type: string
       created_at:
+        type: string
+      deleted:
+        type: boolean
+      deleted_at:
         type: string
       firebase_auth_id:
         type: string
-      first_name:
-        type: string
-      gender:
-        type: string
-      height_cm:
-        type: number
       id:
-        type: string
-      last_name:
         type: string
       updated_at:
         type: string
-      weight_kg:
-        type: number
     type: object
 host: localhost:8080
 info:
@@ -281,26 +556,22 @@ info:
   license:
     name: Apache 2.0
     url: http://www.apache.org/licenses/LICENSE-2.0.html
-  termsOfService: https://github.com/ChaseToyofuku/perseus2
+  termsOfService: https://github.com/chasetoyo/perseus
   title: Perseus Track Manager API
   version: "1.0"
 paths:
-  /health:
-    get:
-      description: Returns a simple status to indicate the service is up
-      produces:
+  /api/v1/auth/login:
+    post:
+      consumes:
       - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/main.healthResponse'
-      summary: Service health check
-      tags:
-      - Diagnostics
-  /mqtt/credentials:
-    get:
-      description: Creates an MQTT-specific Firebase user and returns credentials
+      description: Logs in a user with email/password or custom token
+      parameters:
+      - description: Login payload
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/model.LoginRequest'
       produces:
       - application/json
       responses:
@@ -321,11 +592,381 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
-      summary: Generate MQTT credentials
+      - OAuth2Password: []
+      summary: Login a user
       tags:
-      - MQTT
-  /tracks:
+      - Auth
+  /api/v1/profile:
+    post:
+      consumes:
+      - application/json
+      description: Creates the profile for the authenticated user
+      parameters:
+      - description: Profile payload
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateProfileInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Create user profile
+      tags:
+      - Profiles
+    put:
+      consumes:
+      - application/json
+      description: Partial update of the authenticated user's profile (photo excluded)
+      parameters:
+      - description: Partial profile update
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfileInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update user profile
+      tags:
+      - Profiles
+  /api/v1/profile/photo:
+    put:
+      consumes:
+      - application/json
+      description: Sets the profile photo URL for the authenticated user
+      parameters:
+      - description: Photo URL
+        in: body
+        name: photo
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateProfilePhotoInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update profile photo URL
+      tags:
+      - Profiles
+  /api/v1/profiles/{user_id}:
+    get:
+      description: Returns the profile for the given internal user UUID
+      parameters:
+      - description: Internal user UUID
+        in: path
+        name: user_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get user profile
+      tags:
+      - Profiles
+  /api/v1/sessions:
+    get:
+      description: Returns the authenticated user's sessions, paginated
+      parameters:
+      - description: Filter by status
+        in: query
+        name: status
+        type: string
+      - description: Limit
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        minimum: 0
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List sessions
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get session detail
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/laps:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.Lap'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List laps for a session
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/samples:
+    get:
+      description: Paginated sample list for a session; filter by lap with ?lap=N
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      - description: Lap number filter
+        in: query
+        name: lap
+        type: integer
+      - description: Limit (max 1000)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SampleListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List telemetry samples
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/summary:
+    get:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get session summary (not yet implemented)
+      tags:
+      - Telemetry
+  /api/v1/sessions/backfill:
+    post:
+      consumes:
+      - application/json
+      description: Upload a completed session recorded while the device was offline
+      parameters:
+      - description: Backfill payload
+        in: body
+        name: session
+        required: true
+        schema:
+          $ref: '#/definitions/model.BackfillSessionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Session'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Backfill an offline session
+      tags:
+      - Telemetry
+  /api/v1/tracks:
     get:
       description: Retrieves tracks with optional filters and pagination
       parameters:
@@ -364,7 +1005,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: List tracks
       tags:
       - Tracks
@@ -395,11 +1036,11 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Create a new track
       tags:
       - Tracks
-  /tracks/{trackID}:
+  /api/v1/tracks/{trackID}:
     delete:
       description: Deletes a track and associated configurations
       parameters:
@@ -426,7 +1067,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Delete a track
       tags:
       - Tracks
@@ -458,7 +1099,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Retrieve a track with configurations
       tags:
       - Tracks
@@ -498,11 +1139,11 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Update a track
       tags:
       - Tracks
-  /tracks/{trackID}/configs:
+  /api/v1/tracks/{trackID}/configs:
     get:
       description: Retrieves all configurations for a given track
       parameters:
@@ -531,7 +1172,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Get track configurations
       tags:
       - TrackConfigs
@@ -575,11 +1216,11 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Create a track configuration
       tags:
       - TrackConfigs
-  /tracks/{trackID}/configs/{configID}:
+  /api/v1/tracks/{trackID}/configs/{configID}:
     delete:
       description: Removes a configuration from a track
       parameters:
@@ -611,7 +1252,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Delete a track configuration
       tags:
       - TrackConfigs
@@ -656,15 +1297,16 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
+      - OAuth2Password: []
       summary: Update a track configuration
       tags:
       - TrackConfigs
-  /users:
+  /api/v1/users:
     post:
       consumes:
       - application/json
-      description: Verifies Firebase token and creates a local user record
+      description: Admin-only. Called by the Google Cloud Function on Firebase user
+        creation.
       parameters:
       - description: User payload
         in: body
@@ -687,6 +1329,10 @@ paths:
           description: Unauthorized
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "409":
           description: Conflict
           schema:
@@ -696,10 +1342,89 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - FirebaseAuth: []
-      summary: Create or link a user
+      - OAuth2Password: []
+      summary: Create a user record
       tags:
       - Users
+  /api/v1/users/{id}:
+    delete:
+      description: Soft-deletes a user and cascades to their sessions and tracks.
+        Caller must be the user themselves or an admin.
+      parameters:
+      - description: Internal user UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete a user
+      tags:
+      - Users
+  /api/v1/users/me:
+    get:
+      description: Returns the user record associated with the authenticated Firebase
+        token.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.User'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get current user
+      tags:
+      - Users
+  /health:
+    get:
+      description: Returns a simple status to indicate the service is up
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/main.healthResponse'
+      summary: Service health check
+      tags:
+      - Diagnostics
   /version:
     get:
       description: Returns the service name and version metadata
@@ -717,8 +1442,10 @@ schemes:
 - http
 - https
 securityDefinitions:
-  FirebaseAuth:
-    in: header
-    name: Authorization
-    type: apiKey
+  OAuth2Password:
+    flow: password
+    scopes:
+      openid: openid
+    tokenUrl: /api/v1/auth/login
+    type: oauth2
 swagger: "2.0"

@@ -1,56 +1,132 @@
-volumes:
-  postgres_data: {}
-
 services:
   db:
     image: postgres:17-alpine
-    restart: always
     container_name: perseus-db
     environment:
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_NAME}
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-perseus}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-  dbmate:
-    image: ghcr.io/amacneil/dbmate:2.26
-    volumes:
-      - ./db:/db
+      - ./internal/db:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-perseus}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - perseus-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: perseus-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - perseus-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: perseus-app
     environment:
-      - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable
-      - DBMATE_MIGRATIONS_DIR=db/migrations
-      - DBMATE_WAIT=true
-      - DBMATE_WAIT_TIMEOUT=30s
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-perseus}
+      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
+      - REDIS_URL=redis://redis:6379
+    ports:
+      - "8080:8080"
     depends_on:
       db:
         condition: service_healthy
-  emqx1:
-    image: emqx/emqx-enterprise:6.0.1
-    hostname: node1.emqx.comcat 
+      redis:
+        condition: service_healthy
+    networks:
+      - perseus-network
+    restart: unless-stopped
+
+  telemetry-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: perseus-telemetry-worker
     environment:
-      - EMQX_NODE_NAME=emqx@node1.emqx.com
-      - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      - DATABASE_URL=postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
+      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
+      - REDIS_URL=redis://redis:6379
+      - MQTT_BROKER_URL=${MQTT_BROKER_URL:-tcp://emqx:1883}
+      - MQTT_TOPIC_PREFIX=${MQTT_TOPIC_PREFIX:-raceline}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - perseus-network
+    restart: unless-stopped
+
+  emqx:
+    image: emqx/emqx:6.2.0
+    container_name: perseus-emqx
     ports:
-      - 1883:1883
-      - 8083:8083
-      - 8084:8084
-      - 8883:8883
-      - 18083:18083
+      - "1883:1883"
+      - "18083:18083"
+    volumes:
+      - ./deploy/emqx/base.hocon:/opt/emqx/etc/base.hocon
+      - ./deploy/emqx/acl.conf:/opt/emqx/etc/acl.conf
+      - ./deploy/emqx/jwt_public_key.pem:/opt/emqx/etc/jwt_public_key.pem
+    environment:
+      - EMQX_NODE__COOKIE=emqxsecretcookie
+      - EMQX_NODE__NAME=emqx@127.0.0.1
+    networks:
+      - perseus-network
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
-      interval: 5s
-      timeout: 25s
-      retries: 5
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  dbmate:
+    image: ghcr.io/amacneil/dbmate
+    environment:
+      DATABASE_URL: postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
     volumes:
-      # Data/configuration files
-      - "./emqx/data:/opt/emqx/data"
-      # Log files
-      - "./emqx/log:/opt/emqx/log"
-    restart: always
+      - ./internal/db:/db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - perseus-network
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: perseus-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    depends_on:
+      - db
+    networks:
+      - perseus-network
+
+volumes:
+  postgres_data:
+
+networks:
+  perseus-network:
+    driver: bridge

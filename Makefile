@@ -5,94 +5,120 @@ ENV_FILE ?= .env
 include $(ENV_FILE)
 export
 
+# OS Detection
+ifeq ($(OS),Windows_NT)
+    RM    = if exist "$(BINARY_DIR)" (rd /s /q "$(BINARY_DIR)")
+    MKDIR = if not exist "$(BINARY_DIR)" (mkdir "$(BINARY_DIR)")
+    EXT   = .exe
+else
+    RM    = rm -rf $(BINARY_DIR)
+    MKDIR = mkdir -p $(BINARY_DIR)
+    EXT   =
+endif
+
+# Tool paths (resolved via go env so PATH configuration isn't required)
+GOPATH_BIN = $(shell go env GOPATH)/bin
+SWAG       = $(GOPATH_BIN)/swag$(EXT)
+
 # Go parameters
-GOCMD = go
+GOCMD   = go
 GOBUILD = $(GOCMD) build
 GOCLEAN = $(GOCMD) clean
-GOTEST = $(GOCMD) test
-GOMOD = $(GOCMD) mod
+GOTEST  = $(GOCMD) test
+GOMOD   = $(GOCMD) mod
+
 BINARY_NAME = perseus
-BINARY_DIR = bin
+BINARY_DIR  = bin
 
 # Database configuration
-DB_DSN = postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable
+DB_DSN      = postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=disable
 MIGRATE_CMD = docker compose run --rm dbmate
 
 # Build flags
-LDFLAGS = -X main.version=$(shell git describe --tags --always --dirty)
+LDFLAGS     = -X main.version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BUILD_FLAGS = -ldflags="$(LDFLAGS)" -v
 
-.PHONY: all build clean test run docker-build docker-run docker-stop migrate-up migrate-down import-data deps
+.PHONY: all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
 
 # Swagger
 swagger:
 	@echo "Generating Swagger documentation..."
-	swag init
+# 	$(SWAG) init -g cmd/api/main.go -o docs
+	$(SWAG) init -d cmd/api/,internal/handler,internal/model -g main.go -o docs
 
 # Clean build files
 clean:
 	@echo "Cleaning..."
 	$(GOCLEAN)
-	@if exist $(BINARY_DIR) (rd /s /q $(BINARY_DIR))
+	$(RM)
 
 # Build the application
 build: clean swagger
 	@echo "Building $(BINARY_NAME)..."
-	@mkdir $(BINARY_DIR)
-	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)
+	$(MKDIR)
+	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)$(EXT) ./cmd/api
 
-# Run the application
-run:
+build-worker:
+	@echo "Building telemetry-worker..."
+	$(MKDIR)
+	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/telemetry-worker$(EXT) ./cmd/telemetry-worker
+
+# Run the application (build first)
+run: build
 	@echo "Starting $(BINARY_NAME)..."
-	@$(BINARY_DIR)/$(BINARY_NAME)
+	$(BINARY_DIR)/$(BINARY_NAME)$(EXT)
 
 # Run tests
 test:
 	@echo "Running tests..."
-	$(GOTEST) -v -coverprofile=coverage.out ./...
+	$(GOCLEAN) -testcache
+	$(GOTEST) -v -coverpkg=./... -coverprofile=integration_coverage.out ./...
 
 # Database migrations
 migrate-up:
 	@echo "Running database migrations..."
-	@$(MIGRATE_CMD) up
+	$(MIGRATE_CMD) up
 
 migrate-down:
 	@echo "Rolling back database migrations..."
-	@$(MIGRATE_CMD) down
+	$(MIGRATE_CMD) down
 
 # Docker commands
 docker-build:
 	@echo "Building Docker image..."
-	docker-compose build
+	docker compose build
 
 docker-up: docker-build
 	@echo "Starting containers..."
-	docker-compose up -d
+	docker compose up -d
 
 docker-down:
 	@echo "Stopping containers..."
-	docker-compose down
+	docker compose down
 
 docker-logs:
-	docker-compose logs -f
+	docker compose logs -f
 
-# Import track data
-import-data:
-	@echo "Importing track data..."
-	$(GOCMD) run db/import_track_data.go
+firebase-emulators:
+	cd firebase && firebase emulators:start --import=./seed-data --export-on-exit
+
+# Go module maintenance
+deps:
+	$(GOMOD) tidy
 
 # Help
 help:
-	@echo "\nAvailable commands:"
+	@echo "Available commands:"
 	@echo "  build         : Build the application"
 	@echo "  run           : Build and run the application"
 	@echo "  test          : Run tests with coverage"
 	@echo "  clean         : Clean build artifacts"
+	@echo "  swagger       : Regenerate Swagger docs"
 	@echo "  migrate-up    : Run database migrations"
 	@echo "  migrate-down  : Rollback database migrations"
 	@echo "  docker-build  : Build Docker images"
 	@echo "  docker-up     : Start all services"
 	@echo "  docker-down   : Stop all services"
 	@echo "  docker-logs   : View container logs"
-	@echo "  import-data   : Import track data"
+	@echo "  deps          : Tidy Go modules"
 	@echo "  help          : Show this help message"

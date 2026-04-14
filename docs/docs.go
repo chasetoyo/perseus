@@ -9,7 +9,7 @@ const docTemplate = `{
     "info": {
         "description": "{{escape .Description}}",
         "title": "{{.Title}}",
-        "termsOfService": "https://github.com/ChaseToyofuku/perseus2",
+        "termsOfService": "https://github.com/chasetoyo/perseus",
         "contact": {
             "name": "Perseus Engineering Team",
             "email": "engineering@perseus.io"
@@ -23,41 +23,35 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/health": {
-            "get": {
-                "description": "Returns a simple status to indicate the service is up",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Diagnostics"
-                ],
-                "summary": "Service health check",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/main.healthResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/mqtt/credentials": {
-            "get": {
+        "/api/v1/auth/login": {
+            "post": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
-                "description": "Creates an MQTT-specific Firebase user and returns credentials",
+                "description": "Logs in a user with email/password or custom token",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "MQTT"
+                    "Auth"
                 ],
-                "summary": "Generate MQTT credentials",
+                "summary": "Login a user",
+                "parameters": [
+                    {
+                        "description": "Login payload",
+                        "name": "user",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.LoginRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -86,11 +80,593 @@ const docTemplate = `{
                 }
             }
         },
-        "/tracks": {
+        "/api/v1/profile": {
+            "put": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Partial update of the authenticated user's profile (photo excluded)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Update user profile",
+                "parameters": [
+                    {
+                        "description": "Partial profile update",
+                        "name": "profile",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UpdateProfileInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Profile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Creates the profile for the authenticated user",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Create user profile",
+                "parameters": [
+                    {
+                        "description": "Profile payload",
+                        "name": "profile",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.CreateProfileInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.Profile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profile/photo": {
+            "put": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Sets the profile photo URL for the authenticated user",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Update profile photo URL",
+                "parameters": [
+                    {
+                        "description": "Photo URL",
+                        "name": "photo",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UpdateProfilePhotoInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Profile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profiles/{user_id}": {
             "get": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns the profile for the given internal user UUID",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Get user profile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Internal user UUID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Profile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns the authenticated user's sessions, paginated",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "List sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Limit",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/backfill": {
+            "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Upload a completed session recorded while the device was offline",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Backfill an offline session",
+                "parameters": [
+                    {
+                        "description": "Backfill payload",
+                        "name": "session",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.BackfillSessionInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Session"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Get session detail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/laps": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "List laps for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.Lap"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/samples": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Paginated sample list for a session; filter by lap with ?lap=N",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "List telemetry samples",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Lap number filter",
+                        "name": "lap",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Limit (max 1000)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SampleListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/summary": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Get session summary (not yet implemented)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/tracks": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Retrieves tracks with optional filters and pagination",
@@ -154,7 +730,7 @@ const docTemplate = `{
             "post": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Creates a track resource",
@@ -201,11 +777,11 @@ const docTemplate = `{
                 }
             }
         },
-        "/tracks/{trackID}": {
+        "/api/v1/tracks/{trackID}": {
             "get": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Returns a track and all associated configurations",
@@ -255,7 +831,7 @@ const docTemplate = `{
             "put": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Partially updates a track resource",
@@ -317,7 +893,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Deletes a track and associated configurations",
@@ -362,11 +938,11 @@ const docTemplate = `{
                 }
             }
         },
-        "/tracks/{trackID}/configs": {
+        "/api/v1/tracks/{trackID}/configs": {
             "get": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Retrieves all configurations for a given track",
@@ -416,7 +992,7 @@ const docTemplate = `{
             "post": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Creates a configuration for a given track",
@@ -482,11 +1058,11 @@ const docTemplate = `{
                 }
             }
         },
-        "/tracks/{trackID}/configs/{configID}": {
+        "/api/v1/tracks/{trackID}/configs/{configID}": {
             "put": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Partially updates a configuration for a track",
@@ -555,7 +1131,7 @@ const docTemplate = `{
             "delete": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Removes a configuration from a track",
@@ -607,14 +1183,14 @@ const docTemplate = `{
                 }
             }
         },
-        "/users": {
+        "/api/v1/users": {
             "post": {
                 "security": [
                     {
-                        "FirebaseAuth": []
+                        "OAuth2Password": []
                     }
                 ],
-                "description": "Verifies Firebase token and creates a local user record",
+                "description": "Admin-only. Called by the Google Cloud Function on Firebase user creation.",
                 "consumes": [
                     "application/json"
                 ],
@@ -624,7 +1200,7 @@ const docTemplate = `{
                 "tags": [
                     "Users"
                 ],
-                "summary": "Create or link a user",
+                "summary": "Create a user record",
                 "parameters": [
                     {
                         "description": "User payload",
@@ -655,6 +1231,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
                     "409": {
                         "description": "Conflict",
                         "schema": {
@@ -665,6 +1247,127 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns the user record associated with the authenticated Firebase token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get current user",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.User"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Soft-deletes a user and cascades to their sessions and tracks. Caller must be the user themselves or an admin.",
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Delete a user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Internal user UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Returns a simple status to indicate the service is up",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Diagnostics"
+                ],
+                "summary": "Service health check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/main.healthResponse"
                         }
                     }
                 }
@@ -711,6 +1414,65 @@ const docTemplate = `{
                 }
             }
         },
+        "model.BackfillSessionInput": {
+            "type": "object",
+            "required": [
+                "ended_at",
+                "samples",
+                "started_at"
+            ],
+            "properties": {
+                "ended_at": {
+                    "type": "string"
+                },
+                "samples": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/model.IngestSampleInput"
+                    }
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "track_config_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.CreateProfileInput": {
+            "type": "object",
+            "required": [
+                "first_name",
+                "last_name",
+                "username"
+            ],
+            "properties": {
+                "birthday": {
+                    "type": "string"
+                },
+                "first_name": {
+                    "type": "string"
+                },
+                "gender": {
+                    "type": "string"
+                },
+                "height_cm": {
+                    "type": "number"
+                },
+                "last_name": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 30,
+                    "minLength": 3
+                },
+                "weight_kg": {
+                    "type": "number"
+                }
+            }
+        },
         "model.CreateTrackConfigInput": {
             "type": "object",
             "required": [
@@ -739,7 +1501,8 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "official": {
                     "type": "boolean"
@@ -765,10 +1528,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "bounds": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -777,7 +1540,8 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "official": {
                     "type": "boolean"
@@ -796,44 +1560,27 @@ const docTemplate = `{
         "model.CreateUserInput": {
             "type": "object",
             "required": [
-                "firebase_auth_id",
-                "first_name",
-                "last_name"
+                "firebase_auth_id"
             ],
             "properties": {
-                "birthday": {
-                    "type": "string"
-                },
                 "firebase_auth_id": {
                     "type": "string"
-                },
-                "first_name": {
-                    "type": "string"
-                },
-                "gender": {
-                    "type": "string"
-                },
-                "height_cm": {
-                    "type": "number"
-                },
-                "last_name": {
-                    "type": "string"
-                },
-                "weight_kg": {
-                    "type": "number"
                 }
             }
         },
         "model.CustomTokenExchangeResponse": {
             "type": "object",
             "properties": {
-                "expiresIn": {
+                "access_token": {
                     "type": "string"
                 },
-                "idToken": {
+                "expires_in": {
                     "type": "string"
                 },
-                "localId": {
+                "token_type": {
+                    "type": "string"
+                },
+                "user_id": {
                     "type": "string"
                 }
             }
@@ -846,6 +1593,305 @@ const docTemplate = `{
                 }
             }
         },
+        "model.IngestSampleInput": {
+            "type": "object",
+            "required": [
+                "elapsed_s",
+                "recorded_at"
+            ],
+            "properties": {
+                "accel_x": {
+                    "type": "number"
+                },
+                "accel_y": {
+                    "type": "number"
+                },
+                "accel_z": {
+                    "type": "number"
+                },
+                "accuracy_m": {
+                    "type": "number"
+                },
+                "altitude_m": {
+                    "type": "number"
+                },
+                "elapsed_s": {
+                    "type": "number"
+                },
+                "gps_delay_s": {
+                    "type": "number"
+                },
+                "gps_update": {
+                    "type": "boolean"
+                },
+                "heading": {
+                    "type": "number"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lng": {
+                    "type": "number"
+                },
+                "obd": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number",
+                        "format": "float64"
+                    }
+                },
+                "obd_update": {
+                    "type": "boolean"
+                },
+                "recorded_at": {
+                    "type": "string"
+                },
+                "speed_mph": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.Lap": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.LoginRequest": {
+            "type": "object",
+            "properties": {
+                "password": {
+                    "type": "string",
+                    "minLength": 6
+                },
+                "token": {
+                    "type": "string",
+                    "minLength": 1
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.Profile": {
+            "type": "object",
+            "properties": {
+                "birthday": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "first_name": {
+                    "type": "string"
+                },
+                "gender": {
+                    "type": "string"
+                },
+                "height_cm": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_name": {
+                    "type": "string"
+                },
+                "profile_photo_url": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                },
+                "weight_kg": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.SampleListResponse": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "samples": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.TelemetrySample"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "total_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.Session": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
+                    "type": "string"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/model.SessionStatus"
+                },
+                "track_config_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.SessionListResponse": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.Session"
+                    }
+                },
+                "total_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.SessionStatus": {
+            "type": "string",
+            "enum": [
+                "staging",
+                "active",
+                "closed",
+                "historical"
+            ],
+            "x-enum-varnames": [
+                "SessionStatusStaging",
+                "SessionStatusActive",
+                "SessionStatusClosed",
+                "SessionStatusHistorical"
+            ]
+        },
+        "model.TelemetrySample": {
+            "type": "object",
+            "properties": {
+                "accel_x": {
+                    "type": "number"
+                },
+                "accel_y": {
+                    "type": "number"
+                },
+                "accel_z": {
+                    "type": "number"
+                },
+                "accuracy_m": {
+                    "type": "number"
+                },
+                "altitude_m": {
+                    "type": "number"
+                },
+                "elapsed_s": {
+                    "type": "number"
+                },
+                "gps_delay_s": {
+                    "type": "number"
+                },
+                "gps_update": {
+                    "type": "boolean"
+                },
+                "heading": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lng": {
+                    "type": "number"
+                },
+                "obd": {
+                    "type": "object"
+                },
+                "obd_update": {
+                    "type": "boolean"
+                },
+                "recorded_at": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "speed_mph": {
+                    "type": "number"
+                }
+            }
+        },
         "model.Track": {
             "type": "object",
             "properties": {
@@ -853,15 +1899,21 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "bounds": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
                     "type": "string"
                 },
                 "id": {
@@ -887,6 +1939,37 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.TrackBounds": {
+            "type": "object",
+            "properties": {
+                "east": {
+                    "type": "number"
+                },
+                "north": {
+                    "type": "number"
+                },
+                "south": {
+                    "type": "number"
+                },
+                "west": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.TrackCenter": {
+            "type": "object",
+            "properties": {
+                "lat": {
+                    "type": "number"
+                },
+                "lng": {
+                    "type": "number"
                 }
             }
         },
@@ -900,6 +1983,9 @@ const docTemplate = `{
                     "type": "object"
                 },
                 "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
                     "type": "string"
                 },
                 "deleted": {
@@ -990,6 +2076,45 @@ const docTemplate = `{
                 }
             }
         },
+        "model.UpdateProfileInput": {
+            "type": "object",
+            "properties": {
+                "birthday": {
+                    "type": "string"
+                },
+                "first_name": {
+                    "type": "string"
+                },
+                "gender": {
+                    "type": "string"
+                },
+                "height_cm": {
+                    "type": "number"
+                },
+                "last_name": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 30,
+                    "minLength": 3
+                },
+                "weight_kg": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.UpdateProfilePhotoInput": {
+            "type": "object",
+            "required": [
+                "profile_photo_url"
+            ],
+            "properties": {
+                "profile_photo_url": {
+                    "type": "string"
+                }
+            }
+        },
         "model.UpdateTrackConfigInput": {
             "type": "object",
             "properties": {
@@ -1041,10 +2166,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "bounds": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "type": "object"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -1072,44 +2197,35 @@ const docTemplate = `{
         "model.User": {
             "type": "object",
             "properties": {
-                "birthday": {
+                "created_at": {
                     "type": "string"
                 },
-                "created_at": {
+                "deleted": {
+                    "type": "boolean"
+                },
+                "deleted_at": {
                     "type": "string"
                 },
                 "firebase_auth_id": {
                     "type": "string"
                 },
-                "first_name": {
-                    "type": "string"
-                },
-                "gender": {
-                    "type": "string"
-                },
-                "height_cm": {
-                    "type": "number"
-                },
                 "id": {
-                    "type": "string"
-                },
-                "last_name": {
                     "type": "string"
                 },
                 "updated_at": {
                     "type": "string"
-                },
-                "weight_kg": {
-                    "type": "number"
                 }
             }
         }
     },
     "securityDefinitions": {
-        "FirebaseAuth": {
-            "type": "apiKey",
-            "name": "Authorization",
-            "in": "header"
+        "OAuth2Password": {
+            "type": "oauth2",
+            "flow": "password",
+            "tokenUrl": "/api/v1/auth/login",
+            "scopes": {
+                "openid": "openid"
+            }
         }
     }
 }`

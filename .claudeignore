@@ -1,0 +1,43 @@
+# Environment variables
+*.env
+secrets
+*.pem
+
+# Binaries
+/perseus
+/bin
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Go specific
+/vendor/
+*.test
+*.out
+
+# Docker
+/docker-compose.override.yml
+
+# Logs
+*.log
+
+# EMQX
+emqx/data
+emqx/log
+emqx/certs
+
+# Firebase
+firebase/functions/venv
+firebase/functions/.env

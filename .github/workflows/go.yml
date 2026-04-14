@@ -1,0 +1,117 @@
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: perseus_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/perseus_test?sslmode=disable
+      FIREBASE_SERVICE_ACCOUNT: /tmp/test-service-account.json
+      FIREBASE_API_KEY: fake-api-key
+      REDIS_URL: redis://localhost:6379
+      # Route Firebase Admin SDK and REST token exchange to the emulator.
+      FIREBASE_AUTH_EMULATOR_HOST: 127.0.0.1:9099
+      GOOGLE_IDENTITY_TOOLKIT_API: http://127.0.0.1:9099/identitytoolkit.googleapis.com
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      # Generate a throwaway RSA key and build a service-account JSON from it.
+      # The Firebase Admin SDK still needs a valid private key to sign custom tokens
+      # even when pointed at the emulator; the emulator accepts any well-formed JWT.
+      - name: Generate test service account
+        run: |
+          openssl genrsa -out /tmp/test-key.pem 2048 2>/dev/null
+          jq -n \
+            --arg key "$(cat /tmp/test-key.pem)" \
+            '{
+              type: "service_account",
+              project_id: "demo-perseus",
+              private_key_id: "ci-test-key",
+              private_key: $key,
+              client_email: "firebase-adminsdk@demo-perseus.iam.gserviceaccount.com",
+              client_id: "000000000000000000000",
+              auth_uri: "https://accounts.google.com/o/oauth2/auth",
+              token_uri: "https://oauth2.googleapis.com/token"
+            }' > /tmp/test-service-account.json
+
+      - name: Start Firebase Auth emulator
+        run: |
+          cd firebase
+          firebase emulators:start --only auth --project demo-perseus &
+          echo "Waiting for Firebase Auth emulator on port 9099..."
+          timeout 60 bash -c 'until nc -z 127.0.0.1 9099; do sleep 1; done'
+          echo "Firebase Auth emulator is ready"
+
+      - name: Install dbmate and run migrations
+        run: |
+          curl -fsSL -o /usr/local/bin/dbmate \
+            https://github.com/amacneil/dbmate/releases/latest/download/dbmate-linux-amd64
+          chmod +x /usr/local/bin/dbmate
+          dbmate --migrations-dir ./internal/db/migrations up
+
+      - name: Run tests
+        run: |
+          touch .env
+          make test ENV_FILE=/dev/null
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install swag
+        run: go install github.com/swaggo/swag/cmd/swag@latest
+
+      - name: Build binary
+        run: make build ENV_FILE=/dev/null

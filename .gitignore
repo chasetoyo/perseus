@@ -1,5 +1,6 @@
 # Environment variables
 .env
+secrets
 
 # Binaries
 /perseus
@@ -35,3 +36,7 @@ Thumbs.db
 emqx/data
 emqx/log
 emqx/certs
+
+# Agents
+.claude
+docs/superpowers

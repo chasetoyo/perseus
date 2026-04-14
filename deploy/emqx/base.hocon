@@ -1,0 +1,103 @@
+## Node configuration
+node {
+  name = "emqx@127.0.0.1"
+  cookie = "emqxsecretcookie"
+  data_dir = "/opt/emqx/data"
+}
+
+## Dashboard configuration (default port 18083)
+dashboard {
+  listeners.http {
+    bind = 18083
+  }
+}
+
+# Authentication (JWT using RS256)
+authentication {
+  use_jwks = true
+  endpoint = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+  headers = {
+    Accept = "application/json"
+  }
+  pool_size = 8
+  refresh_interval = 300
+  mechanism = "jwt"
+  acl_claim_name = "acl"
+  ssl = {
+      cacertfile = ""
+      certfile = ""
+      keyfile = ""
+      verify = "verify_none"
+      reuse_sessions = true
+      depth = 10
+      password = ""
+      versions = [
+        "tlsv1.3",
+        "tlsv1.2"
+      ]
+      ciphers = []
+      secure_renegotiate = true
+      log_level = "notice"
+      hibernate_after = "5s"
+      partial_chain = "false"
+      verify_peer_ext_key_usage = ""
+      enable = true
+      middlebox_comp_mode = false
+      server_name_indication = "disable"
+  }
+  verify_claims = {
+    user_id = "${username}"
+  }
+  disconnect_after_expire = true
+  from = "password"
+  precondition = ""
+}
+
+
+## Authorization (File-based ACL)
+authorization = {
+  no_match = "deny"
+  deny_action = "disconnect"
+
+  cache = {
+    enable = true
+    max_size = 32
+    ttl = "1m"
+  }
+
+  sources = [
+    {
+      type = "file"
+      enable = true
+      path = "/opt/emqx/etc/acl.conf"
+    }
+  ]
+}
+
+## MQTT Listeners
+listeners.tcp.default {
+  bind = "0.0.0.0:1883"
+  max_connections = 1024
+}
+
+## Logging
+log {
+  console = {
+      level = "info"
+      enable = false
+      formatter = "text"
+      timestamp_format = "auto"
+      time_offset = "system"
+      payload_encode = "text"
+  }
+  file = {
+      path = "${EMQX_LOG_DIR}/emqx.log"
+      rotation_count = 10
+      rotation_size = "50MB"
+      level = "info"
+      formatter = "text"
+      timestamp_format = "auto"
+      time_offset = "system"
+      payload_encode = "text"
+  }
+}

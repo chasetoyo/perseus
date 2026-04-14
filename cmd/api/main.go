@@ -1,0 +1,209 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	firebase "firebase.google.com/go/v4"
+	"github.com/gin-gonic/gin"
+	_ "github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
+	limiter "github.com/ulule/limiter/v3"
+	redisstore "github.com/ulule/limiter/v3/drivers/store/redis"
+	"go.uber.org/zap"
+	"google.golang.org/api/option"
+
+	_ "perseus/docs"
+	"perseus/internal/config"
+	"perseus/internal/db"
+	"perseus/internal/handler"
+	"perseus/internal/middleware"
+	"perseus/internal/repository"
+	"perseus/internal/service"
+
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
+)
+
+// @title           Perseus Track Manager API
+// @version         1.0
+// @description     APIs for managing race tracks, configurations, and user linking.
+// @termsOfService  https://github.com/chasetoyo/perseus
+
+// @contact.name   Perseus Engineering Team
+// @contact.email  engineering@perseus.io
+
+// @license.name   Apache 2.0
+// @license.url    http://www.apache.org/licenses/LICENSE-2.0.html
+
+// @host      localhost:8080
+// @BasePath  /
+
+// @schemes http https
+
+// @securityDefinitions.oauth2.password OAuth2Password
+// @tokenUrl /api/v1/auth/login
+// @scope.openid openid
+
+type versionResponse struct {
+	Service string `json:"service"`
+	Version string `json:"version"`
+}
+
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
+// Health godoc
+// @Summary      Service health check
+// @Description  Returns a simple status to indicate the service is up
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  healthResponse
+// @Router       /health [get]
+func healthHandler(c *gin.Context) {
+	c.JSON(http.StatusOK, healthResponse{Status: "ok"})
+}
+
+// Version godoc
+// @Summary      Service version
+// @Description  Returns the service name and version metadata
+// @Tags         Diagnostics
+// @Produce      json
+// @Success      200  {object}  versionResponse
+// @Router       /version [get]
+func versionHandler(serviceName, serviceVersion string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, versionResponse{Service: serviceName, Version: serviceVersion})
+	}
+}
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		panic(err)
+	}
+
+	logger, err := zap.NewProduction()
+	if err != nil {
+		panic(err)
+	}
+	defer logger.Sync()
+
+	if cfg.Environment == "production" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	database := db.New(*cfg, logger)
+	defer database.Close()
+
+	database.SetMaxOpenConns(25)
+	database.SetMaxIdleConns(25)
+	database.SetConnMaxLifetime(time.Hour)
+
+	ctx := context.Background()
+	opt := option.WithCredentialsFile(cfg.FirebaseServiceAccount)
+	app, err := firebase.NewApp(ctx, nil, opt)
+	if err != nil {
+		logger.Fatal("failed to create firebase app", zap.Error(err))
+	}
+
+	authClient, err := app.Auth(ctx)
+	if err != nil {
+		logger.Fatal("failed to create firebase auth client", zap.Error(err))
+	}
+
+	userRepo := repository.NewUserRepository(database, logger)
+	trackRepo := repository.NewTrackRepository(database, logger)
+	profileRepo := repository.NewProfileRepository(database, logger)
+
+	userService := service.NewUserService(userRepo, logger)
+	trackService := service.NewTrackService(trackRepo, logger)
+	profileService := service.NewProfileService(profileRepo, logger)
+
+	// Redis client
+	redisOpts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		logger.Fatal("invalid REDIS_URL", zap.Error(err))
+	}
+	redisClient := redis.NewClient(redisOpts)
+	defer redisClient.Close()
+
+	if err := redisClient.Ping(ctx).Err(); err != nil {
+		logger.Warn("redis ping failed at startup; rate limiting will be unavailable", zap.Error(err))
+	}
+
+	rateLimitRate, err := limiter.NewRateFromFormatted(cfg.RateLimitRate)
+	if err != nil {
+		logger.Fatal("invalid RATE_LIMIT format", zap.String("rate", cfg.RateLimitRate), zap.Error(err))
+	}
+	rateLimitStore, err := redisstore.NewStore(redisClient)
+	if err != nil {
+		logger.Fatal("failed to create rate limit store", zap.Error(err))
+	}
+	rateLimiter := limiter.New(rateLimitStore, rateLimitRate)
+
+	firebaseAuthService := service.NewFirebaseAuthService(cfg, logger)
+	authenticator := middleware.NewAuthenticator(authClient, logger)
+	authMiddleware := authenticator.Middleware()
+
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.Use(middleware.Logger(logger))
+	router.Use(middleware.RateLimit(rateLimiter))
+
+	router.GET("/health", healthHandler)
+	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
+	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	router.GET("/oauth2-redirect.html", func(c *gin.Context) {
+		c.File("./docs/oauth2-redirect.html")
+	})
+
+	adminMiddleware := middleware.RequireAdmin(logger)
+	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)
+
+	userHandler := handler.NewUserHandler(userService, logger)
+	trackHandler := handler.NewTrackHandler(trackService, logger)
+	authHandler := handler.NewAuthHandler(userService, firebaseAuthService, logger)
+	profileHandler := handler.NewProfileHandler(profileService, logger)
+
+	v1 := router.Group("/api/v1")
+	userHandler.RegisterRoutes(v1, authMiddleware, adminMiddleware)
+	trackHandler.RegisterRoutes(v1, authMiddleware)
+	authHandler.RegisterRoutes(v1)
+	profileHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
+	// Telemetry stack
+	telemetryRepo := repository.NewTelemetryRepository(database, logger)
+	telemetryService := service.NewTelemetryService(telemetryRepo, logger)
+	telemetryHandler := handler.NewTelemetryHandler(telemetryService, logger)
+	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
+	srv := &http.Server{
+		Addr:    ":" + cfg.Port,
+		Handler: router,
+	}
+
+	shutdownCh := make(chan os.Signal, 1)
+	signal.Notify(shutdownCh, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("server failed", zap.Error(err))
+		}
+	}()
+
+	sig := <-shutdownCh
+	logger.Info("shutdown signal received", zap.String("signal", sig.String()))
+
+	ctxShutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(ctxShutdown); err != nil {
+		logger.Error("server shutdown error", zap.Error(err))
+	}
+}
