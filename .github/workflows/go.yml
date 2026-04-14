@@ -15,9 +15,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: true
       - uses: golangci/golangci-lint-action@v6
         with:
           version: latest
+          install-mode: binary
+          skip-go-installation: true
 
   test:
     name: Test
@@ -29,7 +32,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run tests
-        run: go test -v -race -cover ./...
+        run: make test
 
   build:
     name: Build
@@ -42,4 +45,4 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Build binary
-        run: go build ./cmd/api
+        run: make build
