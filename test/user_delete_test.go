@@ -164,7 +164,7 @@ func TestCreateUser_AfterDelete_Restores(t *testing.T) {
 	ctx := context.Background()
 
 	// Create a profile for the user.
-	profilePayload := fmt.Sprintf(`{"first_name":"Old","last_name":"Name","username":"restoretest_%d"}`, randomInt())
+	profilePayload := fmt.Sprintf(`{"first_name":"Old","last_name":"Name","username":"rst%d"}`, randomInt()%1000000)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/profile", bytes.NewReader([]byte(profilePayload)))
 	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)

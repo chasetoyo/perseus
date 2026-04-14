@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -120,7 +122,9 @@ type firebaseTestUser struct {
 	IDToken string
 }
 
-// createFirebaseUser creates a Firebase user, mints a custom token, and exchanges it for an ID token.
+// createFirebaseUser creates a Firebase user via the Admin SDK (bypasses sign-up blocking
+// functions and cloud function triggers) and returns its UID and a fresh ID token.
+// The Firebase user is deleted at the end of the test.
 func createFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	t.Helper()
 
@@ -131,14 +135,12 @@ func createFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 		Password("TestPass123!")
 
 	record, err := env.authClient.CreateUser(ctx, params)
-	require.NoError(t, err, "failed to create firebase test user")
+	require.NoError(t, err, "failed to create firebase test user via admin SDK")
 
 	t.Cleanup(func() {
-		if err := env.authClient.DeleteUser(ctx, record.UID); err != nil {
-			t.Logf("warning: failed to delete firebase user %s: %v", record.UID, err)
+		if err := env.authClient.DeleteUser(context.Background(), record.UID); err != nil {
+			t.Logf("warning: failed to delete test firebase user %s: %v", record.UID, err)
 		}
-		_, _ = env.firebaseDB.ExecContext(ctx,
-			"DELETE FROM users WHERE firebase_auth_id = $1", record.UID)
 	})
 
 	customToken, err := env.authClient.CustomToken(ctx, record.UID)
@@ -165,12 +167,12 @@ func createAdminFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	require.NoError(t, err, "failed to create admin firebase user")
 
 	t.Cleanup(func() {
-		if err := env.authClient.DeleteUser(ctx, record.UID); err != nil {
+		if err := env.authClient.DeleteUser(context.Background(), record.UID); err != nil {
 			t.Logf("warning: failed to delete admin firebase user %s: %v", record.UID, err)
 		}
 	})
 
-	err = env.authClient.SetCustomUserClaims(ctx, record.UID, map[string]interface{}{"admin": true})
+	err = env.authClient.SetCustomUserClaims(ctx, record.UID, map[string]any{"admin": true})
 	require.NoError(t, err, "failed to set admin custom claim")
 
 	// Mint custom token AFTER setting claims so the exchanged ID token carries them.
@@ -190,8 +192,10 @@ func getFirebaseUserByEmail(env *testEnv, email string) (*firebaseauth.UserRecor
 
 // exchangeCustomToken exchanges a Firebase custom token for an ID token using the REST API.
 func exchangeCustomToken(apiKey, customToken string) (string, error) {
+	urlBase := os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API")
 	url := fmt.Sprintf(
-		"https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=%s",
+		"%s/v1/accounts:signInWithCustomToken?key=%s",
+		urlBase,
 		apiKey,
 	)
 
@@ -235,16 +239,16 @@ type firebaseAndDBUser struct {
 	InternalID uuid.UUID
 }
 
-// createFirebaseAndDBUser creates a Firebase user, then uses an admin token to register
-// them in the database. Returns both the Firebase UID and the internal UUID.
+// createFirebaseAndDBUser creates a Firebase user via the Admin SDK (bypassing cloud function
+// triggers), then registers them in the database by calling POST /users with the admin token.
+// This simulates the GCF-driven registration flow in a controlled test environment.
 func createFirebaseAndDBUser(t *testing.T, env *testEnv, adminUser *firebaseTestUser) *firebaseAndDBUser {
 	t.Helper()
 	fbUser := createFirebaseUser(t, env)
 
-	payload := model.CreateUserInput{
-		FirebaseAuthID: fbUser.UID,
-	}
+	payload := model.CreateUserInput{FirebaseAuthID: fbUser.UID}
 	body, _ := json.Marshal(payload)
+
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
@@ -254,6 +258,13 @@ func createFirebaseAndDBUser(t *testing.T, env *testEnv, adminUser *firebaseTest
 
 	var created model.User
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+
+	t.Cleanup(func() {
+		// Hard-delete cascades to profiles and sessions (ON DELETE CASCADE).
+		// Tracks use ON DELETE SET NULL, so no orphan constraint issues.
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM users WHERE id = $1", created.ID)
+	})
 
 	return &firebaseAndDBUser{
 		UID:        fbUser.UID,
@@ -355,6 +366,134 @@ func TestCreateUser_NonAdminForbidden(t *testing.T) {
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestGetCurrentUser_Success(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+
+	var user model.User
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&user))
+	assert.Equal(t, dbUser.UID, user.FirebaseAuthID)
+	assert.Equal(t, dbUser.InternalID, user.ID)
+	assert.False(t, user.Deleted)
+}
+
+func TestGetCurrentUser_NotRegistered(t *testing.T) {
+	env := setupTestEnv(t)
+	fbUser := createFirebaseUser(t, env)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestGetCurrentUser_Unauthenticated(t *testing.T) {
+	env := setupTestEnv(t)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// TestGCF_CreateUserOnFirebaseRegistration verifies the end-to-end flow triggered by the
+// before_user_created blocking function (firebase/functions/main.py): when a user signs up
+// via the Identity Platform REST API, the GCF runs synchronously and calls POST /api/v1/users,
+// so GET /users/me should return the user immediately after the sign-up response arrives.
+//
+// This test requires the Firebase emulator AND the Functions emulator to be running with the
+// GCF service account configured (PERSEUS_GCF_SERVICE_UID, PERSUS_FIREBASE_API_KEY, PERSEUS_API_URL).
+// It is skipped automatically when GOOGLE_IDENTITY_TOOLKIT_API is not set.
+func TestGCF_CreateUserOnFirebaseRegistration(t *testing.T) {
+	urlBase := os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API")
+	if urlBase == "" {
+		t.Skip("GOOGLE_IDENTITY_TOOLKIT_API not set; skipping GCF integration test")
+	}
+
+	// Read PERSEUS_API_URL from the functions .env so we know which address to serve on.
+	// The Firebase Functions emulator passes this URL to the Python blocking function at
+	// invocation time, and the function calls POST <PERSEUS_API_URL>/api/v1/users.
+	funcEnv, err := godotenv.Read("../firebase/functions/.env")
+	require.NoError(t, err, "failed to read firebase/functions/.env")
+	apiURL := funcEnv["PERSEUS_API_URL"]
+	require.NotEmpty(t, apiURL, "PERSEUS_API_URL must be set in firebase/functions/.env")
+
+	parsedURL, err := url.Parse(apiURL)
+	require.NoError(t, err, "invalid PERSEUS_API_URL: %s", apiURL)
+
+	env := setupTestEnv(t)
+
+	// Start a real HTTP server at the address the GCF blocking function expects.
+	// The GCF calls POST /api/v1/users, but the test router registers routes without
+	// that prefix — strip /api/v1 before forwarding to the Gin router.
+	ln, err := net.Listen("tcp", parsedURL.Host)
+	require.NoError(t, err, "cannot listen on %s — is another process using this port?", parsedURL.Host)
+
+	ts := httptest.NewUnstartedServer(http.StripPrefix("/api/v1", env.router))
+	ts.Listener = ln
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	signUpURL := fmt.Sprintf("%s/v1/accounts:signUp?key=%s", urlBase, env.apiKey)
+	email := fmt.Sprintf("gcf+%d@integration.example.com", randomInt())
+
+	body, _ := json.Marshal(map[string]any{
+		"email":             email,
+		"password":          "TestPass123!",
+		"returnSecureToken": true,
+	})
+
+	resp, err := http.Post(signUpURL, "application/json", bytes.NewReader(body)) //nolint:noctx
+	require.NoError(t, err)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode,
+		"sign-up must succeed for the GCF blocking function to have run; response: %s", string(raw))
+
+	var signUp struct {
+		LocalID string `json:"localId"`
+		IDToken string `json:"idToken"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &signUp))
+	require.NotEmpty(t, signUp.LocalID, "missing localId in sign-up response")
+	require.NotEmpty(t, signUp.IDToken, "missing idToken in sign-up response")
+
+	t.Cleanup(func() {
+		if err := env.authClient.DeleteUser(context.Background(), signUp.LocalID); err != nil {
+			t.Logf("warning: failed to delete GCF test firebase user %s: %v", signUp.LocalID, err)
+		}
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM users WHERE firebase_auth_id = $1", signUp.LocalID)
+	})
+
+	// The blocking function runs synchronously before the sign-up response is returned,
+	// so the DB user must exist by the time we reach this point.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
+	req.Header.Set("Authorization", "Bearer "+signUp.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code,
+		"GET /users/me should return the user created by the GCF; body: %s", w.Body.String())
+
+	var user model.User
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&user))
+	assert.Equal(t, signUp.LocalID, user.FirebaseAuthID)
+	assert.False(t, user.Deleted)
 }
 
 func TestListTracks_RequiresAuth(t *testing.T) {

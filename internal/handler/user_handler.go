@@ -28,6 +28,7 @@ func NewUserHandler(service service.UserService, log *zap.Logger) *UserHandler {
 // adminMiddleware must be constructed from middleware.RequireAdmin.
 func (h *UserHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware, adminMiddleware gin.HandlerFunc) {
 	router.POST("/users", authMiddleware, adminMiddleware, h.createUser)
+	router.GET("/users/me", authMiddleware, h.getMe)
 	router.DELETE("/users/:id", authMiddleware, h.deleteUser)
 }
 
@@ -69,6 +70,39 @@ func (h *UserHandler) createUser(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, user)
+}
+
+// GetMe godoc
+// @Summary      Get current user
+// @Description  Returns the user record associated with the authenticated Firebase token.
+// @Tags         Users
+// @Produce      json
+// @Security     OAuth2Password
+// @Success      200  {object}  model.User
+// @Failure      401  {object}  model.ErrorResponse
+// @Failure      404  {object}  model.ErrorResponse
+// @Failure      500  {object}  model.ErrorResponse
+// @Router       /api/v1/users/me [get]
+func (h *UserHandler) getMe(c *gin.Context) {
+	token, ok := middleware.FirebaseTokenFromContext(c.Request.Context())
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	user, err := h.service.GetUserByFirebaseID(c.Request.Context(), token.UID)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		default:
+			h.log.Error("failed to get current user", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, user)
 }
 
 // DeleteUser godoc

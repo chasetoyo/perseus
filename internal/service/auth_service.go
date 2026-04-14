@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"go.uber.org/zap"
@@ -63,7 +64,8 @@ func (s *firebaseAuthService) SignInWithCustomToken(ctx context.Context, token s
 }
 
 func (s *firebaseAuthService) signIn(ctx context.Context, endpoint string, request model.FirebaseSignInRequest) (*model.CustomTokenExchangeResponse, error) {
-	url := fmt.Sprintf("https://identitytoolkit.googleapis.com/v1/accounts:%s?key=%s", endpoint, s.apiKey)
+	baseURL := os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API")
+	url := fmt.Sprintf("%s/v1/accounts:%s?key=%s", baseURL, endpoint, s.apiKey)
 
 	body, err := json.Marshal(request)
 	if err != nil {
