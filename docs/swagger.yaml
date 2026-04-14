@@ -6,7 +6,6 @@ definitions:
         type: string
     type: object
   main.versionResponse:
-    description: Type 'Bearer ' followed by your token.
     properties:
       service:
         type: string
@@ -1006,7 +1005,7 @@ paths:
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
-      - BearerAuth: []
+      - OAuth2Password: []
       summary: List tracks
       tags:
       - Tracks
@@ -1385,6 +1384,34 @@ paths:
       summary: Delete a user
       tags:
       - Users
+  /api/v1/users/me:
+    get:
+      description: Returns the user record associated with the authenticated Firebase
+        token.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.User'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get current user
+      tags:
+      - Users
   /health:
     get:
       description: Returns a simple status to indicate the service is up
@@ -1415,11 +1442,6 @@ schemes:
 - http
 - https
 securityDefinitions:
-  BearerAuth:
-    description: Type 'Bearer ' followed by your token.
-    in: header
-    name: Authorization
-    type: apiKey
   OAuth2Password:
     flow: password
     scopes:

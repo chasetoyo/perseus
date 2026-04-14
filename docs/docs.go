@@ -666,7 +666,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "BearerAuth": []
+                        "OAuth2Password": []
                     }
                 ],
                 "description": "Retrieves tracks with optional filters and pagination",
@@ -1252,6 +1252,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/users/me": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns the user record associated with the authenticated Firebase token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Get current user",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.User"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/users/{id}": {
             "delete": {
                 "security": [
@@ -1361,7 +1404,6 @@ const docTemplate = `{
             }
         },
         "main.versionResponse": {
-            "description": "Type 'Bearer ' followed by your token.",
             "type": "object",
             "properties": {
                 "service": {
@@ -2177,12 +2219,6 @@ const docTemplate = `{
         }
     },
     "securityDefinitions": {
-        "BearerAuth": {
-            "description": "Type 'Bearer ' followed by your token.",
-            "type": "apiKey",
-            "name": "Authorization",
-            "in": "header"
-        },
         "OAuth2Password": {
             "type": "oauth2",
             "flow": "password",
