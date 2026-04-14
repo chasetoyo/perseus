@@ -39,4 +39,6 @@ emqx/certs
 
 # Agents
 .claude
+*CLAUDE.md
+*AGENTS.md
 docs/superpowers
