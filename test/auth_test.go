@@ -419,8 +419,8 @@ func TestGetCurrentUser_Unauthenticated(t *testing.T) {
 // It is skipped automatically when GOOGLE_IDENTITY_TOOLKIT_API is not set.
 func TestGCF_CreateUserOnFirebaseRegistration(t *testing.T) {
 	urlBase := os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API")
-	if urlBase == "" {
-		t.Skip("GOOGLE_IDENTITY_TOOLKIT_API not set; skipping GCF integration test")
+	if urlBase == "" || os.Getenv("FIREBASE_FUNCTIONS_EMULATOR_HOST") == "" {
+		t.Skip("GOOGLE_IDENTITY_TOOLKIT_API and FIREBASE_FUNCTIONS_EMULATOR_HOST must be set; skipping GCF integration test")
 	}
 
 	// Read PERSEUS_API_URL from the functions .env so we know which address to serve on.
