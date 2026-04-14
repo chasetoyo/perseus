@@ -99,6 +99,9 @@ docker-down:
 docker-logs:
 	docker compose logs -f
 
+firebase-emulators:
+	cd firebase && firebase emulators:start --import=./seed-data --export-on-exit
+
 # Go module maintenance
 deps:
 	$(GOMOD) tidy

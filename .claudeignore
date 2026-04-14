@@ -1,5 +1,5 @@
 # Environment variables
-.env
+*.env
 secrets
 *.pem
 
@@ -37,3 +37,7 @@ Thumbs.db
 emqx/data
 emqx/log
 emqx/certs
+
+# Firebase
+firebase/functions/venv
+firebase/functions/.env
