@@ -249,7 +249,7 @@ func (h *TelemetryHandler) getSummary(c *gin.Context) {
 
 	if h.computer != nil {
 		if err := h.computer.DispatchIfAbsent(c.Request.Context(), sessionID); err != nil {
-			h.log.Error("dispatch summary failed", zap.Error(err))
+			h.log.Error("dispatch summary failed", zap.String("session_id", sessionID.String()), zap.Error(err))
 		}
 	}
 	c.JSON(http.StatusAccepted, gin.H{"status": "computing"})
