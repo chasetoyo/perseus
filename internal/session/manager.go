@@ -45,6 +45,12 @@ type TrackBoundsQuerier interface {
 	FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error)
 }
 
+// summaryDispatcher is satisfied by service.SummaryComputer.
+// Defined here as a narrow interface to avoid an import cycle.
+type summaryDispatcher interface {
+	DispatchIfAbsent(ctx context.Context, sessionID uuid.UUID) error
+}
+
 // SessionManager handles session lifecycle for the MQTT ingestion path.
 type SessionManager interface {
 	GetOrCreateSession(ctx context.Context, userID string, sample model.IngestSampleInput) (*model.Session, error)
@@ -62,19 +68,21 @@ type cacheEntry struct {
 }
 
 type sessionManager struct {
-	repo     sessionRepository
-	bounds   TrackBoundsQuerier
-	rdb      redisClient
-	log      *zap.Logger
-	stopChan chan struct{}
+	repo       sessionRepository
+	bounds     TrackBoundsQuerier
+	rdb        redisClient
+	dispatcher summaryDispatcher
+	log        *zap.Logger
+	stopChan   chan struct{}
 }
 
 // NewSessionManager constructs a SessionManager.
-func NewSessionManager(repo sessionRepository, bounds TrackBoundsQuerier, rdb redisClient, log *zap.Logger) SessionManager {
+// dispatcher may be nil — summary dispatch is skipped when nil.
+func NewSessionManager(repo sessionRepository, bounds TrackBoundsQuerier, rdb redisClient, dispatcher summaryDispatcher, log *zap.Logger) SessionManager {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &sessionManager{repo: repo, bounds: bounds, rdb: rdb, log: log, stopChan: make(chan struct{})}
+	return &sessionManager{repo: repo, bounds: bounds, rdb: rdb, dispatcher: dispatcher, log: log, stopChan: make(chan struct{})}
 }
 
 func cacheKey(userID string) string { return sessionKeyPrefix + userID }
@@ -191,6 +199,12 @@ func (m *sessionManager) CloseSession(ctx context.Context, userID string) error 
 		}
 	}
 	m.rdb.Del(ctx, cacheKey(userID)) //nolint:errcheck
+	if m.dispatcher != nil {
+		if err := m.dispatcher.DispatchIfAbsent(ctx, sess.ID); err != nil {
+			m.log.Error("dispatch summary on close failed",
+				zap.String("session_id", sess.ID.String()), zap.Error(err))
+		}
+	}
 	m.log.Info("session closed", zap.String("session_id", sess.ID.String()))
 	return nil
 }
@@ -241,6 +255,12 @@ func (m *sessionManager) sweep(ctx context.Context) {
 			}
 		}
 		m.log.Info("sweeper: closed expired session", zap.String("session_id", sess.ID.String()))
+		if m.dispatcher != nil {
+			if err := m.dispatcher.DispatchIfAbsent(ctx, sess.ID); err != nil {
+				m.log.Error("sweeper: dispatch summary failed",
+					zap.String("session_id", sess.ID.String()), zap.Error(err))
+			}
+		}
 	}
 }
 

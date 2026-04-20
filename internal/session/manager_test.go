@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,10 +95,23 @@ func (f *fakeRedis) Del(_ context.Context, keys ...string) *redis.IntCmd {
 	return cmd
 }
 
+// fakeSummaryDispatcher records DispatchIfAbsent calls.
+type fakeSummaryDispatcher struct {
+	mu         sync.Mutex
+	dispatched []uuid.UUID
+}
+
+func (f *fakeSummaryDispatcher) DispatchIfAbsent(_ context.Context, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dispatched = append(f.dispatched, id)
+	return nil
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 func newManager(repo *fakeSessionRepo, bounds *fakeTrackBounds, rdb *fakeRedis) session.SessionManager {
-	return session.NewSessionManager(repo, bounds, rdb, nil)
+	return session.NewSessionManager(repo, bounds, rdb, nil, nil)
 }
 
 func TestGetOrCreateSession_BelowSpeedThreshold_NoSessionCreated(t *testing.T) {
@@ -219,4 +233,31 @@ func TestCloseSession_NoActiveSession_ReturnsErrNotFound(t *testing.T) {
 
 	err := mgr.CloseSession(context.Background(), uuid.New().String())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+func TestCloseSession_DispatchesSummaryCompute(t *testing.T) {
+	t.Parallel()
+	sessID := uuid.New()
+	rdb := newFakeRedis()
+	entry, _ := json.Marshal(map[string]interface{}{
+		"session_id":   sessID.String(),
+		"status":       "active",
+		"last_seen_at": time.Now().Format(time.RFC3339),
+	})
+	rdb.store["session:active:user1"] = string(entry)
+
+	repo := &fakeSessionRepo{
+		active: &model.Session{ID: sessID, Status: model.SessionStatusActive},
+	}
+	dispatcher := &fakeSummaryDispatcher{}
+	mgr := session.NewSessionManager(repo, &fakeTrackBounds{}, rdb, dispatcher, nil)
+
+	err := mgr.CloseSession(context.Background(), "user1")
+	require.NoError(t, err)
+
+	dispatcher.mu.Lock()
+	dispatched := dispatcher.dispatched
+	dispatcher.mu.Unlock()
+	require.Len(t, dispatched, 1)
+	assert.Equal(t, sessID, dispatched[0])
 }
