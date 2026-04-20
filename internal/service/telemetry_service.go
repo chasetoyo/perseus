@@ -20,20 +20,24 @@ type TelemetryService interface {
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error)
 	ListLaps(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	ListSessions(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) (*model.SessionListResponse, error)
+	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
+	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 }
 
 type telemetryService struct {
-	repo repository.TelemetryRepository
-	log  *zap.Logger
+	repo     repository.TelemetryRepository
+	computer SummaryComputer
+	log      *zap.Logger
 }
 
-// NewTelemetryService constructs a TelemetryService backed by a TelemetryRepository.
-func NewTelemetryService(repo repository.TelemetryRepository, log *zap.Logger) TelemetryService {
+// NewTelemetryService constructs a TelemetryService.
+// computer may be nil — ComputeSummary returns ErrNotImplemented when nil.
+func NewTelemetryService(repo repository.TelemetryRepository, computer SummaryComputer, log *zap.Logger) TelemetryService {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &telemetryService{repo: repo, log: log}
+	return &telemetryService{repo: repo, computer: computer, log: log}
 }
 
 func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
@@ -183,7 +187,37 @@ func (s *telemetryService) ListSessions(ctx context.Context, userID uuid.UUID, p
 	}, nil
 }
 
-// ComputeSummary is not yet implemented.
-func (s *telemetryService) ComputeSummary(_ context.Context, _ uuid.UUID) (*model.SessionSummary, error) {
-	return nil, fmt.Errorf("compute summary: %w", model.ErrNotImplemented)
+func (s *telemetryService) GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error) {
+	sess, err := s.repo.GetSessionByID(ctx, sessionID)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get session: %w", err)
+	}
+	if sess.UserID != userID {
+		return nil, model.ErrNotFound
+	}
+	return sess, nil
+}
+
+func (s *telemetryService) GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
+	summary, err := s.repo.GetSummaryBySessionID(ctx, sessionID)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get summary: %w", err)
+	}
+	return summary, nil
+}
+
+func (s *telemetryService) ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
+	if s.computer == nil {
+		return nil, fmt.Errorf("compute summary: %w", model.ErrNotImplemented)
+	}
+	if err := s.computer.Compute(ctx, sessionID); err != nil {
+		return nil, fmt.Errorf("compute summary: %w", err)
+	}
+	return s.GetSummary(ctx, sessionID)
 }

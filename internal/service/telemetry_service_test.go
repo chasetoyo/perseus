@@ -127,7 +127,7 @@ func sampleInput(lapNumber int) model.IngestSampleInput {
 func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 	sessionID := uuid.New()
 
 	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{sampleInput(1)})
@@ -140,7 +140,7 @@ func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
 func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 	sessionID := uuid.New()
 
 	inputs := []model.IngestSampleInput{sampleInput(1), sampleInput(1), sampleInput(1)}
@@ -154,7 +154,7 @@ func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
 func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 	sessionID := uuid.New()
 
 	inputs := []model.IngestSampleInput{sampleInput(0), sampleInput(1), sampleInput(2)}
@@ -169,7 +169,7 @@ func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
 func TestBackfill_CreatesHistoricalSessionWhenNoOverlap(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 	userID := uuid.New()
 	now := time.Now()
 
@@ -191,7 +191,7 @@ func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
 	repo.sessions[existing.ID] = existing
 	repo.overlapSess = existing
 
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
@@ -206,7 +206,7 @@ func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
 
 func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil)
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
@@ -220,7 +220,7 @@ func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
 
 func TestBackfill_RejectsEmptySamples(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil)
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
@@ -237,8 +237,53 @@ func TestBackfill_RejectsEmptySamples(t *testing.T) {
 func TestListSamples_ClampsLimitTo1000(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil)
+	svc := service.NewTelemetryService(repo, nil, nil)
 
 	_, err := svc.ListSamples(context.Background(), uuid.New(), model.TelemetryQueryParams{Limit: 9999})
 	require.NoError(t, err)
+}
+
+// ── GetSessionByID ────────────────────────────────────────────────────────────
+
+func TestGetSessionByID_OwnerMatch_ReturnsSession(t *testing.T) {
+	t.Parallel()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	sess := newSession(userID)
+	repo.sessions[sess.ID] = sess
+	svc := service.NewTelemetryService(repo, nil, nil)
+
+	got, err := svc.GetSessionByID(context.Background(), sess.ID, userID)
+	require.NoError(t, err)
+	assert.Equal(t, sess.ID, got.ID)
+}
+
+func TestGetSessionByID_WrongUser_ReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	sess := newSession(userID)
+	repo.sessions[sess.ID] = sess
+	svc := service.NewTelemetryService(repo, nil, nil)
+
+	_, err := svc.GetSessionByID(context.Background(), sess.ID, uuid.New())
+	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+func TestGetSessionByID_MissingSession_ReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
+
+	_, err := svc.GetSessionByID(context.Background(), uuid.New(), uuid.New())
+	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+// ── GetSummary ────────────────────────────────────────────────────────────────
+
+func TestGetSummary_NotFound_ReturnsErrNotFound(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
+
+	_, err := svc.GetSummary(context.Background(), uuid.New())
+	assert.True(t, errors.Is(err, model.ErrNotFound))
 }
