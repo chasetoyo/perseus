@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -302,6 +303,37 @@ func TestCompute_ConsistencyScore_ZeroVariance_Returns10(t *testing.T) {
 	s := repo.summaries[sessionID]
 	require.NotNil(t, s.ScoreConsistency)
 	assert.InDelta(t, 10.0, *s.ScoreConsistency, 0.001)
+}
+
+// ── failingUpsertRepo ─────────────────────────────────────────────────────────
+
+type failingUpsertRepo struct {
+	*fakeSummaryRepo
+}
+
+func (f *failingUpsertRepo) UpsertSummary(_ context.Context, _ *model.SessionSummary) error {
+	return fmt.Errorf("simulated upsert failure")
+}
+
+func TestDispatchIfAbsent_ComputeFails_LockReleased(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	base := newFakeSummaryRepo()
+	base.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
+	repo := &failingUpsertRepo{base}
+	rdb := newFakeSummaryRedis()
+
+	// failingUpsertRepo.UpsertSummary always errors, so Compute will fail.
+	// The lock should still be released via defer.
+	computer := service.NewSummaryComputer(repo, rdb, nil)
+	err := computer.DispatchIfAbsent(context.Background(), sessionID)
+	require.NoError(t, err)
+
+	// Give goroutine time to run and fail
+	time.Sleep(200 * time.Millisecond)
+
+	assert.False(t, rdb.hasLock("summary:lock:"+sessionID.String()),
+		"lock must be released even after compute failure")
 }
 
 func TestCompute_PerformanceScore_At85MphAvg_Returns10(t *testing.T) {

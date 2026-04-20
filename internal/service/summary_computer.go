@@ -79,12 +79,11 @@ func (c *summaryComputer) DispatchIfAbsent(ctx context.Context, sessionID uuid.U
 	go func() {
 		computeCtx, cancel := context.WithTimeout(context.Background(), summaryLockTTL)
 		defer cancel()
+		defer c.rdb.Del(context.Background(), key) //nolint:errcheck
 		if err := c.Compute(computeCtx, sessionID); err != nil {
 			c.log.Error("summary compute failed",
 				zap.String("session_id", sessionID.String()), zap.Error(err))
-			return
 		}
-		c.rdb.Del(context.Background(), key) //nolint:errcheck
 	}()
 
 	return nil
@@ -203,14 +202,20 @@ func scoreConsistency(laps []model.Lap) float64 {
 // Mean |Δaccel_y| between consecutive samples: 0→10, ≥0.30G→0.
 // Returns 5.0 when fewer than 2 samples.
 func scoreHandling(samples []model.TelemetrySample) float64 {
-	if len(samples) < 2 {
+	var racing []model.TelemetrySample
+	for _, s := range samples {
+		if s.LapNumber != nil && *s.LapNumber > 0 {
+			racing = append(racing, s)
+		}
+	}
+	if len(racing) < 2 {
 		return 5.0
 	}
 	sum := 0.0
-	for i := 1; i < len(samples); i++ {
-		sum += math.Abs(samples[i].AccelY - samples[i-1].AccelY)
+	for i := 1; i < len(racing); i++ {
+		sum += math.Abs(racing[i].AccelY - racing[i-1].AccelY)
 	}
-	mean := sum / float64(len(samples)-1)
+	mean := sum / float64(len(racing)-1)
 	return math.Max(0, math.Min(10, 10*(1-mean/0.30)))
 }
 
