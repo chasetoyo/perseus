@@ -356,6 +356,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			lap_count         = EXCLUDED.lap_count,
 			total_time_ms     = EXCLUDED.total_time_ms,
 			top_accel_g       = EXCLUDED.top_accel_g,
+			sector_times_ms   = EXCLUDED.sector_times_ms,
 			score_consistency = EXCLUDED.score_consistency,
 			score_handling    = EXCLUDED.score_handling,
 			score_performance = EXCLUDED.score_performance,
