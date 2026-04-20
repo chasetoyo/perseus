@@ -23,12 +23,14 @@ type fakeTelemetryRepo struct {
 	samples         []model.TelemetrySample
 	overlapSess     *model.Session // returned by FindOverlappingSession
 	upsertedSummary *model.SessionSummary  // captured by UpsertSummary
+	summaries       map[uuid.UUID]*model.SessionSummary
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
 	return &fakeTelemetryRepo{
-		sessions: make(map[uuid.UUID]*model.Session),
-		laps:     make(map[string]*model.Lap),
+		sessions:  make(map[uuid.UUID]*model.Session),
+		laps:      make(map[string]*model.Lap),
+		summaries: make(map[uuid.UUID]*model.SessionSummary),
 	}
 }
 
@@ -91,11 +93,15 @@ func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model
 func (f *fakeTelemetryRepo) ListSamples(_ context.Context, _ uuid.UUID, _ model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
 	return f.samples, len(f.samples), nil
 }
-func (f *fakeTelemetryRepo) GetSummaryBySessionID(_ context.Context, _ uuid.UUID) (*model.SessionSummary, error) {
+func (f *fakeTelemetryRepo) GetSummaryBySessionID(_ context.Context, id uuid.UUID) (*model.SessionSummary, error) {
+	if s, ok := f.summaries[id]; ok {
+		return s, nil
+	}
 	return nil, model.ErrNotFound
 }
 func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSummary) error {
 	f.upsertedSummary = s
+	f.summaries[s.SessionID] = s
 	return nil
 }
 func (f *fakeTelemetryRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
@@ -286,4 +292,42 @@ func TestGetSummary_NotFound_ReturnsErrNotFound(t *testing.T) {
 
 	_, err := svc.GetSummary(context.Background(), uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+// ── ComputeSummary ────────────────────────────────────────────────────────────
+
+func TestComputeSummary_NilComputer_ReturnsNotImplemented(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
+
+	_, err := svc.ComputeSummary(context.Background(), uuid.New())
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, model.ErrNotImplemented))
+}
+
+type fakeComputer struct {
+	repo *fakeTelemetryRepo
+}
+
+func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
+	// Simulate compute: upsert a summary into the repo
+	s := &model.SessionSummary{ID: uuid.New(), SessionID: sessionID}
+	return fc.repo.UpsertSummary(ctx, s)
+}
+
+func (fc *fakeComputer) DispatchIfAbsent(_ context.Context, _ uuid.UUID) error {
+	return nil
+}
+
+func TestComputeSummary_WithComputer_ReturnsSummary(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	computer := &fakeComputer{repo: repo}
+	svc := service.NewTelemetryService(repo, computer, nil)
+	sessionID := uuid.New()
+
+	result, err := svc.ComputeSummary(context.Background(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, sessionID, result.SessionID)
 }

@@ -69,7 +69,7 @@ func main() {
 	userRepo := repository.NewUserRepository(database, logger)
 	trackRepo := repository.NewTrackRepository(database, logger)
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
-	telemetrySvc := service.NewTelemetryService(telemetryRepo, logger)
+	telemetrySvc := service.NewTelemetryService(telemetryRepo, nil, logger)
 	sessionMgr := session.NewSessionManager(telemetryRepo, trackRepo, redisClient, logger)
 
 	// Start background sweeper

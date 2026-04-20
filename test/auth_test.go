@@ -103,7 +103,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	profileHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
-	telemetryService := service.NewTelemetryService(telemetryRepo, log)
+	telemetryService := service.NewTelemetryService(telemetryRepo, nil, log)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, log)
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
