@@ -180,7 +180,7 @@ func main() {
 	// Telemetry stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
 	telemetryService := service.NewTelemetryService(telemetryRepo, nil, logger)
-	telemetryHandler := handler.NewTelemetryHandler(telemetryService, logger)
+	telemetryHandler := handler.NewTelemetryHandler(telemetryService, nil, logger)
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	srv := &http.Server{

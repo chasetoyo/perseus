@@ -15,13 +15,15 @@ import (
 
 // TelemetryHandler serves REST endpoints for sessions, laps, and samples.
 type TelemetryHandler struct {
-	service service.TelemetryService
-	log     *zap.Logger
+	service  service.TelemetryService
+	computer service.SummaryComputer
+	log      *zap.Logger
 }
 
 // NewTelemetryHandler constructs a TelemetryHandler.
-func NewTelemetryHandler(svc service.TelemetryService, log *zap.Logger) *TelemetryHandler {
-	return &TelemetryHandler{service: svc, log: log}
+// computer may be nil — summary dispatch is skipped when nil.
+func NewTelemetryHandler(svc service.TelemetryService, computer service.SummaryComputer, log *zap.Logger) *TelemetryHandler {
+	return &TelemetryHandler{service: svc, computer: computer, log: log}
 }
 
 // RegisterRoutes wires telemetry routes into the router group.
@@ -205,15 +207,52 @@ func (h *TelemetryHandler) listSamples(c *gin.Context) {
 }
 
 // GetSummary godoc
-// @Summary      Get session summary (not yet implemented)
+// @Summary      Get session summary
+// @Description  Returns computed stats and scores for a closed session. Returns 202 if computation is in progress.
 // @Tags         Telemetry
 // @Produce      json
 // @Security     OAuth2Password
-// @Param        sessionID  path  string  true  "Session ID"
-// @Success      501        {object}  model.ErrorResponse
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionSummary
+// @Success      202        {object}  map[string]string
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/{sessionID}/summary [get]
 func (h *TelemetryHandler) getSummary(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "session summary not yet implemented"})
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+
+	sess, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get session for summary")
+		return
+	}
+
+	summary, err := h.service.GetSummary(c.Request.Context(), sessionID)
+	if err == nil {
+		c.JSON(http.StatusOK, summary)
+		return
+	}
+	if !errors.Is(err, model.ErrNotFound) {
+		h.log.Error("get summary failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	if sess.Status == model.SessionStatusActive || sess.Status == model.SessionStatusStaging {
+		c.JSON(http.StatusNotFound, gin.H{"error": "session not yet closed"})
+		return
+	}
+
+	if h.computer != nil {
+		if err := h.computer.DispatchIfAbsent(c.Request.Context(), sessionID); err != nil {
+			h.log.Error("dispatch summary failed", zap.Error(err))
+		}
+	}
+	c.JSON(http.StatusAccepted, gin.H{"status": "computing"})
 }
 
 // authenticatedUserUUID reads the internal user UUID from the Gin context key "user_uuid".
