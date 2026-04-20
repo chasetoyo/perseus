@@ -18,10 +18,11 @@ import (
 
 // fakeTelemetryRepo is a handwritten fake for TelemetryRepository.
 type fakeTelemetryRepo struct {
-	sessions    map[uuid.UUID]*model.Session
-	laps        map[string]*model.Lap // key: sessionID + ":" + lapNumber
-	samples     []model.TelemetrySample
-	overlapSess *model.Session // returned by FindOverlappingSession
+	sessions        map[uuid.UUID]*model.Session
+	laps            map[string]*model.Lap // key: sessionID + ":" + lapNumber
+	samples         []model.TelemetrySample
+	overlapSess     *model.Session // returned by FindOverlappingSession
+	upsertedSummary *model.SessionSummary  // captured by UpsertSummary
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -89,6 +90,16 @@ func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model
 }
 func (f *fakeTelemetryRepo) ListSamples(_ context.Context, _ uuid.UUID, _ model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
 	return f.samples, len(f.samples), nil
+}
+func (f *fakeTelemetryRepo) GetSummaryBySessionID(_ context.Context, _ uuid.UUID) (*model.SessionSummary, error) {
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSummary) error {
+	f.upsertedSummary = s
+	return nil
+}
+func (f *fakeTelemetryRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
+	return f.samples, nil
 }
 
 // Confirm fakeTelemetryRepo satisfies the interface at compile time.

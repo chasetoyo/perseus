@@ -34,6 +34,11 @@ type TelemetryRepository interface {
 	// Samples
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+
+	// Summary
+	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
+	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 }
 
 const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, deleted, deleted_at, created_at, updated_at`
@@ -314,4 +319,68 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 		return nil, 0, fmt.Errorf("list samples: %w", err)
 	}
 	return samples, total, nil
+}
+
+// ── Summary ───────────────────────────────────────────────────────────────────
+
+func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
+	var s model.SessionSummary
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
+		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
+		       score_consistency, score_handling, score_performance, score_overall,
+		       computed_at
+		FROM session_summaries WHERE session_id = $1`, sessionID,
+	).StructScan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get summary: %w", err)
+	}
+	return &s, nil
+}
+
+func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.SessionSummary) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO session_summaries (
+			id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
+			lap_count, total_time_ms, top_accel_g, sector_times_ms,
+			score_consistency, score_handling, score_performance, score_overall,
+			computed_at, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW())
+		ON CONFLICT (session_id) DO UPDATE SET
+			best_lap_ms       = EXCLUDED.best_lap_ms,
+			avg_lap_ms        = EXCLUDED.avg_lap_ms,
+			top_speed_mph     = EXCLUDED.top_speed_mph,
+			lap_count         = EXCLUDED.lap_count,
+			total_time_ms     = EXCLUDED.total_time_ms,
+			top_accel_g       = EXCLUDED.top_accel_g,
+			score_consistency = EXCLUDED.score_consistency,
+			score_handling    = EXCLUDED.score_handling,
+			score_performance = EXCLUDED.score_performance,
+			score_overall     = EXCLUDED.score_overall,
+			computed_at       = EXCLUDED.computed_at,
+			updated_at        = NOW()`,
+		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
+		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
+		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
+		s.ComputedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert summary: %w", err)
+	}
+	return nil
+}
+
+func (r *telemetryRepository) GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error) {
+	var samples []model.TelemetrySample
+	err := r.db.SelectContext(ctx, &samples,
+		`SELECT `+sampleColumns+` FROM telemetry_samples WHERE session_id = $1 ORDER BY elapsed_s ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get all samples: %w", err)
+	}
+	return samples, nil
 }
