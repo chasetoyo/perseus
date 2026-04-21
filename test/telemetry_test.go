@@ -247,16 +247,143 @@ func TestListLaps_Returns200InOrder(t *testing.T) {
 	}
 }
 
-func TestGetSummary_Returns501(t *testing.T) {
+func TestGetSummary_ActiveSession_Returns404(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	ctx := context.Background()
+	sessID := uuid.New()
+	userID := fbUser.InternalID
+	_, err := env.firebaseDB.ExecContext(ctx, `
+		INSERT INTO sessions (id, user_id, status, started_at, created_at, updated_at)
+		VALUES ($1, $2, 'active', NOW(), NOW(), NOW())`, sessID, userID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(ctx, "DELETE FROM sessions WHERE id = $1", sessID)
+	})
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessID.String()+"/summary", nil)
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestGetSummary_ClosedSessionNoSummary_Returns202(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)
 	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet,
-		"/sessions/"+uuid.New().String()+"/summary", nil)
+	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
+		bytes.NewReader(backfillPayload(t, 5)))
 	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
+	require.True(t, w.Code == http.StatusCreated || w.Code == http.StatusOK)
 
-	assert.Equal(t, http.StatusNotImplemented, w.Code)
+	var sess model.Session
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&sess))
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM sessions WHERE id = $1", sess.ID)
+	})
+
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/sessions/"+sess.ID.String()+"/summary", nil)
+	req2.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w2, req2)
+
+	assert.True(t, w2.Code == http.StatusAccepted || w2.Code == http.StatusOK,
+		"expected 202 or 200, got %d: %s", w2.Code, w2.Body.String())
+}
+
+func TestGetSummary_AfterCompute_Returns200(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	now := time.Now()
+	inp := model.BackfillSessionInput{
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   make([]model.IngestSampleInput, 20),
+	}
+	for i := range inp.Samples {
+		lapNum := (i / 5) + 1
+		inp.Samples[i] = model.IngestSampleInput{
+			ElapsedS:   float64(i) * 30.0,
+			LapNumber:  lapNum,
+			SpeedMPH:   float64(50 + i),
+			RecordedAt: now.Add(-time.Duration(20-i) * time.Second * 30),
+		}
+	}
+	body, _ := json.Marshal(inp)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.True(t, w.Code == http.StatusCreated || w.Code == http.StatusOK)
+
+	var sess model.Session
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&sess))
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM sessions WHERE id = $1", sess.ID)
+	})
+
+	var summaryResp model.SessionSummary
+	var finalCode int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		w3 := httptest.NewRecorder()
+		req3 := httptest.NewRequest(http.MethodGet, "/sessions/"+sess.ID.String()+"/summary", nil)
+		req3.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+		env.router.ServeHTTP(w3, req3)
+		finalCode = w3.Code
+		if finalCode == http.StatusOK {
+			require.NoError(t, json.NewDecoder(w3.Body).Decode(&summaryResp))
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	require.Equal(t, http.StatusOK, finalCode, "summary did not become available within 3s")
+	assert.Equal(t, sess.ID, summaryResp.SessionID)
+	assert.NotNil(t, summaryResp.TopSpeedMPH)
+	assert.NotNil(t, summaryResp.ScoreOverall)
+	assert.NotNil(t, summaryResp.ComputedAt)
+}
+
+func TestGetSummary_WrongUser_Returns404(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
+		bytes.NewReader(backfillPayload(t, 3)))
+	req.Header.Set("Authorization", "Bearer "+owner.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.True(t, w.Code == http.StatusCreated || w.Code == http.StatusOK)
+
+	var sess model.Session
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&sess))
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM sessions WHERE id = $1", sess.ID)
+	})
+
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/sessions/"+sess.ID.String()+"/summary", nil)
+	req2.Header.Set("Authorization", "Bearer "+other.IDToken)
+	env.router.ServeHTTP(w2, req2)
+
+	assert.Equal(t, http.StatusNotFound, w2.Code)
 }
