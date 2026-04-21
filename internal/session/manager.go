@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -213,9 +212,7 @@ func (m *sessionManager) CloseSession(ctx context.Context, userID string) error 
 // activity for > 20 minutes. Call it once from the telemetry-worker main().
 func (m *sessionManager) RunSweeper(ctx context.Context) {
 	m.stopChan = make(chan struct{})
-
-	var once sync.Once
-	once.Do(func() {
+	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
@@ -228,7 +225,7 @@ func (m *sessionManager) RunSweeper(ctx context.Context) {
 				m.sweep(ctx)
 			}
 		}
-	})
+	}()
 }
 
 func (m *sessionManager) StopSweeper() {

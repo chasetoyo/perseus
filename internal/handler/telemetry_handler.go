@@ -132,18 +132,12 @@ func (h *TelemetryHandler) getSession(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.service.ListSessions(c.Request.Context(), userID, model.SessionQueryParams{Limit: 100})
+	sess, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID)
 	if err != nil {
 		h.respondTelemetryError(c, err, "failed to get session")
 		return
 	}
-	for _, s := range resp.Sessions {
-		if s.ID == sessionID {
-			c.JSON(http.StatusOK, s)
-			return
-		}
-	}
-	c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	c.JSON(http.StatusOK, sess)
 }
 
 // ListLaps godoc
