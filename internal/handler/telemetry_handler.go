@@ -36,6 +36,7 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	router.POST("/sessions/backfill", chain(h.backfill)...)
 	router.GET("/sessions", chain(h.listSessions)...)
 	router.GET("/sessions/:sessionID", chain(h.getSession)...)
+	router.DELETE("/sessions/:sessionID", chain(h.deleteSession)...)
 	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
 	router.GET("/sessions/:sessionID/samples", chain(h.listSamples)...)
 	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
@@ -138,6 +139,30 @@ func (h *TelemetryHandler) getSession(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, sess)
+}
+
+// DeleteSession godoc
+// @Summary      Delete session
+// @Tags         Telemetry
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      204        "No Content"
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID} [delete]
+func (h *TelemetryHandler) deleteSession(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+
+	err := h.service.DeleteSession(c.Request.Context(), sessionID, userID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "failed to delete session")
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 // ListLaps godoc

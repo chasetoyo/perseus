@@ -291,6 +291,37 @@ definitions:
     - SessionStatusActive
     - SessionStatusClosed
     - SessionStatusHistorical
+  model.SessionSummary:
+    properties:
+      avg_lap_ms:
+        type: integer
+      best_lap_ms:
+        type: integer
+      computed_at:
+        type: string
+      id:
+        type: string
+      lap_count:
+        type: integer
+      score_consistency:
+        type: number
+      score_handling:
+        type: number
+      score_overall:
+        type: number
+      score_performance:
+        type: number
+      sector_times_ms:
+        type: object
+      session_id:
+        type: string
+      top_accel_g:
+        type: number
+      top_speed_mph:
+        type: number
+      total_time_ms:
+        type: integer
+    type: object
   model.TelemetrySample:
     properties:
       accel_x:
@@ -796,6 +827,33 @@ paths:
       tags:
       - Telemetry
   /api/v1/sessions/{sessionID}:
+    delete:
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete session
+      tags:
+      - Telemetry
     get:
       parameters:
       - description: Session ID
@@ -908,6 +966,8 @@ paths:
       - Telemetry
   /api/v1/sessions/{sessionID}/summary:
     get:
+      description: Returns computed stats and scores for a closed session. Returns
+        202 if computation is in progress.
       parameters:
       - description: Session ID
         in: path
@@ -917,13 +977,31 @@ paths:
       produces:
       - application/json
       responses:
-        "501":
-          description: Not Implemented
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSummary'
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
       - OAuth2Password: []
-      summary: Get session summary (not yet implemented)
+      summary: Get session summary
       tags:
       - Telemetry
   /api/v1/sessions/backfill:

@@ -39,6 +39,7 @@ type TelemetryRepository interface {
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
+	DeleteSession(ctx context.Context, id uuid.UUID) error
 }
 
 const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, deleted, deleted_at, created_at, updated_at`
@@ -121,6 +122,23 @@ func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, s
 	)
 	if err != nil {
 		return fmt.Errorf("update session: %w", err)
+	}
+	return nil
+}
+
+func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND deleted = false`, id)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check rows affected: %w", err)
+	}
+	if rows == 0 {
+		return model.ErrNotFound
 	}
 	return nil
 }

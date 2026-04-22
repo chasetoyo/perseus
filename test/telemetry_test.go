@@ -387,3 +387,63 @@ func TestGetSummary_WrongUser_Returns404(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w2.Code)
 }
+
+func TestDeleteSession_Returns204(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
+		bytes.NewReader(backfillPayload(t, 5)))
+	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.True(t, w.Code == http.StatusCreated || w.Code == http.StatusOK)
+
+	var sess model.Session
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&sess))
+
+	// Soft delete the session
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodDelete, "/sessions/"+sess.ID.String(), nil)
+	req2.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w2, req2)
+	assert.Equal(t, http.StatusNoContent, w2.Code)
+
+	// Verify session is marked as deleted
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodGet, "/sessions/"+sess.ID.String(), nil)
+	req3.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	env.router.ServeHTTP(w3, req3)
+	assert.Equal(t, http.StatusNotFound, w3.Code)
+}
+
+func TestDeleteSession_WrongUser_Returns404(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/sessions/backfill",
+		bytes.NewReader(backfillPayload(t, 2)))
+	req.Header.Set("Authorization", "Bearer "+owner.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.True(t, w.Code == http.StatusCreated || w.Code == http.StatusOK)
+
+	var sess model.Session
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&sess))
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM sessions WHERE id = $1", sess.ID)
+	})
+
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodDelete, "/sessions/"+sess.ID.String(), nil)
+	req2.Header.Set("Authorization", "Bearer "+other.IDToken)
+	env.router.ServeHTTP(w2, req2)
+
+	assert.Equal(t, http.StatusNotFound, w2.Code)
+}

@@ -503,6 +503,49 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Delete session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/laps": {
@@ -636,13 +679,14 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
+                "description": "Returns computed stats and scores for a closed session. Returns 202 if computation is in progress.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Telemetry"
                 ],
-                "summary": "Get session summary (not yet implemented)",
+                "summary": "Get session summary",
                 "parameters": [
                     {
                         "type": "string",
@@ -653,8 +697,35 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "501": {
-                        "description": "Not Implemented",
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionSummary"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
@@ -1829,6 +1900,53 @@ const docTemplate = `{
                 "SessionStatusClosed",
                 "SessionStatusHistorical"
             ]
+        },
+        "model.SessionSummary": {
+            "type": "object",
+            "properties": {
+                "avg_lap_ms": {
+                    "type": "integer"
+                },
+                "best_lap_ms": {
+                    "type": "integer"
+                },
+                "computed_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_count": {
+                    "type": "integer"
+                },
+                "score_consistency": {
+                    "type": "number"
+                },
+                "score_handling": {
+                    "type": "number"
+                },
+                "score_overall": {
+                    "type": "number"
+                },
+                "score_performance": {
+                    "type": "number"
+                },
+                "sector_times_ms": {
+                    "type": "object"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "top_accel_g": {
+                    "type": "number"
+                },
+                "top_speed_mph": {
+                    "type": "number"
+                },
+                "total_time_ms": {
+                    "type": "integer"
+                }
+            }
         },
         "model.TelemetrySample": {
             "type": "object",

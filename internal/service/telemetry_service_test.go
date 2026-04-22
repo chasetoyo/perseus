@@ -59,6 +59,13 @@ func (f *fakeTelemetryRepo) UpdateSession(_ context.Context, id uuid.UUID, statu
 	}
 	return nil
 }
+func (f *fakeTelemetryRepo) DeleteSession(_ context.Context, id uuid.UUID) error {
+	if _, ok := f.sessions[id]; ok {
+		delete(f.sessions, id)
+		return nil
+	}
+	return model.ErrNotFound
+}
 func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
 	return nil, 0, nil
 }
@@ -281,6 +288,47 @@ func TestGetSessionByID_MissingSession_ReturnsNotFound(t *testing.T) {
 	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
 
 	_, err := svc.GetSessionByID(context.Background(), uuid.New(), uuid.New())
+	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+// ── DeleteSession ─────────────────────────────────────────────────────────────
+
+func TestDeleteSession_OwnerMatch_DeletesSuccessfully(t *testing.T) {
+	t.Parallel()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	sess := newSession(userID)
+	repo.sessions[sess.ID] = sess
+	svc := service.NewTelemetryService(repo, nil, nil)
+
+	err := svc.DeleteSession(context.Background(), sess.ID, userID)
+	require.NoError(t, err)
+
+	_, err = repo.GetSessionByID(context.Background(), sess.ID)
+	assert.True(t, errors.Is(err, model.ErrNotFound))
+}
+
+func TestDeleteSession_WrongUser_ReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	userID := uuid.New()
+	repo := newFakeRepo()
+	sess := newSession(userID)
+	repo.sessions[sess.ID] = sess
+	svc := service.NewTelemetryService(repo, nil, nil)
+
+	err := svc.DeleteSession(context.Background(), sess.ID, uuid.New())
+	assert.True(t, errors.Is(err, model.ErrNotFound))
+
+	// Ensure not deleted
+	_, err = repo.GetSessionByID(context.Background(), sess.ID)
+	assert.NoError(t, err)
+}
+
+func TestDeleteSession_MissingSession_ReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	svc := service.NewTelemetryService(newFakeRepo(), nil, nil)
+
+	err := svc.DeleteSession(context.Background(), uuid.New(), uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
 }
 

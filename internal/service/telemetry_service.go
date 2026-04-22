@@ -23,6 +23,7 @@ type TelemetryService interface {
 	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
 	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error
 }
 
 type telemetryService struct {
@@ -199,6 +200,15 @@ func (s *telemetryService) GetSessionByID(ctx context.Context, sessionID, userID
 		return nil, model.ErrNotFound
 	}
 	return sess, nil
+}
+
+func (s *telemetryService) DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error {
+	// First ensure the session exists and is owned by the user.
+	_, err := s.GetSessionByID(ctx, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	return s.repo.DeleteSession(ctx, sessionID)
 }
 
 func (s *telemetryService) GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
