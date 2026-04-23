@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -133,7 +134,54 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	if err := s.IngestSamples(ctx, sess.ID, input.Samples); err != nil {
 		return nil, fmt.Errorf("ingest backfill samples: %w", err)
 	}
+
+	// Close all laps using the last recorded sample time per lap, so that
+	// EndedAt and DurationMS are populated without depending on the sweeper.
+	if err := s.closeBackfilledLaps(ctx, sess.ID, input.Samples); err != nil {
+		return nil, fmt.Errorf("close backfill laps: %w", err)
+	}
+
+	// Compute the summary synchronously so it is immediately available.
+	if s.computer != nil {
+		if err := s.computer.Compute(ctx, sess.ID); err != nil {
+			s.log.Error("backfill: compute summary failed",
+				zap.String("session_id", sess.ID.String()), zap.Error(err))
+			// Non-fatal: the session and its samples are persisted successfully.
+		}
+	}
+
 	return sess, nil
+}
+
+// closeBackfilledLaps determines the last recorded_at timestamp per lap from
+// the backfilled samples and calls CloseLap for each open lap. This populates
+// ended_at and duration_ms so the summary computer has complete lap data.
+func (s *telemetryService) closeBackfilledLaps(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
+	// Find max RecordedAt per lap number.
+	lapEndTimes := make(map[int]time.Time)
+	for _, sample := range samples {
+		if t, ok := lapEndTimes[sample.LapNumber]; !ok || sample.RecordedAt.After(t) {
+			lapEndTimes[sample.LapNumber] = sample.RecordedAt
+		}
+	}
+
+	laps, err := s.repo.ListLapsBySessionID(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("list laps: %w", err)
+	}
+	for _, lap := range laps {
+		if lap.EndedAt != nil {
+			continue // already closed
+		}
+		endedAt, ok := lapEndTimes[lap.LapNumber]
+		if !ok {
+			continue
+		}
+		if err := s.repo.CloseLap(ctx, lap.ID, endedAt); err != nil {
+			return fmt.Errorf("close lap %d: %w", lap.LapNumber, err)
+		}
+	}
+	return nil
 }
 
 func (s *telemetryService) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error) {

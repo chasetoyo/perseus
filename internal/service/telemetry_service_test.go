@@ -89,9 +89,26 @@ func (f *fakeTelemetryRepo) GetLapBySessionAndNumber(_ context.Context, sessionI
 	}
 	return nil, model.ErrNotFound
 }
-func (f *fakeTelemetryRepo) CloseLap(_ context.Context, _ uuid.UUID, _ time.Time) error { return nil }
-func (f *fakeTelemetryRepo) ListLapsBySessionID(_ context.Context, _ uuid.UUID) ([]model.Lap, error) {
-	return nil, nil
+func (f *fakeTelemetryRepo) CloseLap(_ context.Context, lapID uuid.UUID, endedAt time.Time) error {
+	for _, l := range f.laps {
+		if l.ID == lapID {
+			t := endedAt
+			l.EndedAt = &t
+			durMS := int(endedAt.Sub(l.StartedAt).Milliseconds())
+			l.DurationMS = &durMS
+			return nil
+		}
+	}
+	return nil
+}
+func (f *fakeTelemetryRepo) ListLapsBySessionID(_ context.Context, sessionID uuid.UUID) ([]model.Lap, error) {
+	var out []model.Lap
+	for _, l := range f.laps {
+		if l.SessionID == sessionID {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
 }
 func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model.TelemetrySample) error {
 	f.samples = append(f.samples, samples...)
@@ -243,6 +260,78 @@ func TestBackfill_RejectsEmptySamples(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, model.ErrBadRequest))
+}
+
+func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	userID := uuid.New()
+	now := time.Now()
+
+	lapStart := now.Add(-5 * time.Minute)
+	lapEnd := now.Add(-1 * time.Minute)
+
+	samples := []model.IngestSampleInput{
+		{LapNumber: 1, RecordedAt: lapStart, ElapsedS: 0},
+		{LapNumber: 1, RecordedAt: lapEnd, ElapsedS: 240},
+	}
+
+	_, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   samples,
+	})
+	require.NoError(t, err)
+
+	// The lap should have been closed with EndedAt and DurationMS set.
+	for _, l := range repo.laps {
+		if l.LapNumber == 1 {
+			require.NotNil(t, l.EndedAt, "lap EndedAt should be set after backfill")
+			require.NotNil(t, l.DurationMS, "lap DurationMS should be set after backfill")
+			assert.True(t, l.EndedAt.Equal(lapEnd), "EndedAt should be max sample RecordedAt")
+			return
+		}
+	}
+	t.Fatal("lap 1 not found")
+}
+
+func TestBackfill_ComputesSummaryWhenComputerProvided(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	computer := &fakeComputer{repo: repo}
+	svc := service.NewTelemetryService(repo, computer, nil)
+	userID := uuid.New()
+	now := time.Now()
+
+	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	})
+	require.NoError(t, err)
+
+	// A summary should have been upserted synchronously.
+	_, err = repo.GetSummaryBySessionID(context.Background(), sess.ID)
+	assert.NoError(t, err, "summary should be available immediately after backfill")
+}
+
+func TestBackfill_NoSummaryComputedWhenComputerNil(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	userID := uuid.New()
+	now := time.Now()
+
+	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	})
+	require.NoError(t, err)
+
+	_, err = repo.GetSummaryBySessionID(context.Background(), sess.ID)
+	assert.True(t, errors.Is(err, model.ErrNotFound), "no summary should be stored when computer is nil")
 }
 
 // ── ListSamples pagination clamp ──────────────────────────────────────────────
