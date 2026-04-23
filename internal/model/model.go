@@ -399,22 +399,21 @@ type TelemetrySample struct {
 }
 
 // SessionSummary holds computed stats for a closed session.
-// All stats fields are nullable; populated by a future ComputeSummary job.
 type SessionSummary struct {
-	ID               uuid.UUID       `db:"id"                json:"id"`
-	SessionID        uuid.UUID       `db:"session_id"        json:"session_id"`
-	BestLapMS        *int            `db:"best_lap_ms"       json:"best_lap_ms,omitempty"`
-	AvgLapMS         *int            `db:"avg_lap_ms"        json:"avg_lap_ms,omitempty"`
-	TopSpeedMPH      *float64        `db:"top_speed_mph"     json:"top_speed_mph,omitempty"`
-	LapCount         *int            `db:"lap_count"         json:"lap_count,omitempty"`
-	TotalTimeMS      *int            `db:"total_time_ms"     json:"total_time_ms,omitempty"`
-	TopAccelG        *float64        `db:"top_accel_g"       json:"top_accel_g,omitempty"`
+	ID               uuid.UUID        `db:"id"                json:"id"`
+	SessionID        uuid.UUID        `db:"session_id"        json:"session_id"`
+	BestLapMS        *int             `db:"best_lap_ms"       json:"best_lap_ms,omitempty"`
+	AvgLapMS         *int             `db:"avg_lap_ms"        json:"avg_lap_ms,omitempty"`
+	TopSpeedMPH      *float64         `db:"top_speed_mph"     json:"top_speed_mph,omitempty"`
+	LapCount         *int             `db:"lap_count"         json:"lap_count,omitempty"`
+	TotalTimeMS      *int             `db:"total_time_ms"     json:"total_time_ms,omitempty"`
+	TopAccelG        *float64         `db:"top_accel_g"       json:"top_accel_g,omitempty"`
 	SectorTimesMS    *json.RawMessage `db:"sector_times_ms"   json:"sector_times_ms,omitempty" swaggertype:"object"`
-	ScoreConsistency *float64        `db:"score_consistency" json:"score_consistency,omitempty"`
-	ScoreHandling    *float64        `db:"score_handling"    json:"score_handling,omitempty"`
-	ScorePerformance *float64        `db:"score_performance" json:"score_performance,omitempty"`
-	ScoreOverall     *float64        `db:"score_overall"     json:"score_overall,omitempty"`
-	ComputedAt       *time.Time      `db:"computed_at"       json:"computed_at,omitempty"`
+	ScoreConsistency *float64         `db:"score_consistency" json:"score_consistency,omitempty"`
+	ScoreHandling    *float64         `db:"score_handling"    json:"score_handling,omitempty"`
+	ScorePerformance *float64         `db:"score_performance" json:"score_performance,omitempty"`
+	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
+	ComputedAt       *time.Time       `db:"computed_at"       json:"computed_at,omitempty"`
 }
 
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────
