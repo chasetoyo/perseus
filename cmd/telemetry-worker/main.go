@@ -83,6 +83,8 @@ func main() {
 	mqttOpts := mqtt.NewClientOptions().
 		AddBroker(cfg.MQTTBrokerURL).
 		SetClientID(clientID).
+		SetUsername(cfg.MQTTUsername).
+		SetPassword(cfg.MQTTPassword).
 		SetAutoReconnect(true).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 			logger.Warn("MQTT connection lost", zap.Error(err))

@@ -20,6 +20,8 @@ type Config struct {
 	MQTTBrokerURL          string
 	MQTTTopicPrefix        string
 	RateLimitRate          string
+	MQTTUsername           string
+	MQTTPassword           string
 }
 
 // Load reads configuration values from environment variables, optionally loading
@@ -39,6 +41,8 @@ func Load() (*Config, error) {
 		MQTTBrokerURL:          getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
 		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "orion"),
 		RateLimitRate:          getEnv("RATE_LIMIT", "100-M"),
+		MQTTUsername:           getEnv("MQTT_USERNAME", "admin"),
+		MQTTPassword:           getEnv("MQTT_PASSWORD", "password123"),
 	}
 
 	if cfg.DatabaseURL == "" {
