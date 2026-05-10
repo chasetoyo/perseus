@@ -52,7 +52,7 @@ func TestListTracks_SearchByName(t *testing.T) {
 	fbUser := createFirebaseUser(t, env)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/tracks?search=summit&limit=10", nil)
+	req := httptest.NewRequest(http.MethodGet, "/tracks?name=summit&limit=10", nil)
 	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
@@ -88,30 +88,6 @@ func TestListTracks_FilterByCountry(t *testing.T) {
 			assert.Equal(t, "United States", *tr.Country)
 		}
 	}
-}
-
-func TestListTracks_ViewportFilter(t *testing.T) {
-	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
-
-	// Viewport that contains Summit Point (bounds_north~39.24, east~-77.97, south~39.23, west~-77.98).
-	req := httptest.NewRequest(http.MethodGet,
-		"/tracks?bounds_north=39.3&bounds_east=-77.9&bounds_south=39.2&bounds_west=-78.1&limit=20", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
-	w := httptest.NewRecorder()
-	env.router.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusOK, w.Code)
-
-	var resp model.TrackListResponse
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	found := false
-	for _, tr := range resp.Tracks {
-		if tr.ID.String() == summitPointUUID {
-			found = true
-		}
-	}
-	assert.True(t, found, "viewport filter should include Summit Point")
 }
 
 func TestListTracks_LimitClamped(t *testing.T) {

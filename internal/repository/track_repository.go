@@ -236,19 +236,15 @@ func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryPara
 		args = append(args, *filters.TrackType)
 		idx++
 	}
-	if filters.Search != nil && *filters.Search != "" {
+	if filters.Name != nil && *filters.Name != "" {
 		sb.WriteString(fmt.Sprintf(" AND name ILIKE $%d", idx))
-		args = append(args, "%"+*filters.Search+"%")
+		args = append(args, "%"+*filters.Name+"%")
 		idx++
 	}
-	// Viewport filter: select tracks whose bounds overlap the given viewport rectangle.
-	if filters.BoundsNorth != nil && filters.BoundsSouth != nil &&
-		filters.BoundsEast != nil && filters.BoundsWest != nil {
-		sb.WriteString(fmt.Sprintf(
-			" AND bounds_north >= $%d AND bounds_south <= $%d AND bounds_east >= $%d AND bounds_west <= $%d",
-			idx, idx+1, idx+2, idx+3))
-		args = append(args, *filters.BoundsSouth, *filters.BoundsNorth, *filters.BoundsWest, *filters.BoundsEast)
-		idx += 4
+	if filters.UpdatedAfter != nil {
+		sb.WriteString(fmt.Sprintf(" AND updated_on > $%d", idx))
+		args = append(args, *filters.UpdatedAfter)
+		idx++
 	}
 
 	limit := filters.Limit

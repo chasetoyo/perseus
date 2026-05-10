@@ -300,15 +300,12 @@ type UpdateTrackConfigInput struct {
 
 // TrackQueryParams represents filters for listing tracks.
 type TrackQueryParams struct {
-	Country     *string    `form:"country"`
-	TrackType   *TrackType `form:"track_type"`
-	Search      *string    `form:"search"`
-	BoundsNorth *float64   `form:"bounds_north"`
-	BoundsEast  *float64   `form:"bounds_east"`
-	BoundsSouth *float64   `form:"bounds_south"`
-	BoundsWest  *float64   `form:"bounds_west"`
-	Limit       int        `form:"limit"`
-	Offset      int        `form:"offset"`
+	Country      *string    `form:"country"`
+	TrackType    *TrackType `form:"track_type"`
+	Name         *string    `form:"name"`
+	UpdatedAfter *time.Time `form:"updated_after"`
+	Limit        int        `form:"limit"`
+	Offset       int        `form:"offset"`
 }
 
 // ── Auth input DTOs ────────────────────────────────────────────────────────────────

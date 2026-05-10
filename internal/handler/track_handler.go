@@ -76,10 +76,12 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 // @Tags         Tracks
 // @Security     OAuth2Password
 // @Produce      json
-// @Param        country    query     string  false  "Country"
-// @Param        track_type query     string  false  "Track type"
-// @Param        limit      query     int     false  "Limit"  minimum(1) maximum(100)
-// @Param        offset     query     int     false  "Offset" minimum(0)
+// @Param        country       query     string  false  "Country"
+// @Param        track_type    query     string  false  "Track type"
+// @Param        name          query     string  false  "Name"
+// @Param        updated_after query     string  false  "Return tracks updated after this RFC3339 timestamp"
+// @Param        limit         query     int     false  "Limit"  minimum(1) maximum(100)
+// @Param        offset        query     int     false  "Offset" minimum(0)
 // @Success      200        {object}  model.TrackListResponse
 // @Failure      400        {object}  model.ErrorResponse
 // @Failure      500        {object}  model.ErrorResponse

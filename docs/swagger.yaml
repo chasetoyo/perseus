@@ -1056,6 +1056,14 @@ paths:
         in: query
         name: track_type
         type: string
+      - description: Name
+        in: query
+        name: name
+        type: string
+      - description: Return tracks updated after this RFC3339 timestamp
+        in: query
+        name: updated_after
+        type: string
       - description: Limit
         in: query
         maximum: 100
