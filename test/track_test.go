@@ -63,7 +63,7 @@ func TestListTracks_SearchByName(t *testing.T) {
 	require.NotEmpty(t, resp.Tracks, "expected at least one result for 'summit'")
 	found := false
 	for _, tr := range resp.Tracks {
-		if tr.ID.String() == summitPointUUID {
+		if tr.Track.ID.String() == summitPointUUID {
 			found = true
 		}
 	}
@@ -84,8 +84,8 @@ func TestListTracks_FilterByCountry(t *testing.T) {
 	var resp model.TrackListResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	for _, tr := range resp.Tracks {
-		if tr.Country != nil {
-			assert.Equal(t, "United States", *tr.Country)
+		if tr.Track.Country != nil {
+			assert.Equal(t, "United States", *tr.Track.Country)
 		}
 	}
 }
@@ -573,20 +573,12 @@ func TestDeleteTrackConfig_Success(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 
-	// Verify gone.
-	getW := httptest.NewRecorder()
-	getReq := httptest.NewRequest(http.MethodGet,
-		fmt.Sprintf("/tracks/%s/configs", track.ID.String()),
-		nil)
-	getReq.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
-	env.router.ServeHTTP(getW, getReq)
-	require.Equal(t, http.StatusOK, getW.Code)
-
-	var configs []model.TrackConfig
-	require.NoError(t, json.NewDecoder(getW.Body).Decode(&configs))
-	for _, c := range configs {
-		assert.NotEqual(t, cfg.ID, c.ID, "deleted config should not appear")
-	}
+	// Verify gone via DB.
+	var count int
+	err := env.firebaseDB.GetContext(context.Background(), &count,
+		"SELECT COUNT(*) FROM track_configs WHERE id = $1", cfg.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count, "deleted config should not exist in DB")
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
