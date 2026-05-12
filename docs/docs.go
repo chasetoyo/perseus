@@ -740,14 +740,14 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Retrieves tracks with optional filters and pagination",
+                "description": "Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Tracks"
                 ],
-                "summary": "List tracks",
+                "summary": "List tracks with configurations",
                 "parameters": [
                     {
                         "type": "string",
@@ -769,7 +769,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Return tracks updated after this RFC3339 timestamp",
+                        "description": "Return tracks (and any whose configs changed) updated after this RFC3339 timestamp",
                         "name": "updated_after",
                         "in": "query"
                     },
@@ -1022,56 +1022,6 @@ const docTemplate = `{
             }
         },
         "/api/v1/tracks/{trackID}/configs": {
-            "get": {
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ],
-                "description": "Retrieves all configurations for a given track",
-                "tags": [
-                    "TrackConfigs"
-                ],
-                "summary": "Get track configurations",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Track ID",
-                        "name": "trackID",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/model.TrackConfig"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
-                        }
-                    }
-                }
-            },
             "post": {
                 "security": [
                     {
@@ -2174,7 +2124,7 @@ const docTemplate = `{
                 "tracks": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.Track"
+                        "$ref": "#/definitions/model.TrackWithConfigs"
                     }
                 }
             }

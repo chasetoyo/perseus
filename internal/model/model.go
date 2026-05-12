@@ -208,11 +208,11 @@ type TrackWithConfigs struct {
 	Configs []TrackConfig `json:"configs"`
 }
 
-// TrackListResponse wraps paginated track results.
+// TrackListResponse wraps paginated track results with embedded configurations.
 type TrackListResponse struct {
-	Tracks []Track `json:"tracks"`
-	Limit  int     `json:"limit"`
-	Offset int     `json:"offset"`
+	Tracks []TrackWithConfigs `json:"tracks"`
+	Limit  int                `json:"limit"`
+	Offset int                `json:"offset"`
 }
 
 // CustomTokenExchangeResponse contains issued MQTT authentication tokens.

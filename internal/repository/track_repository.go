@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -21,8 +22,7 @@ type TrackRepository interface {
 	Update(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error)
 	Delete(ctx context.Context, id string) error
 	GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error)
-	List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error)
-	GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error)
+	ListWithConfigs(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
 	CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
@@ -219,7 +219,7 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model
 	return &model.TrackWithConfigs{Track: track, Configs: configs}, nil
 }
 
-func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error) {
+func (r *trackRepository) ListWithConfigs(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE deleted = false`, trackColumns))
 
@@ -242,7 +242,7 @@ func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryPara
 		idx++
 	}
 	if filters.UpdatedAfter != nil {
-		sb.WriteString(fmt.Sprintf(" AND updated_on > $%d", idx))
+		sb.WriteString(fmt.Sprintf(" AND updated_at > $%d", idx))
 		args = append(args, *filters.UpdatedAfter)
 		idx++
 	}
@@ -280,22 +280,42 @@ func (r *trackRepository) List(ctx context.Context, filters model.TrackQueryPara
 		tracks = append(tracks, track)
 	}
 
-	return tracks, nil
-}
+	if len(tracks) == 0 {
+		return []model.TrackWithConfigs{}, nil
+	}
 
-func (r *trackRepository) GetConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error) {
-	query := fmt.Sprintf(`
+	trackIDs := make([]string, len(tracks))
+	for i, t := range tracks {
+		trackIDs[i] = t.ID.String()
+	}
+
+	configQuery := fmt.Sprintf(`
 		SELECT %s FROM track_configs
-		WHERE track_id = $1 AND deleted = false
+		WHERE track_id = ANY($1) AND deleted = false
 		ORDER BY created_at ASC`, configColumns)
 
-	configs := make([]model.TrackConfig, 0)
-	if err := r.db.SelectContext(ctx, &configs, query, trackID); err != nil {
-		r.log.Error("failed to retrieve track configs", zap.String("track_id", trackID), zap.Error(err))
+	var allConfigs []model.TrackConfig
+	if err := r.db.SelectContext(ctx, &allConfigs, configQuery, pq.Array(trackIDs)); err != nil {
+		r.log.Error("failed to batch-fetch track configs", zap.Error(err))
 		return nil, err
 	}
 
-	return configs, nil
+	configsByTrack := make(map[string][]model.TrackConfig, len(tracks))
+	for _, cfg := range allConfigs {
+		id := cfg.TrackID.String()
+		configsByTrack[id] = append(configsByTrack[id], cfg)
+	}
+
+	result := make([]model.TrackWithConfigs, len(tracks))
+	for i, t := range tracks {
+		configs := configsByTrack[t.ID.String()]
+		if configs == nil {
+			configs = []model.TrackConfig{}
+		}
+		result[i] = model.TrackWithConfigs{Track: t, Configs: configs}
+	}
+
+	return result, nil
 }
 
 func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
@@ -333,6 +353,10 @@ func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, inpu
 		}
 		r.log.Error("failed to create track config", zap.String("track_id", trackID), zap.Error(err))
 		return nil, err
+	}
+
+	if _, err := r.db.ExecContext(ctx, "UPDATE tracks SET updated_at = NOW() WHERE id = $1", trackID); err != nil {
+		r.log.Warn("failed to touch track updated_at after config create", zap.String("track_id", trackID), zap.Error(err))
 	}
 
 	r.log.Debug("track config created", zap.String("config_id", config.ID.String()), zap.String("track_id", trackID))
@@ -429,6 +453,10 @@ func (r *trackRepository) UpdateConfig(ctx context.Context, trackID, configID st
 		return nil, err
 	}
 
+	if _, err := r.db.ExecContext(ctx, "UPDATE tracks SET updated_at = NOW() WHERE id = $1", trackID); err != nil {
+		r.log.Warn("failed to touch track updated_at after config update", zap.String("track_id", trackID), zap.Error(err))
+	}
+
 	r.log.Debug("track config updated", zap.String("config_id", configID))
 	return &config, nil
 }
@@ -446,6 +474,10 @@ func (r *trackRepository) DeleteConfig(ctx context.Context, trackID, configID st
 	}
 	if affected == 0 {
 		return model.ErrNotFound
+	}
+
+	if _, err := r.db.ExecContext(ctx, "UPDATE tracks SET updated_at = NOW() WHERE id = $1", trackID); err != nil {
+		r.log.Warn("failed to touch track updated_at after config delete", zap.String("track_id", trackID), zap.Error(err))
 	}
 
 	r.log.Debug("track config deleted", zap.String("config_id", configID))
