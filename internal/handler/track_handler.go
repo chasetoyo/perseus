@@ -36,7 +36,6 @@ func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gi
 	router.POST("/tracks", authMiddleware, h.createTrack)
 	router.PUT("/tracks/:trackID", authMiddleware, h.updateTrack)
 	router.DELETE("/tracks/:trackID", authMiddleware, h.deleteTrack)
-	router.GET("/tracks/:trackID/configs", authMiddleware, h.getTrackConfigs)
 	router.POST("/tracks/:trackID/configs", authMiddleware, h.createTrackConfig)
 	router.PUT("/tracks/:trackID/configs/:configID", authMiddleware, h.updateTrackConfig)
 	router.DELETE("/tracks/:trackID/configs/:configID", authMiddleware, h.deleteTrackConfig)
@@ -71,15 +70,15 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 }
 
 // ListTracks godoc
-// @Summary      List tracks
-// @Description  Retrieves tracks with optional filters and pagination
+// @Summary      List tracks with configurations
+// @Description  Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync.
 // @Tags         Tracks
 // @Security     OAuth2Password
 // @Produce      json
 // @Param        country       query     string  false  "Country"
 // @Param        track_type    query     string  false  "Track type"
 // @Param        name          query     string  false  "Name"
-// @Param        updated_after query     string  false  "Return tracks updated after this RFC3339 timestamp"
+// @Param        updated_after query     string  false  "Return tracks (and any whose configs changed) updated after this RFC3339 timestamp"
 // @Param        limit         query     int     false  "Limit"  minimum(1) maximum(100)
 // @Param        offset        query     int     false  "Offset" minimum(0)
 // @Success      200        {object}  model.TrackListResponse
@@ -208,33 +207,6 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
-}
-
-// GetTrackConfigs godoc
-// @Summary      Get track configurations
-// @Description  Retrieves all configurations for a given track
-// @Tags         TrackConfigs
-// @Security     OAuth2Password
-// @Param        trackID  path     string  true  "Track ID"
-// @Success      200      {object}  []model.TrackConfig
-// @Failure      400      {object}  model.ErrorResponse
-// @Failure      404      {object}  model.ErrorResponse
-// @Failure      500      {object}  model.ErrorResponse
-// @Router       /api/v1/tracks/{trackID}/configs [get]
-func (h *TrackHandler) getTrackConfigs(c *gin.Context) {
-	trackID := c.Param("trackID")
-	if !isValidUUID(trackID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid track id"})
-		return
-	}
-
-	configs, err := h.service.GetTrackConfigs(c.Request.Context(), trackID)
-	if err != nil {
-		h.respondTrackError(c, err, "failed to get track configs")
-		return
-	}
-
-	c.JSON(http.StatusOK, configs)
 }
 
 // CreateTrackConfig godoc

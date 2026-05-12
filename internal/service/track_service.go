@@ -17,8 +17,7 @@ type TrackService interface {
 	UpdateTrack(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error)
 	DeleteTrack(ctx context.Context, id string) error
 	GetTrack(ctx context.Context, id string) (*model.TrackWithConfigs, error)
-	ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error)
-	GetTrackConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error)
+	ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
 	CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateTrackConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteTrackConfig(ctx context.Context, trackID, configID string) error
@@ -131,8 +130,8 @@ func (s *trackService) GetTrack(ctx context.Context, id string) (*model.TrackWit
 	return result, nil
 }
 
-func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.Track, error) {
-	tracks, err := s.repo.List(ctx, filters)
+func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+	tracks, err := s.repo.ListWithConfigs(ctx, filters)
 	if err != nil {
 		s.log.Error("failed to list tracks", zap.Error(err))
 		return nil, err
@@ -140,17 +139,6 @@ func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryP
 
 	s.log.Debug("tracks listed", zap.Int("count", len(tracks)), zap.Int("limit", filters.Limit), zap.Int("offset", filters.Offset))
 	return tracks, nil
-}
-
-func (s *trackService) GetTrackConfigs(ctx context.Context, trackID string) ([]model.TrackConfig, error) {
-	configs, err := s.repo.GetConfigs(ctx, trackID)
-	if err != nil {
-		s.log.Error("failed to get track configs", zap.String("track_id", trackID), zap.Error(err))
-		return nil, err
-	}
-
-	s.log.Debug("track configs retrieved", zap.String("track_id", trackID), zap.Int("count", len(configs)))
-	return configs, nil
 }
 
 func (s *trackService) CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
