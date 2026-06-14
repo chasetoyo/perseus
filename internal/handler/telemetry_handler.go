@@ -177,8 +177,13 @@ func (h *TelemetryHandler) deleteSession(c *gin.Context) {
 // @Failure      500        {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/{sessionID}/laps [get]
 func (h *TelemetryHandler) listLaps(c *gin.Context) {
-	sessionID, _, ok := h.sessionAndUser(c)
+	sessionID, userID, ok := h.sessionAndUser(c)
 	if !ok {
+		return
+	}
+
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for list laps")
 		return
 	}
 
@@ -206,8 +211,13 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 // @Failure      500        {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/{sessionID}/samples [get]
 func (h *TelemetryHandler) listSamples(c *gin.Context) {
-	sessionID, _, ok := h.sessionAndUser(c)
+	sessionID, userID, ok := h.sessionAndUser(c)
 	if !ok {
+		return
+	}
+
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for list samples")
 		return
 	}
 
