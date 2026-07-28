@@ -355,10 +355,17 @@ type Session struct {
 	Status        SessionStatus `db:"status"          json:"status"`
 	StartedAt     time.Time     `db:"started_at"      json:"started_at"`
 	EndedAt       *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	UploadID      *string       `db:"upload_id"       json:"upload_id,omitempty"`
 	CreatedAt     time.Time     `db:"created_at"      json:"created_at"`
 	UpdatedAt     time.Time     `db:"updated_at"      json:"updated_at"`
 	Deleted       bool          `db:"deleted"         json:"deleted"`
 	DeletedAt     *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+}
+
+// LapBounds is the first and last sample timestamp recorded for one lap.
+type LapBounds struct {
+	StartedAt time.Time
+	EndedAt   time.Time
 }
 
 // Lap represents one lap within a session.
@@ -416,8 +423,13 @@ type SessionSummary struct {
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────
 
 // IngestSampleInput is one telemetry row from the device (MQTT or REST backfill).
+//
+// ElapsedS deliberately carries no binding:"required" tag. Go's validator
+// treats the zero value of any type as absent, so a session's first sample —
+// genuinely zero seconds in — would fail validation and reject the whole
+// request with an opaque 400 naming neither the field nor the sample.
 type IngestSampleInput struct {
-	ElapsedS   float64            `json:"elapsed_s"   binding:"required"`
+	ElapsedS   float64            `json:"elapsed_s"`
 	LapNumber  int                `json:"lap_number"`
 	GPSUpdate  bool               `json:"gps_update"`
 	GPSDelayS  float64            `json:"gps_delay_s"`
@@ -436,11 +448,46 @@ type IngestSampleInput struct {
 }
 
 // BackfillSessionInput is the REST payload for uploading a completed offline session.
+//
+// The upload may arrive as one request or several. All three of the fields
+// below are optional, and omitting them all gives the original single-request
+// behaviour, so an older client keeps working unchanged.
 type BackfillSessionInput struct {
-	TrackConfigID *uuid.UUID          `json:"track_config_id"`
-	StartedAt     time.Time           `json:"started_at" binding:"required"`
-	EndedAt       time.Time           `json:"ended_at"   binding:"required"`
-	Samples       []IngestSampleInput `json:"samples"    binding:"required,min=1"`
+	TrackConfigID *uuid.UUID `json:"track_config_id"`
+	StartedAt     time.Time  `json:"started_at" binding:"required"`
+	EndedAt       time.Time  `json:"ended_at"   binding:"required"`
+
+	// UploadID identifies one recorded session across retries and chunks. Supply
+	// it and a repeated request returns the session already created rather than
+	// creating a second one; omit it and the server falls back to matching on
+	// overlapping time ranges, which cannot see historical sessions.
+	UploadID *string `json:"upload_id,omitempty"`
+
+	// ChunkIndex is this request's position in the upload, zero-based. Ignored
+	// unless UploadID is set, since without one there is nothing to group
+	// chunks by. Re-sending a chunk already accepted is a no-op.
+	ChunkIndex *int `json:"chunk_index,omitempty"`
+
+	// Final marks the last chunk. Laps are closed and the summary dispatched
+	// only once it arrives, so a lap spanning a chunk boundary gets its true
+	// duration instead of freezing at the first chunk's edge. Defaults to true,
+	// which is what makes a single-request upload complete on arrival.
+	Final *bool `json:"final,omitempty"`
+
+	Samples []IngestSampleInput `json:"samples" binding:"required,min=1"`
+}
+
+// IsFinal reports whether this request completes the upload.
+func (b BackfillSessionInput) IsFinal() bool {
+	return b.Final == nil || *b.Final
+}
+
+// Chunk returns the zero-based chunk index, defaulting to 0.
+func (b BackfillSessionInput) Chunk() int {
+	if b.ChunkIndex == nil {
+		return 0
+	}
+	return *b.ChunkIndex
 }
 
 // ── Telemetry response DTOs ──────────────────────────────────────────────────

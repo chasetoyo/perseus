@@ -59,6 +59,17 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: backfill_chunks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.backfill_chunks (
+    session_id uuid NOT NULL,
+    chunk_index integer NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: cars; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -160,6 +171,7 @@ CREATE TABLE public.sessions (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone,
+    upload_id text,
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
 
@@ -317,6 +329,14 @@ ALTER TABLE ONLY public.profiles
 
 
 --
+-- Name: backfill_chunks backfill_chunks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_pkey PRIMARY KEY (session_id, chunk_index);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -408,6 +428,13 @@ CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
 --
 
 CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
+
+
+--
+-- Name: idx_sessions_user_upload_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_sessions_user_upload_id ON public.sessions USING btree (user_id, upload_id) WHERE ((upload_id IS NOT NULL) AND (deleted = false));
 
 
 --
@@ -597,6 +624,14 @@ ALTER TABLE ONLY public.tracks
 
 
 --
+-- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -615,4 +650,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260404000001'),
     ('20260406000001'),
     ('20260406000002'),
-    ('20260418000000');
+    ('20260418000000'),
+    ('20260728000001');

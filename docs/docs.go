@@ -398,7 +398,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Upload a completed session recorded while the device was offline",
+                "description": "Upload a completed session recorded while the device was offline.\n\nSend upload_id to make the request retryable: it identifies one\nrecording, so a repeat after a timeout returns the session already\ncreated rather than creating a second one. A large session may be\nsplit across requests sharing that upload_id, numbered with\nchunk_index and with final=true on the last; laps are closed and the\nsummary dispatched only once that arrives. Omitting all three keeps\nthe original single-request behaviour.\n\nThe summary is computed in the background, so the returned session\nusually has none yet — poll the session until it appears.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1455,8 +1455,16 @@ const docTemplate = `{
                 "started_at"
             ],
             "properties": {
+                "chunk_index": {
+                    "description": "ChunkIndex is this request's position in the upload, zero-based. Ignored\nunless UploadID is set, since without one there is nothing to group\nchunks by. Re-sending a chunk already accepted is a no-op.",
+                    "type": "integer"
+                },
                 "ended_at": {
                     "type": "string"
+                },
+                "final": {
+                    "description": "Final marks the last chunk. Laps are closed and the summary dispatched\nonly once it arrives, so a lap spanning a chunk boundary gets its true\nduration instead of freezing at the first chunk's edge. Defaults to true,\nwhich is what makes a single-request upload complete on arrival.",
+                    "type": "boolean"
                 },
                 "samples": {
                     "type": "array",
@@ -1469,6 +1477,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "track_config_id": {
+                    "type": "string"
+                },
+                "upload_id": {
+                    "description": "UploadID identifies one recorded session across retries and chunks. Supply\nit and a repeated request returns the session already created rather than\ncreating a second one; omit it and the server falls back to matching on\noverlapping time ranges, which cannot see historical sessions.",
                     "type": "string"
                 }
             }
@@ -1629,7 +1641,6 @@ const docTemplate = `{
         "model.IngestSampleInput": {
             "type": "object",
             "required": [
-                "elapsed_s",
                 "recorded_at"
             ],
             "properties": {
@@ -1821,6 +1832,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updated_at": {
+                    "type": "string"
+                },
+                "upload_id": {
                     "type": "string"
                 },
                 "user_id": {

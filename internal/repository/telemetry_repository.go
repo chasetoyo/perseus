@@ -23,12 +23,19 @@ type TelemetryRepository interface {
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error)
 	FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error)
+	FindSessionByUploadID(ctx context.Context, userID uuid.UUID, uploadID string) (*model.Session, error)
+	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error)
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
+
+	// Backfill chunks
+	ClaimBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error)
 
 	// Laps
 	CreateLap(ctx context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error)
 	GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error)
 	CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error
+	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
+	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 
 	// Samples
@@ -42,7 +49,7 @@ type TelemetryRepository interface {
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 }
 
-const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, deleted, deleted_at, created_at, updated_at`
+const sessionColumns = `id, user_id, track_config_id, status, started_at, ended_at, upload_id, deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
 
@@ -76,6 +83,65 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 		return nil, fmt.Errorf("create session: %w", err)
 	}
 	return &s, nil
+}
+
+// CreateBackfillSession creates a historical session tagged with the client's
+// upload id. Separate from CreateSession because only backfill has an upload to
+// identify — live sessions are matched by user and recency instead.
+func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx, `
+		INSERT INTO sessions (id, user_id, track_config_id, status, started_at, upload_id, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, NOW(), NOW())
+		RETURNING `+sessionColumns,
+		userID, trackConfigID, string(model.SessionStatusHistorical), startedAt, uploadID,
+	).StructScan(&s)
+	if err != nil {
+		return nil, fmt.Errorf("create backfill session: %w", err)
+	}
+	return &s, nil
+}
+
+// FindSessionByUploadID returns the session already created for this upload, if
+// any. Returns model.ErrNotFound when the upload has not been seen.
+func (r *telemetryRepository) FindSessionByUploadID(ctx context.Context, userID uuid.UUID, uploadID string) (*model.Session, error) {
+	var s model.Session
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT `+sessionColumns+`
+		FROM sessions
+		WHERE user_id = $1 AND upload_id = $2 AND deleted = false`,
+		userID, uploadID,
+	).StructScan(&s)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find session by upload id: %w", err)
+	}
+	return &s, nil
+}
+
+// ClaimBackfillChunk records that a chunk has been accepted, reporting whether
+// this call is the one that claimed it. A false return means the chunk already
+// landed and its samples must not be inserted again.
+//
+// The primary key does the work, so two concurrent retries of the same chunk
+// cannot both win.
+func (r *telemetryRepository) ClaimBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `
+		INSERT INTO backfill_chunks (session_id, chunk_index)
+		VALUES ($1, $2)
+		ON CONFLICT (session_id, chunk_index) DO NOTHING`,
+		sessionID, chunkIndex,
+	)
+	if err != nil {
+		return false, fmt.Errorf("claim backfill chunk: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("claim backfill chunk rows: %w", err)
+	}
+	return affected > 0, nil
 }
 
 func (r *telemetryRepository) GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error) {
@@ -252,6 +318,60 @@ func (r *telemetryRepository) CloseLap(ctx context.Context, lapID uuid.UUID, end
 		return fmt.Errorf("close lap: %w", err)
 	}
 	return nil
+}
+
+// SetLapBounds writes both ends of a lap at once and derives its duration from
+// them. CloseLap only moves ended_at, which is right for a live session whose
+// start is already known; a backfilled lap needs both, because chunk order and
+// array order are not the authority on either.
+func (r *telemetryRepository) SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error {
+	// Both timestamps need explicit casts: Postgres cannot resolve the minus
+	// operator between two untyped parameters, and unlike CloseLap there is no
+	// column on either side of it to infer from.
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps
+		SET started_at  = $1::timestamptz,
+		    ended_at    = $2::timestamptz,
+		    duration_ms = ROUND(EXTRACT(EPOCH FROM ($2::timestamptz - $1::timestamptz)) * 1000)::INTEGER
+		WHERE id = $3`,
+		startedAt, endedAt, lapID,
+	)
+	if err != nil {
+		return fmt.Errorf("set lap bounds: %w", err)
+	}
+	return nil
+}
+
+// LapBoundsBySessionID returns the true first and last recorded_at per lap,
+// computed from the samples already stored. Asking the database rather than the
+// request body is what lets a lap split across two chunks come out with the
+// duration it actually had.
+func (r *telemetryRepository) LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error) {
+	rows, err := r.db.QueryxContext(ctx, `
+		SELECT lap_number, MIN(recorded_at) AS started_at, MAX(recorded_at) AS ended_at
+		FROM telemetry_samples
+		WHERE session_id = $1 AND lap_number IS NOT NULL
+		GROUP BY lap_number`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("lap bounds: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck
+
+	bounds := map[int]model.LapBounds{}
+	for rows.Next() {
+		var lapNumber int
+		var b model.LapBounds
+		if err := rows.Scan(&lapNumber, &b.StartedAt, &b.EndedAt); err != nil {
+			return nil, fmt.Errorf("scan lap bounds: %w", err)
+		}
+		bounds[lapNumber] = b
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate lap bounds: %w", err)
+	}
+	return bounds, nil
 }
 
 func (r *telemetryRepository) ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error) {

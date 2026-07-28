@@ -14,8 +14,21 @@ definitions:
     type: object
   model.BackfillSessionInput:
     properties:
+      chunk_index:
+        description: |-
+          ChunkIndex is this request's position in the upload, zero-based. Ignored
+          unless UploadID is set, since without one there is nothing to group
+          chunks by. Re-sending a chunk already accepted is a no-op.
+        type: integer
       ended_at:
         type: string
+      final:
+        description: |-
+          Final marks the last chunk. Laps are closed and the summary dispatched
+          only once it arrives, so a lap spanning a chunk boundary gets its true
+          duration instead of freezing at the first chunk's edge. Defaults to true,
+          which is what makes a single-request upload complete on arrival.
+        type: boolean
       samples:
         items:
           $ref: '#/definitions/model.IngestSampleInput'
@@ -24,6 +37,13 @@ definitions:
       started_at:
         type: string
       track_config_id:
+        type: string
+      upload_id:
+        description: |-
+          UploadID identifies one recorded session across retries and chunks. Supply
+          it and a repeated request returns the session already created rather than
+          creating a second one; omit it and the server falls back to matching on
+          overlapping time ranges, which cannot see historical sessions.
         type: string
     required:
     - ended_at
@@ -170,7 +190,6 @@ definitions:
       speed_mph:
         type: number
     required:
-    - elapsed_s
     - recorded_at
     type: object
   model.Lap:
@@ -262,6 +281,8 @@ definitions:
       track_config_id:
         type: string
       updated_at:
+        type: string
+      upload_id:
         type: string
       user_id:
         type: string
@@ -1008,7 +1029,19 @@ paths:
     post:
       consumes:
       - application/json
-      description: Upload a completed session recorded while the device was offline
+      description: |-
+        Upload a completed session recorded while the device was offline.
+
+        Send upload_id to make the request retryable: it identifies one
+        recording, so a repeat after a timeout returns the session already
+        created rather than creating a second one. A large session may be
+        split across requests sharing that upload_id, numbered with
+        chunk_index and with final=true on the last; laps are closed and the
+        summary dispatched only once that arrives. Omitting all three keeps
+        the original single-request behaviour.
+
+        The summary is computed in the background, so the returned session
+        usually has none yet — poll the session until it appears.
       parameters:
       - description: Backfill payload
         in: body

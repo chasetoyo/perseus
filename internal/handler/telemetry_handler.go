@@ -44,7 +44,18 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 
 // Backfill godoc
 // @Summary      Backfill an offline session
-// @Description  Upload a completed session recorded while the device was offline
+// @Description  Upload a completed session recorded while the device was offline.
+// @Description
+// @Description  Send upload_id to make the request retryable: it identifies one
+// @Description  recording, so a repeat after a timeout returns the session already
+// @Description  created rather than creating a second one. A large session may be
+// @Description  split across requests sharing that upload_id, numbered with
+// @Description  chunk_index and with final=true on the last; laps are closed and the
+// @Description  summary dispatched only once that arrives. Omitting all three keeps
+// @Description  the original single-request behaviour.
+// @Description
+// @Description  The summary is computed in the background, so the returned session
+// @Description  usually has none yet — poll the session until it appears.
 // @Tags         Telemetry
 // @Accept       json
 // @Produce      json
