@@ -120,10 +120,12 @@ func main() {
 	userRepo := repository.NewUserRepository(database, logger)
 	trackRepo := repository.NewTrackRepository(database, logger)
 	profileRepo := repository.NewProfileRepository(database, logger)
+	deviceRepo := repository.NewDeviceRepository(database, logger)
 
 	userService := service.NewUserService(userRepo, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
 	profileService := service.NewProfileService(profileRepo, logger)
+	deviceService := service.NewDeviceService(deviceRepo, logger)
 
 	// Redis client
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
@@ -170,12 +172,14 @@ func main() {
 	trackHandler := handler.NewTrackHandler(trackService, logger)
 	authHandler := handler.NewAuthHandler(userService, firebaseAuthService, logger)
 	profileHandler := handler.NewProfileHandler(profileService, logger)
+	deviceHandler := handler.NewDeviceHandler(deviceService, logger)
 
 	v1 := router.Group("/api/v1")
 	userHandler.RegisterRoutes(v1, authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(v1, authMiddleware)
 	authHandler.RegisterRoutes(v1)
 	profileHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+	deviceHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	// Telemetry stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)

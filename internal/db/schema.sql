@@ -89,6 +89,22 @@ CREATE TABLE public.cars (
 
 
 --
+-- Name: devices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.devices (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    device_type smallint NOT NULL,
+    device_name text NOT NULL,
+    mac_address text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT devices_device_type_check CHECK ((device_type = ANY (ARRAY[1, 2])))
+);
+
+
+--
 -- Name: laps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -289,6 +305,14 @@ ALTER TABLE ONLY public.cars
 
 
 --
+-- Name: devices devices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.devices
+    ADD CONSTRAINT devices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: laps laps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -414,6 +438,20 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_devices_mac_address; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_devices_mac_address ON public.devices USING btree (mac_address);
+
+
+--
+-- Name: idx_devices_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_devices_user_id ON public.devices USING btree (user_id);
 
 
 --
@@ -544,6 +582,14 @@ ALTER TABLE ONLY public.cars
 
 
 --
+-- Name: devices devices_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.devices
+    ADD CONSTRAINT devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: laps laps_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -651,4 +697,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260406000001'),
     ('20260406000002'),
     ('20260418000000'),
-    ('20260728000001');
+    ('20260728000001'),
+    ('20260729000001');

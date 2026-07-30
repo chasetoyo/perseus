@@ -50,6 +50,20 @@ definitions:
     - samples
     - started_at
     type: object
+  model.CreateDeviceInput:
+    properties:
+      device_name:
+        maxLength: 100
+        type: string
+      device_type:
+        $ref: '#/definitions/model.DeviceType'
+      mac_address:
+        type: string
+    required:
+    - device_name
+    - device_type
+    - mac_address
+    type: object
   model.CreateProfileInput:
     properties:
       birthday:
@@ -147,6 +161,32 @@ definitions:
       user_id:
         type: string
     type: object
+  model.Device:
+    properties:
+      created_at:
+        type: string
+      device_name:
+        type: string
+      device_type:
+        $ref: '#/definitions/model.DeviceType'
+      id:
+        type: string
+      mac_address:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  model.DeviceType:
+    enum:
+    - 1
+    - 2
+    format: int32
+    type: integer
+    x-enum-varnames:
+    - DeviceTypeRaceBoxMini
+    - DeviceTypeVeepeak
   model.ErrorResponse:
     properties:
       error:
@@ -506,6 +546,16 @@ definitions:
       track:
         $ref: '#/definitions/model.Track'
     type: object
+  model.UpdateDeviceInput:
+    properties:
+      device_name:
+        maxLength: 100
+        type: string
+      device_type:
+        $ref: '#/definitions/model.DeviceType'
+      mac_address:
+        type: string
+    type: object
   model.UpdateProfileInput:
     properties:
       birthday:
@@ -648,6 +698,187 @@ paths:
       summary: Login a user
       tags:
       - Auth
+  /api/v1/devices:
+    get:
+      description: Returns every device the authenticated user has paired
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.Device'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List paired devices
+      tags:
+      - Devices
+    post:
+      consumes:
+      - application/json
+      description: Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the
+        authenticated user's account
+      parameters:
+      - description: Device payload
+        in: body
+        name: device
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateDeviceInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Device'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Pair a new device
+      tags:
+      - Devices
+  /api/v1/devices/{deviceID}:
+    delete:
+      parameters:
+      - description: Device ID
+        in: path
+        name: deviceID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Unpair a device
+      tags:
+      - Devices
+    get:
+      parameters:
+      - description: Device ID
+        in: path
+        name: deviceID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Device'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get a paired device
+      tags:
+      - Devices
+    put:
+      consumes:
+      - application/json
+      description: Partial update. Not called by the app itself — present for API
+        completeness.
+      parameters:
+      - description: Device ID
+        in: path
+        name: deviceID
+        required: true
+        type: string
+      - description: Partial device update
+        in: body
+        name: device
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateDeviceInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Device'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update a paired device
+      tags:
+      - Devices
   /api/v1/profile:
     post:
       consumes:

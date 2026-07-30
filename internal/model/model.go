@@ -137,6 +137,62 @@ type UpdateProfilePhotoInput struct {
 	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url"`
 }
 
+// ── Devices ───────────────────────────────────────────────────────────────────
+
+// DeviceType identifies a supported piece of hardware a user can pair.
+//
+// Int-coded starting from 1, not a native Postgres ENUM: an ENUM only gives
+// ordered labels, and the client needs stable integers to send over the wire.
+// The valid set is enforced again by a CHECK constraint on the devices table —
+// this is the client-side half of that same contract.
+type DeviceType int16
+
+const (
+	DeviceTypeRaceBoxMini DeviceType = 1
+	DeviceTypeVeepeak     DeviceType = 2
+)
+
+// IsValid reports whether t is one of the supported device types.
+func (t DeviceType) IsValid() bool {
+	switch t {
+	case DeviceTypeRaceBoxMini, DeviceTypeVeepeak:
+		return true
+	default:
+		return false
+	}
+}
+
+// Device represents the devices table: hardware a user has paired with the app.
+type Device struct {
+	ID         uuid.UUID  `db:"id"          json:"id"`
+	UserID     uuid.UUID  `db:"user_id"     json:"user_id"`
+	DeviceType DeviceType `db:"device_type" json:"device_type"`
+	DeviceName string     `db:"device_name" json:"device_name"`
+	MacAddress string     `db:"mac_address" json:"mac_address"`
+	CreatedAt  time.Time  `db:"created_at"  json:"created_at"`
+	UpdatedAt  time.Time  `db:"updated_at"  json:"updated_at"`
+}
+
+// CreateDeviceInput is the REST payload for pairing a new device.
+//
+// DeviceType has binding:"required" safely: unlike a field such as
+// elapsed_s where zero is a legitimate value, no device type is ever 0, so
+// rejecting an absent/zero value here is correct rather than the Go
+// zero-value-as-absent trap.
+type CreateDeviceInput struct {
+	DeviceType DeviceType `json:"device_type" binding:"required"`
+	DeviceName string     `json:"device_name" binding:"required,max=100"`
+	MacAddress string     `json:"mac_address" binding:"required"`
+}
+
+// UpdateDeviceInput is a partial update. Every field optional; only the ones
+// present are changed. Not called by the app itself — see device_handler.go.
+type UpdateDeviceInput struct {
+	DeviceType *DeviceType `json:"device_type"`
+	DeviceName *string     `json:"device_name" binding:"omitempty,max=100"`
+	MacAddress *string     `json:"mac_address"`
+}
+
 // Track represents the tracks table.
 // BoundsNorth/East/South/West and CenterLat/Lng are scanned from DB columns.
 // Bounds and Center are derived fields populated after scanning.
