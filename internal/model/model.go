@@ -163,6 +163,14 @@ func (t DeviceType) IsValid() bool {
 }
 
 // Device represents the devices table: hardware a user has paired with the app.
+//
+// MacAddress is the stable identifier the client could observe for the
+// hardware, and is globally unique because it names a physical device rather
+// than a per-user label. It holds a real MAC where the client can obtain one,
+// which is not everywhere: iOS does not expose a peripheral's MAC, so it may
+// instead hold a device-published serial or a CoreBluetooth UUID. See
+// normalizeMacAddress in internal/service/device_service.go for the full
+// resolution order.
 type Device struct {
 	ID         uuid.UUID  `db:"id"          json:"id"`
 	UserID     uuid.UUID  `db:"user_id"     json:"user_id"`

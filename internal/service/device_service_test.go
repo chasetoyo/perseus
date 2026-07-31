@@ -171,12 +171,54 @@ func TestCreateDevice_NormalizesMacAddress(t *testing.T) {
 
 func TestCreateDevice_InvalidMac_ReturnsBadRequest(t *testing.T) {
 	t.Parallel()
+
+	// Too short to be a plausible identifier, and containing characters no
+	// MAC, UUID or serial uses.
+	for _, input := range []string{"", "  ", "nope", "AA:BB:CC", "has spaces here", "semi;colon;id"} {
+		repo := newFakeDeviceRepo()
+		svc := service.NewDeviceService(repo, nil)
+
+		_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, input))
+
+		assert.ErrorIs(t, err, model.ErrBadRequest, "input %q", input)
+	}
+}
+
+// iOS never exposes a peripheral's MAC — CoreBluetooth substitutes a UUID of
+// its own — so a MAC-only rule would make pairing impossible there. A device
+// serial read over GATT lands here too.
+func TestCreateDevice_AcceptsNonMacHardwareIdentifiers(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"E1F5A2B3-4C6D-4F1E-9A2B-7C3D5E8F1A2B": "E1F5A2B3-4C6D-4F1E-9A2B-7C3D5E8F1A2B",
+		"3241059358":                           "3241059358",
+		"rb-mini-0012345":                      "RB-MINI-0012345",
+	}
+	for input, want := range cases {
+		repo := newFakeDeviceRepo()
+		svc := service.NewDeviceService(repo, nil)
+
+		device, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, input))
+
+		require.NoError(t, err, "input %q", input)
+		assert.Equal(t, want, device.MacAddress, "input %q", input)
+	}
+}
+
+// A hardware identifier is a uniqueness key, not a free-text field: the same
+// device claimed twice must still collide however it was identified.
+func TestCreateDevice_NonMacIdentifierIsStillUnique(t *testing.T) {
+	t.Parallel()
 	repo := newFakeDeviceRepo()
 	svc := service.NewDeviceService(repo, nil)
 
-	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "not-a-mac-address"))
+	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "rb-mini-0012345"))
+	require.NoError(t, err)
 
-	assert.ErrorIs(t, err, model.ErrBadRequest)
+	_, err = svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "RB-Mini-0012345"))
+
+	assert.ErrorIs(t, err, model.ErrConflict)
 }
 
 func TestCreateDevice_DuplicateMac_ReturnsConflict(t *testing.T) {

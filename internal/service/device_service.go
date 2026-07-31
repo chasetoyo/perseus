@@ -156,18 +156,46 @@ var macAddressPattern = regexp.MustCompile(
 	`^([0-9A-Fa-f]{2})[:-]?([0-9A-Fa-f]{2})[:-]?([0-9A-Fa-f]{2})[:-]?([0-9A-Fa-f]{2})[:-]?([0-9A-Fa-f]{2})[:-]?([0-9A-Fa-f]{2})$`,
 )
 
-// normalizeMacAddress validates raw and rewrites it to the canonical
-// uppercase, colon-separated form, so the unique index on mac_address can be a
-// plain index rather than an expression over UPPER(mac_address), and so two
-// callers writing the same address in different cases still collide.
+// hardwareIDPattern bounds the non-MAC identifiers this accepts: hex digits,
+// hyphens and underscores, which covers a CoreBluetooth UUID and the serial
+// numbers devices publish over GATT. Deliberately narrow — the column is a
+// uniqueness key, not a free-text field.
+var hardwareIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{8,64}$`)
+
+// normalizeMacAddress canonicalizes the identifier a client uses to claim a
+// piece of hardware.
+//
+// A MAC is rewritten to uppercase colon-separated form, so the unique index on
+// mac_address can be a plain index rather than an expression over
+// UPPER(mac_address), and so two callers writing the same address in different
+// cases still collide.
+//
+// Anything else that looks like a stable identifier is accepted as-is
+// (uppercased). This is not laxity: iOS never exposes a peripheral's MAC —
+// CoreBluetooth substitutes a UUID of its own — so a MAC-only rule would make
+// pairing impossible there. Clients resolve the best identifier they can, in
+// order: one the device itself publishes (a GATT serial, or a serial embedded
+// in the advertised name), then the platform handle, which is a real MAC on
+// Android and a CoreBluetooth UUID on iOS.
+//
+// The cost is that the same generic dongle paired from an iPhone and from an
+// Android phone can occupy two rows. Devices that publish their own serial —
+// RaceBox does — are unaffected, because rung one resolves identically on both
+// platforms.
 func normalizeMacAddress(raw string) (string, error) {
-	matches := macAddressPattern.FindStringSubmatch(strings.TrimSpace(raw))
-	if matches == nil {
-		return "", fmt.Errorf("%w: mac_address must be a valid MAC address", model.ErrBadRequest)
+	trimmed := strings.TrimSpace(raw)
+
+	if matches := macAddressPattern.FindStringSubmatch(trimmed); matches != nil {
+		octets := matches[1:]
+		for i, octet := range octets {
+			octets[i] = strings.ToUpper(octet)
+		}
+		return strings.Join(octets, ":"), nil
 	}
-	octets := matches[1:]
-	for i, octet := range octets {
-		octets[i] = strings.ToUpper(octet)
+
+	if hardwareIDPattern.MatchString(trimmed) {
+		return strings.ToUpper(trimmed), nil
 	}
-	return strings.Join(octets, ":"), nil
+
+	return "", fmt.Errorf("%w: mac_address must be a MAC address or a stable device identifier", model.ErrBadRequest)
 }
