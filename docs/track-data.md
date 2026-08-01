@@ -123,8 +123,56 @@ accurate than anything above:
 * corners — curvature peaks of that line
 * start/finish — where laps actually triggered
 
-That job writes with `geometry_source = 'derived'` and must never overwrite a
-`user` or verified row.
+That job is `cmd/derive-geometry`, and it writes with
+`geometry_source = 'derived'`.
+
+## The derivation job
+
+```sh
+go run ./cmd/derive-geometry --dry-run     # report only
+go run ./cmd/derive-geometry --apply       # write
+go run ./cmd/derive-geometry --config <id> # one layout
+```
+
+A command, not a background task: it rewrites curated data, so somebody should
+choose when it runs and read what it did.
+
+For each candidate it loads up to 100 completed racing laps (GPS fixes only,
+accuracy ≤ 15m), resamples each to 200 points **spaced by distance**, and takes
+the component-wise **median** across laps. Distance rather than sample index
+because laps are recorded at a fixed rate, so a slow corner carries far more
+samples than a fast straight and index-wise averaging would weight the corner
+as most of the lap. Median rather than mean because one lap with an off or a
+burst of drift moves a mean and cannot move a median.
+
+It refuses more often than it writes, and that is correct:
+
+* fewer than 5 usable laps → nothing
+* lap distances disagreeing by more than 5% (CV) → nothing, since the set is
+  not one layout
+* a lap with no distance at all → dropped, the rest still count
+
+**Length is measured along the median line, not by taking the median of raw lap
+distances.** That distinction is worth several percent and was only caught by
+running the job end to end. Summing a raw lap inflates it: GPS scatter is
+independent per sample, samples sit ~3m apart at racing speed, and every wobble
+adds distance the car never travelled. On eight laps of a 1302.65m synthetic
+oval with ±3m of noise, the median of raw lap distances came out **1403m
+(+7.7%)** — worse than the sparse-polyline error this whole exercise exists to
+avoid. Measured along the median line the same laps give **1306.9m (+0.33%)**.
+
+Corners come from signed curvature on a ~25m stencil. A corner is a *run* of
+sustained curvature, not a spike: a constant-radius arc has no single tightest
+point, so peak-picking splits one 80m-radius semicircle into several false
+apexes. The line is cut into stretches above the threshold with a constant hand
+of turn — a change of hand ends one corner and starts the next, which is what
+an esse is — and each stretch yields one apex.
+
+Writes are guarded twice. `COALESCE` fills only the columns that are NULL, so a
+config that already has a good driving line keeps it; and the `WHERE` clause
+repeats the eligibility check, so a row edited or verified between listing and
+writing is skipped rather than raced over. Both were verified against a real
+database: a `user` row and a verified row each took **0 updates**.
 
 ## What `split_lines` really is
 
