@@ -1,18 +1,18 @@
 basePath: /
 definitions:
-  main.healthResponse:
+  cmd_api.healthResponse:
     properties:
       status:
         type: string
     type: object
-  main.versionResponse:
+  cmd_api.versionResponse:
     properties:
       service:
         type: string
       version:
         type: string
     type: object
-  model.BackfillSessionInput:
+  perseus_internal_model.BackfillSessionInput:
     properties:
       chunk_index:
         description: |-
@@ -31,7 +31,7 @@ definitions:
         type: boolean
       samples:
         items:
-          $ref: '#/definitions/model.IngestSampleInput'
+          $ref: '#/definitions/perseus_internal_model.IngestSampleInput'
         minItems: 1
         type: array
       started_at:
@@ -50,13 +50,13 @@ definitions:
     - samples
     - started_at
     type: object
-  model.CreateDeviceInput:
+  perseus_internal_model.CreateDeviceInput:
     properties:
       device_name:
         maxLength: 100
         type: string
       device_type:
-        $ref: '#/definitions/model.DeviceType'
+        $ref: '#/definitions/perseus_internal_model.DeviceType'
       mac_address:
         type: string
     required:
@@ -64,7 +64,7 @@ definitions:
     - device_type
     - mac_address
     type: object
-  model.CreateProfileInput:
+  perseus_internal_model.CreateProfileInput:
     properties:
       birthday:
         type: string
@@ -87,7 +87,7 @@ definitions:
     - last_name
     - username
     type: object
-  model.CreateTrackConfigInput:
+  perseus_internal_model.CreateTrackConfigInput:
     properties:
       bridge_to_gate:
         type: boolean
@@ -117,14 +117,14 @@ definitions:
     required:
     - name
     type: object
-  model.CreateTrackInput:
+  perseus_internal_model.CreateTrackInput:
     properties:
       altitude_m:
         type: integer
       bounds:
-        $ref: '#/definitions/model.TrackBounds'
+        $ref: '#/definitions/perseus_internal_model.TrackBounds'
       center:
-        $ref: '#/definitions/model.TrackCenter'
+        $ref: '#/definitions/perseus_internal_model.TrackCenter'
       country:
         type: string
       length_m:
@@ -135,22 +135,22 @@ definitions:
       official:
         type: boolean
       track_type:
-        $ref: '#/definitions/model.TrackType'
+        $ref: '#/definitions/perseus_internal_model.TrackType'
       types:
         items:
-          $ref: '#/definitions/model.TrackType'
+          $ref: '#/definitions/perseus_internal_model.TrackType'
         type: array
     required:
     - name
     type: object
-  model.CreateUserInput:
+  perseus_internal_model.CreateUserInput:
     properties:
       firebase_auth_id:
         type: string
     required:
     - firebase_auth_id
     type: object
-  model.CustomTokenExchangeResponse:
+  perseus_internal_model.CustomTokenExchangeResponse:
     properties:
       access_token:
         type: string
@@ -161,14 +161,14 @@ definitions:
       user_id:
         type: string
     type: object
-  model.Device:
+  perseus_internal_model.Device:
     properties:
       created_at:
         type: string
       device_name:
         type: string
       device_type:
-        $ref: '#/definitions/model.DeviceType'
+        $ref: '#/definitions/perseus_internal_model.DeviceType'
       id:
         type: string
       mac_address:
@@ -178,7 +178,7 @@ definitions:
       user_id:
         type: string
     type: object
-  model.DeviceType:
+  perseus_internal_model.DeviceType:
     enum:
     - 1
     - 2
@@ -187,12 +187,12 @@ definitions:
     x-enum-varnames:
     - DeviceTypeRaceBoxMini
     - DeviceTypeVeepeak
-  model.ErrorResponse:
+  perseus_internal_model.ErrorResponse:
     properties:
       error:
         type: string
     type: object
-  model.IngestSampleInput:
+  perseus_internal_model.IngestSampleInput:
     properties:
       accel_x:
         type: number
@@ -232,7 +232,7 @@ definitions:
     required:
     - recorded_at
     type: object
-  model.Lap:
+  perseus_internal_model.Lap:
     properties:
       created_at:
         type: string
@@ -249,7 +249,7 @@ definitions:
       started_at:
         type: string
     type: object
-  model.LoginRequest:
+  perseus_internal_model.LoginRequest:
     properties:
       password:
         minLength: 6
@@ -260,7 +260,7 @@ definitions:
       username:
         type: string
     type: object
-  model.Profile:
+  perseus_internal_model.Profile:
     properties:
       birthday:
         type: string
@@ -287,7 +287,7 @@ definitions:
       weight_kg:
         type: number
     type: object
-  model.SampleListResponse:
+  perseus_internal_model.SampleListResponse:
     properties:
       limit:
         type: integer
@@ -295,14 +295,14 @@ definitions:
         type: integer
       samples:
         items:
-          $ref: '#/definitions/model.TelemetrySample'
+          $ref: '#/definitions/perseus_internal_model.TelemetrySample'
         type: array
       session_id:
         type: string
       total_count:
         type: integer
     type: object
-  model.Session:
+  perseus_internal_model.Session:
     properties:
       created_at:
         type: string
@@ -317,7 +317,7 @@ definitions:
       started_at:
         type: string
       status:
-        $ref: '#/definitions/model.SessionStatus'
+        $ref: '#/definitions/perseus_internal_model.SessionStatus'
       track_config_id:
         type: string
       updated_at:
@@ -327,7 +327,7 @@ definitions:
       user_id:
         type: string
     type: object
-  model.SessionListResponse:
+  perseus_internal_model.SessionListResponse:
     properties:
       limit:
         type: integer
@@ -335,12 +335,12 @@ definitions:
         type: integer
       sessions:
         items:
-          $ref: '#/definitions/model.Session'
+          $ref: '#/definitions/perseus_internal_model.Session'
         type: array
       total_count:
         type: integer
     type: object
-  model.SessionStatus:
+  perseus_internal_model.SessionStatus:
     enum:
     - staging
     - active
@@ -352,7 +352,7 @@ definitions:
     - SessionStatusActive
     - SessionStatusClosed
     - SessionStatusHistorical
-  model.SessionSummary:
+  perseus_internal_model.SessionSummary:
     properties:
       avg_lap_ms:
         type: integer
@@ -383,7 +383,7 @@ definitions:
       total_time_ms:
         type: integer
     type: object
-  model.TelemetrySample:
+  perseus_internal_model.TelemetrySample:
     properties:
       accel_x:
         type: number
@@ -424,14 +424,14 @@ definitions:
       speed_mph:
         type: number
     type: object
-  model.Track:
+  perseus_internal_model.Track:
     properties:
       altitude_m:
         type: integer
       bounds:
-        $ref: '#/definitions/model.TrackBounds'
+        $ref: '#/definitions/perseus_internal_model.TrackBounds'
       center:
-        $ref: '#/definitions/model.TrackCenter'
+        $ref: '#/definitions/perseus_internal_model.TrackCenter'
       country:
         type: string
       created_at:
@@ -449,17 +449,17 @@ definitions:
       official:
         type: boolean
       track_type:
-        $ref: '#/definitions/model.TrackType'
+        $ref: '#/definitions/perseus_internal_model.TrackType'
       types:
         items:
-          $ref: '#/definitions/model.TrackType'
+          $ref: '#/definitions/perseus_internal_model.TrackType'
         type: array
       updated_at:
         type: string
       user_id:
         type: string
     type: object
-  model.TrackBounds:
+  perseus_internal_model.TrackBounds:
     properties:
       east:
         type: number
@@ -470,14 +470,14 @@ definitions:
       west:
         type: number
     type: object
-  model.TrackCenter:
+  perseus_internal_model.TrackCenter:
     properties:
       lat:
         type: number
       lng:
         type: number
     type: object
-  model.TrackConfig:
+  perseus_internal_model.TrackConfig:
     properties:
       bridge_to_gate:
         type: boolean
@@ -491,6 +491,16 @@ definitions:
         type: boolean
       finish_line:
         type: object
+      geometry_source:
+        description: |-
+          GeometrySource is where the geometry came from: seed, osm, derived or
+          user. Server-assigned — a client cannot claim its submission is curated
+          data, which is the whole point of recording it.
+        type: string
+      geometry_verified_at:
+        type: string
+      geometry_verified_by:
+        type: string
       hill_climb:
         type: boolean
       hill_climb_without_start:
@@ -516,7 +526,7 @@ definitions:
       updated_at:
         type: string
     type: object
-  model.TrackListResponse:
+  perseus_internal_model.TrackListResponse:
     properties:
       limit:
         type: integer
@@ -524,10 +534,10 @@ definitions:
         type: integer
       tracks:
         items:
-          $ref: '#/definitions/model.TrackWithConfigs'
+          $ref: '#/definitions/perseus_internal_model.TrackWithConfigs'
         type: array
     type: object
-  model.TrackType:
+  perseus_internal_model.TrackType:
     enum:
     - car
     - kart
@@ -537,26 +547,26 @@ definitions:
     - TrackTypeCar
     - TrackTypeKart
     - TrackTypeRC
-  model.TrackWithConfigs:
+  perseus_internal_model.TrackWithConfigs:
     properties:
       configs:
         items:
-          $ref: '#/definitions/model.TrackConfig'
+          $ref: '#/definitions/perseus_internal_model.TrackConfig'
         type: array
       track:
-        $ref: '#/definitions/model.Track'
+        $ref: '#/definitions/perseus_internal_model.Track'
     type: object
-  model.UpdateDeviceInput:
+  perseus_internal_model.UpdateDeviceInput:
     properties:
       device_name:
         maxLength: 100
         type: string
       device_type:
-        $ref: '#/definitions/model.DeviceType'
+        $ref: '#/definitions/perseus_internal_model.DeviceType'
       mac_address:
         type: string
     type: object
-  model.UpdateProfileInput:
+  perseus_internal_model.UpdateProfileInput:
     properties:
       birthday:
         type: string
@@ -575,14 +585,14 @@ definitions:
       weight_kg:
         type: number
     type: object
-  model.UpdateProfilePhotoInput:
+  perseus_internal_model.UpdateProfilePhotoInput:
     properties:
       profile_photo_url:
         type: string
     required:
     - profile_photo_url
     type: object
-  model.UpdateTrackConfigInput:
+  perseus_internal_model.UpdateTrackConfigInput:
     properties:
       bridge_to_gate:
         type: boolean
@@ -611,14 +621,14 @@ definitions:
       start_line:
         type: object
     type: object
-  model.UpdateTrackInput:
+  perseus_internal_model.UpdateTrackInput:
     properties:
       altitude_m:
         type: integer
       bounds:
-        $ref: '#/definitions/model.TrackBounds'
+        $ref: '#/definitions/perseus_internal_model.TrackBounds'
       center:
-        $ref: '#/definitions/model.TrackCenter'
+        $ref: '#/definitions/perseus_internal_model.TrackCenter'
       country:
         type: string
       length_m:
@@ -628,13 +638,13 @@ definitions:
       official:
         type: boolean
       track_type:
-        $ref: '#/definitions/model.TrackType'
+        $ref: '#/definitions/perseus_internal_model.TrackType'
       types:
         items:
-          $ref: '#/definitions/model.TrackType'
+          $ref: '#/definitions/perseus_internal_model.TrackType'
         type: array
     type: object
-  model.User:
+  perseus_internal_model.User:
     properties:
       created_at:
         type: string
@@ -673,26 +683,26 @@ paths:
         name: user
         required: true
         schema:
-          $ref: '#/definitions/model.LoginRequest'
+          $ref: '#/definitions/perseus_internal_model.LoginRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.CustomTokenExchangeResponse'
+            $ref: '#/definitions/perseus_internal_model.CustomTokenExchangeResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Login a user
@@ -708,16 +718,16 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/model.Device'
+              $ref: '#/definitions/perseus_internal_model.Device'
             type: array
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: List paired devices
@@ -734,31 +744,31 @@ paths:
         name: device
         required: true
         schema:
-          $ref: '#/definitions/model.CreateDeviceInput'
+          $ref: '#/definitions/perseus_internal_model.CreateDeviceInput'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.Device'
+            $ref: '#/definitions/perseus_internal_model.Device'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: \"device already paired\" when the hardware belongs to some
             account, \"device type already paired\" when it is this one's own
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Pair a new device
@@ -778,19 +788,19 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Unpair a device
@@ -809,23 +819,23 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Device'
+            $ref: '#/definitions/perseus_internal_model.Device'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Get a paired device
@@ -847,34 +857,34 @@ paths:
         name: device
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateDeviceInput'
+          $ref: '#/definitions/perseus_internal_model.UpdateDeviceInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Device'
+            $ref: '#/definitions/perseus_internal_model.Device'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Update a paired device
@@ -891,30 +901,30 @@ paths:
         name: profile
         required: true
         schema:
-          $ref: '#/definitions/model.CreateProfileInput'
+          $ref: '#/definitions/perseus_internal_model.CreateProfileInput'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.Profile'
+            $ref: '#/definitions/perseus_internal_model.Profile'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Create user profile
@@ -930,34 +940,34 @@ paths:
         name: profile
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateProfileInput'
+          $ref: '#/definitions/perseus_internal_model.UpdateProfileInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Profile'
+            $ref: '#/definitions/perseus_internal_model.Profile'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Update user profile
@@ -974,30 +984,30 @@ paths:
         name: photo
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateProfilePhotoInput'
+          $ref: '#/definitions/perseus_internal_model.UpdateProfilePhotoInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Profile'
+            $ref: '#/definitions/perseus_internal_model.Profile'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Update profile photo URL
@@ -1018,23 +1028,23 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Profile'
+            $ref: '#/definitions/perseus_internal_model.Profile'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Get user profile
@@ -1065,15 +1075,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.SessionListResponse'
+            $ref: '#/definitions/perseus_internal_model.SessionListResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: List sessions
@@ -1093,15 +1103,15 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Delete session
@@ -1120,19 +1130,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Session'
+            $ref: '#/definitions/perseus_internal_model.Session'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Get session detail
@@ -1153,20 +1163,20 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/model.Lap'
+              $ref: '#/definitions/perseus_internal_model.Lap'
             type: array
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: List laps for a session
@@ -1199,19 +1209,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.SampleListResponse'
+            $ref: '#/definitions/perseus_internal_model.SampleListResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: List telemetry samples
@@ -1233,7 +1243,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.SessionSummary'
+            $ref: '#/definitions/perseus_internal_model.SessionSummary'
         "202":
           description: Accepted
           schema:
@@ -1243,15 +1253,15 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Get session summary
@@ -1280,30 +1290,30 @@ paths:
         name: session
         required: true
         schema:
-          $ref: '#/definitions/model.BackfillSessionInput'
+          $ref: '#/definitions/perseus_internal_model.BackfillSessionInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Session'
+            $ref: '#/definitions/perseus_internal_model.Session'
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.Session'
+            $ref: '#/definitions/perseus_internal_model.Session'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Backfill an offline session
@@ -1348,15 +1358,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.TrackListResponse'
+            $ref: '#/definitions/perseus_internal_model.TrackListResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: List tracks with configurations
@@ -1372,22 +1382,22 @@ paths:
         name: track
         required: true
         schema:
-          $ref: '#/definitions/model.CreateTrackInput'
+          $ref: '#/definitions/perseus_internal_model.CreateTrackInput'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.Track'
+            $ref: '#/definitions/perseus_internal_model.Track'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Create a new track
@@ -1410,19 +1420,19 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Delete a track
@@ -1442,19 +1452,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.TrackWithConfigs'
+            $ref: '#/definitions/perseus_internal_model.TrackWithConfigs'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Retrieve a track with configurations
@@ -1475,30 +1485,30 @@ paths:
         name: track
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateTrackInput'
+          $ref: '#/definitions/perseus_internal_model.UpdateTrackInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.Track'
+            $ref: '#/definitions/perseus_internal_model.Track'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Update a track
@@ -1520,34 +1530,34 @@ paths:
         name: config
         required: true
         schema:
-          $ref: '#/definitions/model.CreateTrackConfigInput'
+          $ref: '#/definitions/perseus_internal_model.CreateTrackConfigInput'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.TrackConfig'
+            $ref: '#/definitions/perseus_internal_model.TrackConfig'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Create a track configuration
@@ -1575,19 +1585,19 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Delete a track configuration
@@ -1613,30 +1623,30 @@ paths:
         name: config
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateTrackConfigInput'
+          $ref: '#/definitions/perseus_internal_model.UpdateTrackConfigInput'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.TrackConfig'
+            $ref: '#/definitions/perseus_internal_model.TrackConfig'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Update a track configuration
@@ -1654,34 +1664,34 @@ paths:
         name: user
         required: true
         schema:
-          $ref: '#/definitions/model.CreateUserInput'
+          $ref: '#/definitions/perseus_internal_model.CreateUserInput'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/model.User'
+            $ref: '#/definitions/perseus_internal_model.User'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Create a user record
@@ -1703,23 +1713,23 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Delete a user
@@ -1735,19 +1745,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.User'
+            $ref: '#/definitions/perseus_internal_model.User'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/model.ErrorResponse'
+            $ref: '#/definitions/perseus_internal_model.ErrorResponse'
       security:
       - OAuth2Password: []
       summary: Get current user
@@ -1762,7 +1772,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.healthResponse'
+            $ref: '#/definitions/cmd_api.healthResponse'
       summary: Service health check
       tags:
       - Diagnostics
@@ -1775,7 +1785,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.versionResponse'
+            $ref: '#/definitions/cmd_api.versionResponse'
       summary: Service version
       tags:
       - Diagnostics

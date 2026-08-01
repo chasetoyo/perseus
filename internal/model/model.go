@@ -270,10 +270,26 @@ type TrackConfig struct {
 	FinishLine            *json.RawMessage `db:"finish_line" json:"finish_line,omitempty" swaggertype:"object"`
 	Corners               *json.RawMessage `db:"corners" json:"corners,omitempty" swaggertype:"object"`
 	SampleDrivingLine     *json.RawMessage `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
-	CreatedBy             *uuid.UUID       `db:"created_by" json:"created_by,omitempty"`
-	CreatedAt             time.Time        `db:"created_at" json:"created_at"`
-	UpdatedAt             time.Time        `db:"updated_at" json:"updated_at"`
+
+	// GeometrySource is where the geometry came from: seed, osm, derived or
+	// user. Server-assigned — a client cannot claim its submission is curated
+	// data, which is the whole point of recording it.
+	GeometrySource     string     `db:"geometry_source" json:"geometry_source"`
+	GeometryVerifiedAt *time.Time `db:"geometry_verified_at" json:"geometry_verified_at,omitempty"`
+	GeometryVerifiedBy *uuid.UUID `db:"geometry_verified_by" json:"geometry_verified_by,omitempty"`
+
+	CreatedBy *uuid.UUID `db:"created_by" json:"created_by,omitempty"`
+	CreatedAt time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at" json:"updated_at"`
 }
+
+// Geometry provenance values for TrackConfig.GeometrySource.
+const (
+	GeometrySourceSeed    = "seed"
+	GeometrySourceOSM     = "osm"
+	GeometrySourceDerived = "derived"
+	GeometrySourceUser    = "user"
+)
 
 // TrackWithConfigs is an aggregate of a track and its configurations.
 type TrackWithConfigs struct {

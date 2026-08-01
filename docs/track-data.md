@@ -1,0 +1,109 @@
+# Track catalog: state, provenance, and where more data comes from
+
+## What the seed actually contains
+
+Measured from `internal/db/migrations/20260402000002_seed_tracks.sql` —
+**295 tracks, 701 configs, all United States.**
+
+| Field | Present | |
+|---|---|---|
+| `start_line` | 701 / 701 | 100% |
+| `split_lines` | 688 | 98% — mostly 2 lines, i.e. 3 sectors |
+| `corners` | 666 | 95% — typically 10–15 apexes |
+| `sample_driving_line` | 350 | **49%** |
+| `length_m` | 134 | **19%** |
+| `finish_line` | 4 | 0% |
+
+Configs are not broadly missing, and neither are split lines or corners. The
+gaps are the driving line on half of them, length on four fifths, and every
+track outside the US.
+
+`finish_line` being empty is presumably deliberate — on a closed circuit the
+finish *is* the start. Worth confirming for the `hill_climb` and
+`hill_climb_without_start` layouts, which genuinely need a separate one.
+
+Note that `20260418000000_delete_bad_tracks.sql` did less than it appears to:
+its second `DELETE` compares `jsonb_array_length(corners) < 5`, which is NULL
+rather than true when `corners` is NULL, so those rows were never removed.
+
+## Why `length_m` is not derived from `sample_driving_line`
+
+It was the obvious backfill and it does not survive checking.
+
+The seeded driving lines average ~25 points for a ~2.8km circuit — roughly
+110m between points — so summing the chords cuts the inside of every corner.
+Validated against the 24 single-config tracks that have both a driving line
+and a stated track length:
+
+* median **−4.8%**, mean −6.0%
+* worst: Blackhawk Farms, 23 points, **2660m derived against 3140m stated
+  (−15.3%)**
+* best agreement comes from the denser lines (34–38 points, within ~2%)
+
+A length that wrong, served as fact, is worse than the NULL it replaced. So
+`20260802000002_backfill_config_length.sql` copies the track's stated length
+onto its config **only where exactly one live config exists**, which is
+unambiguous — 54 configs. The rest stay NULL until telemetry can measure them.
+
+The broader lesson: these lines are good enough to *draw* a track map, and not
+good enough to *measure* one. Anything that needs real distance should use
+uploaded session samples, which arrive at 10Hz rather than every 110m.
+
+## Provenance
+
+`20260802000001_track_geometry_provenance.sql` adds to `track_configs`:
+
+* `geometry_source` — `seed` | `osm` | `derived` | `user`, NOT NULL
+* `geometry_verified_at`, `geometry_verified_by`
+
+Everything that existed became `seed`. New rows default to `user`.
+
+**`geometry_source` is server-assigned and never read from a request body.** A
+client that could label its own submission `seed` or `derived` would make the
+column useless for deciding what an importer or a job may overwrite, which is
+the only reason it exists. `CreateConfig` writes `user` unconditionally, and
+any update touching a geometry field resets the source to `user` and clears
+the verification — the tick was for the old lines, not the new ones.
+
+## Where more data can come from
+
+**OpenStreetMap** is the only comprehensive free source of circuit geometry —
+`highway=raceway` covers most permanent circuits worldwide, including club
+tracks. A bulk import should read a Geofabrik extract offline rather than hit
+Overpass. It yields centreline, name, and computable length and bounds.
+
+The blocker is licensing, not engineering: OSM is **ODbL**. Attribution is
+easy; the share-alike obligation on a *derived database* is not, and a
+commercial track table built from OSM plausibly is one. The "Produced Work"
+carve-out is what this usually turns on, and whether track geometry qualifies
+is a question for a lawyer. **Resolve it before building the importer.**
+
+**Wikidata** is CC0 with no obligations — coordinates, length, country, and
+often a link to the OSM object. Good for metadata and for discovering tracks
+that are missing entirely; not detailed enough for geometry.
+
+**Community lap-timer databases** (RaceChrono, TrackAddict, Harry's LapTimer)
+hold exactly what is wanted, sectors included, because drivers contributed it.
+Their terms generally do not permit bulk redistribution. Read them directly
+rather than assuming; do not scrape.
+
+**Uploaded telemetry is the best source available and the only one a
+competitor cannot copy.** Every session's samples are already stored. Given a
+handful of sessions on a config, the following are computable and more
+accurate than anything above:
+
+* length — median lap distance
+* driving line — the median of many laps, which is the *racing* line rather
+  than the centreline
+* corners — curvature peaks of that line
+* start/finish — where laps actually triggered
+
+That job writes with `geometry_source = 'derived'` and must never overwrite a
+`user` or verified row.
+
+## What `split_lines` really is
+
+Not a fact, and not sourceable. There is no canonical answer to "where does
+sector 2 begin" at a club track, and at professional circuits the splits are
+series-specific. Treat it as a product decision — an even distance division by
+default, corrected by drivers — rather than something to look up.

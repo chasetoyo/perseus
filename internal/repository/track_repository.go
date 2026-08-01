@@ -55,7 +55,8 @@ const trackColumns = `
 // configColumns is the standard SELECT column list for the track_configs table.
 const configColumns = `
 	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
-	length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_by, created_at, updated_at`
+	length_m, start_line, split_lines, finish_line, corners, sample_driving_line,
+	geometry_source, geometry_verified_at, geometry_verified_by, created_by, created_at, updated_at`
 
 func (r *trackRepository) Create(ctx context.Context, userID uuid.UUID, input model.CreateTrackInput) (*model.Track, error) {
 	var boundsNorth, boundsEast, boundsSouth, boundsWest, centerLat, centerLng *float64
@@ -353,10 +354,10 @@ func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, crea
 	query := fmt.Sprintf(`
 		INSERT INTO track_configs (
 			track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
-			length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_by
+			length_m, start_line, split_lines, finish_line, corners, sample_driving_line, geometry_source, created_by
 		) VALUES (
 			$1, $2, COALESCE($3, false), COALESCE($4, false), false, COALESCE($5, false), COALESCE($6, false), COALESCE($7, false),
-			$8, $9, $10, $11, $12, $13, $14
+			$8, $9, $10, $11, $12, $13, $14, $15
 		)
 		RETURNING %s`, configColumns)
 
@@ -371,6 +372,10 @@ func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, crea
 		nullableJSON(input.FinishLine),
 		nullableJSON(input.Corners),
 		nullableJSON(input.SampleDrivingLine),
+		// Server-assigned, never taken from the payload: a client that could
+		// declare its own geometry "seed" or "derived" would make the column
+		// worthless for deciding what an importer may overwrite.
+		model.GeometrySourceUser,
 		createdBy,
 	).StructScan(&config)
 	if err != nil {
@@ -464,6 +469,17 @@ func (r *trackRepository) UpdateConfig(ctx context.Context, trackID, configID st
 		setClauses = append(setClauses, fmt.Sprintf("sample_driving_line = $%d", idx))
 		args = append(args, nullableJSON(input.SampleDrivingLine))
 		idx++
+	}
+
+	// Any geometry edit makes this a user-supplied config again, and voids
+	// whatever verification the previous geometry carried — the tick was for
+	// the old lines, not these.
+	if input.StartLine != nil || input.SplitLines != nil || input.FinishLine != nil ||
+		input.Corners != nil || input.SampleDrivingLine != nil {
+		setClauses = append(setClauses, fmt.Sprintf("geometry_source = $%d", idx))
+		args = append(args, model.GeometrySourceUser)
+		idx++
+		setClauses = append(setClauses, "geometry_verified_at = NULL", "geometry_verified_by = NULL")
 	}
 
 	setClauses = append(setClauses, "updated_at = NOW()")

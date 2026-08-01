@@ -48,7 +48,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.LoginRequest"
+                            "$ref": "#/definitions/perseus_internal_model.LoginRequest"
                         }
                     }
                 ],
@@ -56,25 +56,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.CustomTokenExchangeResponse"
+                            "$ref": "#/definitions/perseus_internal_model.CustomTokenExchangeResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -101,20 +101,20 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/model.Device"
+                                "$ref": "#/definitions/perseus_internal_model.Device"
                             }
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -143,7 +143,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.CreateDeviceInput"
+                            "$ref": "#/definitions/perseus_internal_model.CreateDeviceInput"
                         }
                     }
                 ],
@@ -151,31 +151,31 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.Device"
+                            "$ref": "#/definitions/perseus_internal_model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "\\\"device already paired\\\" when the hardware belongs to some account, \\\"device type already paired\\\" when it is this one's own",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -208,31 +208,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Device"
+                            "$ref": "#/definitions/perseus_internal_model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -268,7 +268,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateDeviceInput"
+                            "$ref": "#/definitions/perseus_internal_model.UpdateDeviceInput"
                         }
                     }
                 ],
@@ -276,37 +276,37 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Device"
+                            "$ref": "#/definitions/perseus_internal_model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -337,25 +337,25 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -386,7 +386,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateProfileInput"
+                            "$ref": "#/definitions/perseus_internal_model.UpdateProfileInput"
                         }
                     }
                 ],
@@ -394,37 +394,37 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Profile"
+                            "$ref": "#/definitions/perseus_internal_model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -453,7 +453,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.CreateProfileInput"
+                            "$ref": "#/definitions/perseus_internal_model.CreateProfileInput"
                         }
                     }
                 ],
@@ -461,31 +461,31 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.Profile"
+                            "$ref": "#/definitions/perseus_internal_model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -516,7 +516,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateProfilePhotoInput"
+                            "$ref": "#/definitions/perseus_internal_model.UpdateProfilePhotoInput"
                         }
                     }
                 ],
@@ -524,31 +524,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Profile"
+                            "$ref": "#/definitions/perseus_internal_model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -582,31 +582,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Profile"
+                            "$ref": "#/definitions/perseus_internal_model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -654,19 +654,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.SessionListResponse"
+                            "$ref": "#/definitions/perseus_internal_model.SessionListResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -697,7 +697,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.BackfillSessionInput"
+                            "$ref": "#/definitions/perseus_internal_model.BackfillSessionInput"
                         }
                     }
                 ],
@@ -705,31 +705,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Session"
+                            "$ref": "#/definitions/perseus_internal_model.Session"
                         }
                     },
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.Session"
+                            "$ref": "#/definitions/perseus_internal_model.Session"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -762,25 +762,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Session"
+                            "$ref": "#/definitions/perseus_internal_model.Session"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -811,19 +811,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -858,26 +858,26 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/model.Lap"
+                                "$ref": "#/definitions/perseus_internal_model.Lap"
                             }
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -929,25 +929,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.SampleListResponse"
+                            "$ref": "#/definitions/perseus_internal_model.SampleListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -981,7 +981,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.SessionSummary"
+                            "$ref": "#/definitions/perseus_internal_model.SessionSummary"
                         }
                     },
                     "202": {
@@ -996,19 +996,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1074,19 +1074,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.TrackListResponse"
+                            "$ref": "#/definitions/perseus_internal_model.TrackListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1115,7 +1115,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.CreateTrackInput"
+                            "$ref": "#/definitions/perseus_internal_model.CreateTrackInput"
                         }
                     }
                 ],
@@ -1123,19 +1123,19 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.Track"
+                            "$ref": "#/definitions/perseus_internal_model.Track"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1169,25 +1169,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.TrackWithConfigs"
+                            "$ref": "#/definitions/perseus_internal_model.TrackWithConfigs"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1223,7 +1223,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateTrackInput"
+                            "$ref": "#/definitions/perseus_internal_model.UpdateTrackInput"
                         }
                     }
                 ],
@@ -1231,31 +1231,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.Track"
+                            "$ref": "#/definitions/perseus_internal_model.Track"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1290,25 +1290,25 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1346,7 +1346,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.CreateTrackConfigInput"
+                            "$ref": "#/definitions/perseus_internal_model.CreateTrackConfigInput"
                         }
                     }
                 ],
@@ -1354,37 +1354,37 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.TrackConfig"
+                            "$ref": "#/definitions/perseus_internal_model.TrackConfig"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1429,7 +1429,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateTrackConfigInput"
+                            "$ref": "#/definitions/perseus_internal_model.UpdateTrackConfigInput"
                         }
                     }
                 ],
@@ -1437,31 +1437,31 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.TrackConfig"
+                            "$ref": "#/definitions/perseus_internal_model.TrackConfig"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1503,25 +1503,25 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1552,7 +1552,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.CreateUserInput"
+                            "$ref": "#/definitions/perseus_internal_model.CreateUserInput"
                         }
                     }
                 ],
@@ -1560,37 +1560,37 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.User"
+                            "$ref": "#/definitions/perseus_internal_model.User"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1615,25 +1615,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.User"
+                            "$ref": "#/definitions/perseus_internal_model.User"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1667,31 +1667,31 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/model.ErrorResponse"
+                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
                         }
                     }
                 }
@@ -1711,7 +1711,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/main.healthResponse"
+                            "$ref": "#/definitions/cmd_api.healthResponse"
                         }
                     }
                 }
@@ -1731,7 +1731,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/main.versionResponse"
+                            "$ref": "#/definitions/cmd_api.versionResponse"
                         }
                     }
                 }
@@ -1739,7 +1739,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "main.healthResponse": {
+        "cmd_api.healthResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -1747,7 +1747,7 @@ const docTemplate = `{
                 }
             }
         },
-        "main.versionResponse": {
+        "cmd_api.versionResponse": {
             "type": "object",
             "properties": {
                 "service": {
@@ -1758,7 +1758,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.BackfillSessionInput": {
+        "perseus_internal_model.BackfillSessionInput": {
             "type": "object",
             "required": [
                 "ended_at",
@@ -1781,7 +1781,7 @@ const docTemplate = `{
                     "type": "array",
                     "minItems": 1,
                     "items": {
-                        "$ref": "#/definitions/model.IngestSampleInput"
+                        "$ref": "#/definitions/perseus_internal_model.IngestSampleInput"
                     }
                 },
                 "started_at": {
@@ -1796,7 +1796,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.CreateDeviceInput": {
+        "perseus_internal_model.CreateDeviceInput": {
             "type": "object",
             "required": [
                 "device_name",
@@ -1809,14 +1809,14 @@ const docTemplate = `{
                     "maxLength": 100
                 },
                 "device_type": {
-                    "$ref": "#/definitions/model.DeviceType"
+                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
                 },
                 "mac_address": {
                     "type": "string"
                 }
             }
         },
-        "model.CreateProfileInput": {
+        "perseus_internal_model.CreateProfileInput": {
             "type": "object",
             "required": [
                 "first_name",
@@ -1849,7 +1849,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.CreateTrackConfigInput": {
+        "perseus_internal_model.CreateTrackConfigInput": {
             "type": "object",
             "required": [
                 "name"
@@ -1894,7 +1894,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.CreateTrackInput": {
+        "perseus_internal_model.CreateTrackInput": {
             "type": "object",
             "required": [
                 "name"
@@ -1904,10 +1904,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/model.TrackBounds"
+                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/model.TrackCenter"
+                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -1923,17 +1923,17 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/model.TrackType"
+                    "$ref": "#/definitions/perseus_internal_model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TrackType"
+                        "$ref": "#/definitions/perseus_internal_model.TrackType"
                     }
                 }
             }
         },
-        "model.CreateUserInput": {
+        "perseus_internal_model.CreateUserInput": {
             "type": "object",
             "required": [
                 "firebase_auth_id"
@@ -1944,7 +1944,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.CustomTokenExchangeResponse": {
+        "perseus_internal_model.CustomTokenExchangeResponse": {
             "type": "object",
             "properties": {
                 "access_token": {
@@ -1961,7 +1961,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Device": {
+        "perseus_internal_model.Device": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -1971,7 +1971,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "device_type": {
-                    "$ref": "#/definitions/model.DeviceType"
+                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
                 },
                 "id": {
                     "type": "string"
@@ -1987,7 +1987,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.DeviceType": {
+        "perseus_internal_model.DeviceType": {
             "type": "integer",
             "format": "int32",
             "enum": [
@@ -1999,7 +1999,7 @@ const docTemplate = `{
                 "DeviceTypeVeepeak"
             ]
         },
-        "model.ErrorResponse": {
+        "perseus_internal_model.ErrorResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -2007,7 +2007,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.IngestSampleInput": {
+        "perseus_internal_model.IngestSampleInput": {
             "type": "object",
             "required": [
                 "recorded_at"
@@ -2067,7 +2067,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Lap": {
+        "perseus_internal_model.Lap": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -2093,7 +2093,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.LoginRequest": {
+        "perseus_internal_model.LoginRequest": {
             "type": "object",
             "properties": {
                 "password": {
@@ -2109,7 +2109,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Profile": {
+        "perseus_internal_model.Profile": {
             "type": "object",
             "properties": {
                 "birthday": {
@@ -2150,7 +2150,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.SampleListResponse": {
+        "perseus_internal_model.SampleListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2162,7 +2162,7 @@ const docTemplate = `{
                 "samples": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TelemetrySample"
+                        "$ref": "#/definitions/perseus_internal_model.TelemetrySample"
                     }
                 },
                 "session_id": {
@@ -2173,7 +2173,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Session": {
+        "perseus_internal_model.Session": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -2195,7 +2195,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "$ref": "#/definitions/model.SessionStatus"
+                    "$ref": "#/definitions/perseus_internal_model.SessionStatus"
                 },
                 "track_config_id": {
                     "type": "string"
@@ -2211,7 +2211,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.SessionListResponse": {
+        "perseus_internal_model.SessionListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2223,7 +2223,7 @@ const docTemplate = `{
                 "sessions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.Session"
+                        "$ref": "#/definitions/perseus_internal_model.Session"
                     }
                 },
                 "total_count": {
@@ -2231,7 +2231,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.SessionStatus": {
+        "perseus_internal_model.SessionStatus": {
             "type": "string",
             "enum": [
                 "staging",
@@ -2246,7 +2246,7 @@ const docTemplate = `{
                 "SessionStatusHistorical"
             ]
         },
-        "model.SessionSummary": {
+        "perseus_internal_model.SessionSummary": {
             "type": "object",
             "properties": {
                 "avg_lap_ms": {
@@ -2293,7 +2293,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TelemetrySample": {
+        "perseus_internal_model.TelemetrySample": {
             "type": "object",
             "properties": {
                 "accel_x": {
@@ -2355,17 +2355,17 @@ const docTemplate = `{
                 }
             }
         },
-        "model.Track": {
+        "perseus_internal_model.Track": {
             "type": "object",
             "properties": {
                 "altitude_m": {
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/model.TrackBounds"
+                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/model.TrackCenter"
+                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -2392,12 +2392,12 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/model.TrackType"
+                    "$ref": "#/definitions/perseus_internal_model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TrackType"
+                        "$ref": "#/definitions/perseus_internal_model.TrackType"
                     }
                 },
                 "updated_at": {
@@ -2408,7 +2408,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TrackBounds": {
+        "perseus_internal_model.TrackBounds": {
             "type": "object",
             "properties": {
                 "east": {
@@ -2425,7 +2425,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TrackCenter": {
+        "perseus_internal_model.TrackCenter": {
             "type": "object",
             "properties": {
                 "lat": {
@@ -2436,7 +2436,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TrackConfig": {
+        "perseus_internal_model.TrackConfig": {
             "type": "object",
             "properties": {
                 "bridge_to_gate": {
@@ -2456,6 +2456,16 @@ const docTemplate = `{
                 },
                 "finish_line": {
                     "type": "object"
+                },
+                "geometry_source": {
+                    "description": "GeometrySource is where the geometry came from: seed, osm, derived or\nuser. Server-assigned — a client cannot claim its submission is curated\ndata, which is the whole point of recording it.",
+                    "type": "string"
+                },
+                "geometry_verified_at": {
+                    "type": "string"
+                },
+                "geometry_verified_by": {
+                    "type": "string"
                 },
                 "hill_climb": {
                     "type": "boolean"
@@ -2495,7 +2505,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TrackListResponse": {
+        "perseus_internal_model.TrackListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2507,12 +2517,12 @@ const docTemplate = `{
                 "tracks": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TrackWithConfigs"
+                        "$ref": "#/definitions/perseus_internal_model.TrackWithConfigs"
                     }
                 }
             }
         },
-        "model.TrackType": {
+        "perseus_internal_model.TrackType": {
             "type": "string",
             "enum": [
                 "car",
@@ -2525,21 +2535,21 @@ const docTemplate = `{
                 "TrackTypeRC"
             ]
         },
-        "model.TrackWithConfigs": {
+        "perseus_internal_model.TrackWithConfigs": {
             "type": "object",
             "properties": {
                 "configs": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TrackConfig"
+                        "$ref": "#/definitions/perseus_internal_model.TrackConfig"
                     }
                 },
                 "track": {
-                    "$ref": "#/definitions/model.Track"
+                    "$ref": "#/definitions/perseus_internal_model.Track"
                 }
             }
         },
-        "model.UpdateDeviceInput": {
+        "perseus_internal_model.UpdateDeviceInput": {
             "type": "object",
             "properties": {
                 "device_name": {
@@ -2547,14 +2557,14 @@ const docTemplate = `{
                     "maxLength": 100
                 },
                 "device_type": {
-                    "$ref": "#/definitions/model.DeviceType"
+                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
                 },
                 "mac_address": {
                     "type": "string"
                 }
             }
         },
-        "model.UpdateProfileInput": {
+        "perseus_internal_model.UpdateProfileInput": {
             "type": "object",
             "properties": {
                 "birthday": {
@@ -2582,7 +2592,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.UpdateProfilePhotoInput": {
+        "perseus_internal_model.UpdateProfilePhotoInput": {
             "type": "object",
             "required": [
                 "profile_photo_url"
@@ -2593,7 +2603,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.UpdateTrackConfigInput": {
+        "perseus_internal_model.UpdateTrackConfigInput": {
             "type": "object",
             "properties": {
                 "bridge_to_gate": {
@@ -2637,17 +2647,17 @@ const docTemplate = `{
                 }
             }
         },
-        "model.UpdateTrackInput": {
+        "perseus_internal_model.UpdateTrackInput": {
             "type": "object",
             "properties": {
                 "altitude_m": {
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/model.TrackBounds"
+                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/model.TrackCenter"
+                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -2662,17 +2672,17 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/model.TrackType"
+                    "$ref": "#/definitions/perseus_internal_model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.TrackType"
+                        "$ref": "#/definitions/perseus_internal_model.TrackType"
                     }
                 }
             }
         },
-        "model.User": {
+        "perseus_internal_model.User": {
             "type": "object",
             "properties": {
                 "created_at": {

@@ -243,7 +243,11 @@ CREATE TABLE public.track_configs (
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now(),
     created_by uuid,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    geometry_source text DEFAULT 'user'::text NOT NULL,
+    geometry_verified_at timestamp with time zone,
+    geometry_verified_by uuid,
+    CONSTRAINT track_configs_geometry_source_check CHECK ((geometry_source = ANY (ARRAY['seed'::text, 'osm'::text, 'derived'::text, 'user'::text])))
 );
 
 
@@ -514,6 +518,13 @@ CREATE INDEX idx_telemetry_session_recorded_at ON public.telemetry_samples USING
 -- Name: idx_track_configs_track_id; Type: INDEX; Schema: public; Owner: -
 --
 
+CREATE INDEX idx_track_configs_geometry_source ON public.track_configs USING btree (geometry_source) WHERE (deleted = false);
+
+
+--
+-- Name: idx_track_configs_track_id; Type: INDEX; Schema: public; Owner: -
+--
+
 CREATE INDEX idx_track_configs_track_id ON public.track_configs USING btree (track_id);
 
 
@@ -706,4 +717,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260418000000'),
     ('20260728000001'),
     ('20260729000001'),
-    ('20260801000001');
+    ('20260801000001'),
+    ('20260802000001'),
+    ('20260802000002');
