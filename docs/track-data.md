@@ -161,6 +161,16 @@ oval with ±3m of noise, the median of raw lap distances came out **1403m
 (+7.7%)** — worse than the sparse-polyline error this whole exercise exists to
 avoid. Measured along the median line the same laps give **1306.9m (+0.33%)**.
 
+Each lap is **smoothed over a ±6m window before resampling**, and that step is
+load-bearing. Per-sample scatter inflates a lap's cumulative distance, and
+telemetry is sampled by *time*, so a slow corner accumulates that inflation
+faster per metre than a fast straight — "60% around the lap" then lands in a
+different physical place on each lap, and the median across them smears into
+wiggles the corner detector reads as apexes. On seeded 10Hz laps of a 1303m
+oval: **1324m and five corners without it, 1303m and two with**. The synthetic
+unit tests never caught this because they were spaced evenly by distance; only
+time-sampled data exposes it.
+
 Corners come from signed curvature on a ~25m stencil. A corner is a *run* of
 sustained curvature, not a spike: a constant-radius arc has no single tightest
 point, so peak-picking splits one 80m-radius semicircle into several false
@@ -173,6 +183,33 @@ config that already has a good driving line keeps it; and the `WHERE` clause
 repeats the eligibility check, so a row edited or verified between listing and
 writing is skipped rather than raced over. Both were verified against a real
 database: a `user` row and a verified row each took **0 updates**.
+
+## Making test data
+
+`cmd/seed-telemetry` uploads synthetic sessions through the same public
+endpoint the app uses, signing in with an email and password via Firebase — no
+database access and no special privileges, so what it writes is reachable by
+every code path a real upload is.
+
+```sh
+export FIREBASE_API_KEY=…   # the Firebase *Web* API key
+go run ./cmd/seed-telemetry --api https://perseus.dev.example.com \
+  --email me@example.com --password '…' --dry-run
+```
+
+It picks a real config (driving line, else corners, else a synthetic oval on
+the track's centre), drives it lap after lap **stepping by time rather than by
+path point** so corners come out denser in samples exactly as a real recorder
+produces them, and posts in chunks under one upload ID so a retry is safe.
+Laps vary by a few percent, the out-lap is slower, and engine channels land
+sparsely the way the recorder writes them.
+
+Its test derives geometry back out of what it generated and checks the answer
+against the shape it started from — which is how the smoothing bug above was
+found.
+
+**Everything it writes is fake, and nothing downstream can tell.** Point it at
+a development instance.
 
 ## What `split_lines` really is
 
