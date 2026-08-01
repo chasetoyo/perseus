@@ -22,9 +22,19 @@ track outside the US.
 finish *is* the start. Worth confirming for the `hill_climb` and
 `hill_climb_without_start` layouts, which genuinely need a separate one.
 
-Note that `20260418000000_delete_bad_tracks.sql` did less than it appears to:
-its second `DELETE` compares `jsonb_array_length(corners) < 5`, which is NULL
-rather than true when `corners` is NULL, so those rows were never removed.
+`20260418000000_delete_bad_tracks.sql` did less than it appears to: its second
+`DELETE` compares `jsonb_array_length(corners) < 5`, which is NULL rather than
+true when `corners` is NULL, so the worst rows — no corners at all — were the
+exact ones it skipped. `20260802000003_retire_geometryless_configs.sql`
+finishes the job for the 26 it missed, on 20 tracks with no other live config.
+
+It **soft-deletes**. All 26 carry a start line and two split lines: they are
+timeable, three-sector layouts that simply cannot be drawn, and a derivation
+job reading uploaded telemetry can supply precisely what they lack. The list
+endpoint already hides `deleted = true`, so the visible result matches a hard
+DELETE while the rows stay recoverable. The migration's own comment carries the
+one-line recovery SQL, and `scripts/catalog_health.sql` lists what each retired
+row is still missing.
 
 ## Why `length_m` is not derived from `sample_driving_line`
 
@@ -64,6 +74,21 @@ column useless for deciding what an importer or a job may overwrite, which is
 the only reason it exists. `CreateConfig` writes `user` unconditionally, and
 any update touching a geometry field resets the source to `user` and clears
 the verification — the tick was for the old lines, not the new ones.
+
+## Measuring before and after
+
+`scripts/catalog_health.sql` is read-only and safe against production:
+
+```sh
+psql "$DATABASE_URL" -f scripts/catalog_health.sql
+```
+
+It reports field coverage on live configs, a provenance breakdown, what each
+retired config is missing, the point-density distribution of the driving lines
+(anything under ~40 points on a full circuit is a drawing, not a survey), and
+how many configs a derivation job would be allowed to touch. Run it either side
+of any import or cleanup — the derived lengths looked fine until they were
+measured.
 
 ## Where more data can come from
 
