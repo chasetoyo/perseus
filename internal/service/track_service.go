@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -12,15 +13,23 @@ import (
 )
 
 // TrackService defines business logic related to tracks and configurations.
+//
+// Every method takes the caller's internal user UUID and, where a mutation
+// or an official-only decision is at stake, whether the caller's Firebase
+// token carries the admin claim. User-created tracks are visible only to
+// their creator; official tracks are visible to everyone. Only the owner of
+// a track (or an admin) may mutate it or its configs; an unowned track
+// (NULL user_id — the seeded circuits, or a track orphaned by user
+// deletion) can only be mutated by an admin.
 type TrackService interface {
-	CreateTrack(ctx context.Context, input model.CreateTrackInput) (*model.Track, error)
-	UpdateTrack(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error)
-	DeleteTrack(ctx context.Context, id string) error
-	GetTrack(ctx context.Context, id string) (*model.TrackWithConfigs, error)
-	ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
-	CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
-	UpdateTrackConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
-	DeleteTrackConfig(ctx context.Context, trackID, configID string) error
+	CreateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, input model.CreateTrackInput) (*model.Track, error)
+	UpdateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string, input model.UpdateTrackInput) (*model.Track, error)
+	DeleteTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string) error
+	GetTrack(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error)
+	ListTracks(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
+	CreateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
+	UpdateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
+	DeleteTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string) error
 }
 
 type trackService struct {
@@ -30,10 +39,13 @@ type trackService struct {
 
 // NewTrackService constructs a TrackService backed by a TrackRepository.
 func NewTrackService(repo repository.TrackRepository, log *zap.Logger) TrackService {
+	if log == nil {
+		log = zap.NewNop()
+	}
 	return &trackService{repo: repo, log: log}
 }
 
-func (s *trackService) CreateTrack(ctx context.Context, input model.CreateTrackInput) (*model.Track, error) {
+func (s *trackService) CreateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, input model.CreateTrackInput) (*model.Track, error) {
 	input.Sanitize()
 
 	if err := validateTrackName(input.Name); err != nil {
@@ -52,7 +64,14 @@ func (s *trackService) CreateTrack(ctx context.Context, input model.CreateTrackI
 		return nil, err
 	}
 
-	track, err := s.repo.Create(ctx, input)
+	// Listing sorts official DESC, name ASC — a self-declared "official" user
+	// track would outrank real circuits. Only an admin may set it.
+	if !isAdmin {
+		notOfficial := false
+		input.Official = &notOfficial
+	}
+
+	track, err := s.repo.Create(ctx, callerID, input)
 	if err != nil {
 		s.log.Error("failed to create track", zap.String("name", input.Name), zap.Error(err))
 		return nil, err
@@ -62,7 +81,7 @@ func (s *trackService) CreateTrack(ctx context.Context, input model.CreateTrackI
 	return track, nil
 }
 
-func (s *trackService) UpdateTrack(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error) {
+func (s *trackService) UpdateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string, input model.UpdateTrackInput) (*model.Track, error) {
 	if id == "" {
 		return nil, model.ErrBadRequest
 	}
@@ -89,6 +108,19 @@ func (s *trackService) UpdateTrack(ctx context.Context, id string, input model.U
 		return nil, err
 	}
 
+	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, id); err != nil {
+		if err != model.ErrNotFound && err != model.ErrForbidden {
+			s.log.Error("failed to authorize track update", zap.String("track_id", id), zap.Error(err))
+		}
+		return nil, err
+	}
+
+	// Same reasoning as CreateTrack: only an admin may make a track official.
+	if !isAdmin && input.Official != nil {
+		notOfficial := false
+		input.Official = &notOfficial
+	}
+
 	track, err := s.repo.Update(ctx, id, input)
 	if err != nil {
 		s.log.Error("failed to update track", zap.String("track_id", id), zap.Error(err))
@@ -99,9 +131,16 @@ func (s *trackService) UpdateTrack(ctx context.Context, id string, input model.U
 	return track, nil
 }
 
-func (s *trackService) DeleteTrack(ctx context.Context, id string) error {
+func (s *trackService) DeleteTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string) error {
 	if id == "" {
 		return model.ErrBadRequest
+	}
+
+	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, id); err != nil {
+		if err != model.ErrNotFound && err != model.ErrForbidden {
+			s.log.Error("failed to authorize track delete", zap.String("track_id", id), zap.Error(err))
+		}
+		return err
 	}
 
 	if err := s.repo.Delete(ctx, id); err != nil {
@@ -113,12 +152,12 @@ func (s *trackService) DeleteTrack(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *trackService) GetTrack(ctx context.Context, id string) (*model.TrackWithConfigs, error) {
+func (s *trackService) GetTrack(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error) {
 	if id == "" {
 		return nil, model.ErrBadRequest
 	}
 
-	result, err := s.repo.GetWithConfigs(ctx, id)
+	result, err := s.repo.GetWithConfigs(ctx, callerID, id)
 	if err != nil {
 		if err != model.ErrNotFound {
 			s.log.Error("failed to get track", zap.String("track_id", id), zap.Error(err))
@@ -130,8 +169,8 @@ func (s *trackService) GetTrack(ctx context.Context, id string) (*model.TrackWit
 	return result, nil
 }
 
-func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
-	tracks, err := s.repo.ListWithConfigs(ctx, filters)
+func (s *trackService) ListTracks(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+	tracks, err := s.repo.ListWithConfigs(ctx, callerID, filters)
 	if err != nil {
 		s.log.Error("failed to list tracks", zap.Error(err))
 		return nil, err
@@ -141,7 +180,7 @@ func (s *trackService) ListTracks(ctx context.Context, filters model.TrackQueryP
 	return tracks, nil
 }
 
-func (s *trackService) CreateTrackConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
+func (s *trackService) CreateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
 	if trackID == "" {
 		return nil, model.ErrBadRequest
 	}
@@ -150,7 +189,14 @@ func (s *trackService) CreateTrackConfig(ctx context.Context, trackID string, in
 		return nil, err
 	}
 
-	config, err := s.repo.CreateConfig(ctx, trackID, input)
+	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
+		if err != model.ErrNotFound && err != model.ErrForbidden {
+			s.log.Error("failed to authorize track config create", zap.String("track_id", trackID), zap.Error(err))
+		}
+		return nil, err
+	}
+
+	config, err := s.repo.CreateConfig(ctx, trackID, callerID, input)
 	if err != nil {
 		s.log.Error("failed to create track config", zap.String("track_id", trackID), zap.Error(err))
 		return nil, err
@@ -160,7 +206,7 @@ func (s *trackService) CreateTrackConfig(ctx context.Context, trackID string, in
 	return config, nil
 }
 
-func (s *trackService) UpdateTrackConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error) {
+func (s *trackService) UpdateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error) {
 	if trackID == "" || configID == "" {
 		return nil, model.ErrBadRequest
 	}
@@ -175,6 +221,13 @@ func (s *trackService) UpdateTrackConfig(ctx context.Context, trackID, configID 
 		}
 	}
 
+	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
+		if err != model.ErrNotFound && err != model.ErrForbidden {
+			s.log.Error("failed to authorize track config update", zap.String("track_id", trackID), zap.Error(err))
+		}
+		return nil, err
+	}
+
 	config, err := s.repo.UpdateConfig(ctx, trackID, configID, input)
 	if err != nil {
 		s.log.Error("failed to update track config", zap.String("config_id", configID), zap.Error(err))
@@ -185,9 +238,16 @@ func (s *trackService) UpdateTrackConfig(ctx context.Context, trackID, configID 
 	return config, nil
 }
 
-func (s *trackService) DeleteTrackConfig(ctx context.Context, trackID, configID string) error {
+func (s *trackService) DeleteTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string) error {
 	if trackID == "" || configID == "" {
 		return model.ErrBadRequest
+	}
+
+	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
+		if err != model.ErrNotFound && err != model.ErrForbidden {
+			s.log.Error("failed to authorize track config delete", zap.String("track_id", trackID), zap.Error(err))
+		}
+		return err
 	}
 
 	if err := s.repo.DeleteConfig(ctx, trackID, configID); err != nil {
@@ -196,6 +256,32 @@ func (s *trackService) DeleteTrackConfig(ctx context.Context, trackID, configID 
 	}
 
 	s.log.Info("track config deleted", zap.String("config_id", configID))
+	return nil
+}
+
+// authorizeTrackMutation rejects a caller who may not mutate trackID or one
+// of its configs. An admin may mutate anything. Otherwise the caller must be
+// the track's owner — an unowned track (NULL user_id: the seeded circuits,
+// or a track orphaned by its owner's deletion) can only be touched by an
+// admin, never merely "nobody in particular".
+func (s *trackService) authorizeTrackMutation(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID string) error {
+	if isAdmin {
+		// Still need to know the track exists so a bad ID surfaces as
+		// ErrNotFound rather than falling through to a repo call that
+		// no-ops on zero rows affected.
+		if _, _, err := s.repo.Owner(ctx, trackID); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	ownerID, _, err := s.repo.Owner(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	if ownerID == nil || *ownerID != callerID {
+		return model.ErrForbidden
+	}
 	return nil
 }
 

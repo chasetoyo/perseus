@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"perseus/internal/middleware"
 	"perseus/internal/model"
 	"perseus/internal/service"
 )
@@ -29,16 +30,30 @@ func NewTrackHandler(service service.TrackService, log *zap.Logger) *TrackHandle
 	return &TrackHandler{service: service, log: log}
 }
 
-// RegisterRoutes wires the HTTP routes for tracks and configs on the provided router group.
-func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
-	router.GET("/tracks/:trackID", authMiddleware, h.getTrack)
-	router.GET("/tracks", authMiddleware, h.listTracks)
-	router.POST("/tracks", authMiddleware, h.createTrack)
-	router.PUT("/tracks/:trackID", authMiddleware, h.updateTrack)
-	router.DELETE("/tracks/:trackID", authMiddleware, h.deleteTrack)
-	router.POST("/tracks/:trackID/configs", authMiddleware, h.createTrackConfig)
-	router.PUT("/tracks/:trackID/configs/:configID", authMiddleware, h.updateTrackConfig)
-	router.DELETE("/tracks/:trackID/configs/:configID", authMiddleware, h.deleteTrackConfig)
+// RegisterRoutes wires the HTTP routes for tracks and configs on the provided
+// router group. userUUIDMiddleware is required on every route, including the
+// GETs: listing and fetching are now caller-scoped, since a user-created
+// track is visible only to its owner.
+func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware, userUUIDMiddleware gin.HandlerFunc) {
+	router.GET("/tracks/:trackID", authMiddleware, userUUIDMiddleware, h.getTrack)
+	router.GET("/tracks", authMiddleware, userUUIDMiddleware, h.listTracks)
+	router.POST("/tracks", authMiddleware, userUUIDMiddleware, h.createTrack)
+	router.PUT("/tracks/:trackID", authMiddleware, userUUIDMiddleware, h.updateTrack)
+	router.DELETE("/tracks/:trackID", authMiddleware, userUUIDMiddleware, h.deleteTrack)
+	router.POST("/tracks/:trackID/configs", authMiddleware, userUUIDMiddleware, h.createTrackConfig)
+	router.PUT("/tracks/:trackID/configs/:configID", authMiddleware, userUUIDMiddleware, h.updateTrackConfig)
+	router.DELETE("/tracks/:trackID/configs/:configID", authMiddleware, userUUIDMiddleware, h.deleteTrackConfig)
+}
+
+// isAdminFromContext reports whether the caller's verified Firebase token
+// carries the admin claim, reusing the exact check RequireAdmin uses rather
+// than duplicating the type assertion here.
+func isAdminFromContext(c *gin.Context) bool {
+	token, ok := middleware.FirebaseTokenFromContext(c.Request.Context())
+	if !ok {
+		return false
+	}
+	return middleware.IsAdminToken(token)
 }
 
 // GetTrack godoc
@@ -60,7 +75,13 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 		return
 	}
 
-	track, err := h.service.GetTrack(c.Request.Context(), trackID)
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	track, err := h.service.GetTrack(c.Request.Context(), userID, trackID)
 	if err != nil {
 		h.respondTrackError(c, err, "failed to get track")
 		return
@@ -93,6 +114,12 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 		return
 	}
 
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
 	// Clamp limit before passing to service so the response reflects the true limit.
 	limit := filters.Limit
 	if limit <= 0 {
@@ -103,7 +130,7 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 	}
 	filters.Limit = limit
 
-	tracks, err := h.service.ListTracks(c.Request.Context(), filters)
+	tracks, err := h.service.ListTracks(c.Request.Context(), userID, filters)
 	if err != nil {
 		h.log.Error("failed to list tracks", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
@@ -130,6 +157,12 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 // @Failure      500    {object}  model.ErrorResponse
 // @Router       /api/v1/tracks [post]
 func (h *TrackHandler) createTrack(c *gin.Context) {
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
 	var input model.CreateTrackInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		h.log.Warn("invalid track payload", zap.Error(err))
@@ -137,7 +170,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 		return
 	}
 
-	track, err := h.service.CreateTrack(c.Request.Context(), input)
+	track, err := h.service.CreateTrack(c.Request.Context(), userID, isAdminFromContext(c), input)
 	if err != nil {
 		h.respondTrackError(c, err, "failed to create track")
 		return
@@ -157,6 +190,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 // @Param        track    body      model.UpdateTrackInput true "Track update payload"
 // @Success      200      {object}  model.Track
 // @Failure      400      {object}  model.ErrorResponse
+// @Failure      403      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID} [put]
@@ -167,6 +201,12 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 		return
 	}
 
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
 	var input model.UpdateTrackInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		h.log.Warn("invalid track update payload", zap.Error(err))
@@ -174,7 +214,7 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 		return
 	}
 
-	track, err := h.service.UpdateTrack(c.Request.Context(), trackID, input)
+	track, err := h.service.UpdateTrack(c.Request.Context(), userID, isAdminFromContext(c), trackID, input)
 	if err != nil {
 		h.respondTrackError(c, err, "failed to update track")
 		return
@@ -191,6 +231,7 @@ func (h *TrackHandler) updateTrack(c *gin.Context) {
 // @Param        trackID  path     string  true  "Track ID"
 // @Success      204      {string} string  ""
 // @Failure      400      {object} model.ErrorResponse
+// @Failure      403      {object} model.ErrorResponse
 // @Failure      404      {object} model.ErrorResponse
 // @Failure      500      {object} model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID} [delete]
@@ -201,7 +242,13 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.DeleteTrack(c.Request.Context(), trackID); err != nil {
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	if err := h.service.DeleteTrack(c.Request.Context(), userID, isAdminFromContext(c), trackID); err != nil {
 		h.respondTrackError(c, err, "failed to delete track")
 		return
 	}
@@ -220,6 +267,7 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 // @Param        config   body      model.CreateTrackConfigInput true  "Track configuration payload"
 // @Success      201      {object}  model.TrackConfig
 // @Failure      400      {object}  model.ErrorResponse
+// @Failure      403      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      409      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
@@ -231,6 +279,12 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 		return
 	}
 
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
 	var input model.CreateTrackConfigInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		h.log.Warn("invalid track config payload", zap.Error(err))
@@ -238,7 +292,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 		return
 	}
 
-	config, err := h.service.CreateTrackConfig(c.Request.Context(), trackID, input)
+	config, err := h.service.CreateTrackConfig(c.Request.Context(), userID, isAdminFromContext(c), trackID, input)
 	if err != nil {
 		h.respondTrackError(c, err, "failed to create track config")
 		return
@@ -259,6 +313,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 // @Param        config    body      model.UpdateTrackConfigInput  true  "Track configuration update payload"
 // @Success      200       {object}  model.TrackConfig
 // @Failure      400       {object}  model.ErrorResponse
+// @Failure      403       {object}  model.ErrorResponse
 // @Failure      404       {object}  model.ErrorResponse
 // @Failure      500       {object}  model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID}/configs/{configID} [put]
@@ -270,6 +325,12 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 		return
 	}
 
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
 	var input model.UpdateTrackConfigInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		h.log.Warn("invalid track config update payload", zap.Error(err))
@@ -277,7 +338,7 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 		return
 	}
 
-	config, err := h.service.UpdateTrackConfig(c.Request.Context(), trackID, configID, input)
+	config, err := h.service.UpdateTrackConfig(c.Request.Context(), userID, isAdminFromContext(c), trackID, configID, input)
 	if err != nil {
 		h.respondTrackError(c, err, "failed to update track config")
 		return
@@ -295,6 +356,7 @@ func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
 // @Param        configID  path     string  true  "Configuration ID"
 // @Success      204       {string} string  ""
 // @Failure      400       {object} model.ErrorResponse
+// @Failure      403       {object} model.ErrorResponse
 // @Failure      404       {object} model.ErrorResponse
 // @Failure      500       {object} model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID}/configs/{configID} [delete]
@@ -306,7 +368,13 @@ func (h *TrackHandler) deleteTrackConfig(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.DeleteTrackConfig(c.Request.Context(), trackID, configID); err != nil {
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	if err := h.service.DeleteTrackConfig(c.Request.Context(), userID, isAdminFromContext(c), trackID, configID); err != nil {
 		h.respondTrackError(c, err, "failed to delete track config")
 		return
 	}
@@ -320,6 +388,8 @@ func (h *TrackHandler) respondTrackError(c *gin.Context, err error, logMsg strin
 	switch {
 	case errors.Is(err, model.ErrBadRequest):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	case errors.Is(err, model.ErrForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	case errors.Is(err, model.ErrConflict):

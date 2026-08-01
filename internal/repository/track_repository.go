@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -18,15 +19,20 @@ import (
 
 // TrackRepository defines data access functions related to tracks and configurations.
 type TrackRepository interface {
-	Create(ctx context.Context, input model.CreateTrackInput) (*model.Track, error)
+	Create(ctx context.Context, userID uuid.UUID, input model.CreateTrackInput) (*model.Track, error)
 	Update(ctx context.Context, id string, input model.UpdateTrackInput) (*model.Track, error)
 	Delete(ctx context.Context, id string) error
-	GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error)
-	ListWithConfigs(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
-	CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
+	GetWithConfigs(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error)
+	ListWithConfigs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
+	CreateConfig(ctx context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
 	FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error)
+	// Owner returns the parent track's owner (nil for an unowned/official row)
+	// and its official flag, so the service can authorize a mutation before
+	// touching Update/Delete/CreateConfig/etc. Returns model.ErrNotFound when
+	// the track doesn't exist or is soft-deleted.
+	Owner(ctx context.Context, trackID string) (ownerID *uuid.UUID, official bool, err error)
 }
 
 // trackRepository is a sqlx-backed TrackRepository implementation.
@@ -51,7 +57,7 @@ const configColumns = `
 	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
 	length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_by, created_at, updated_at`
 
-func (r *trackRepository) Create(ctx context.Context, input model.CreateTrackInput) (*model.Track, error) {
+func (r *trackRepository) Create(ctx context.Context, userID uuid.UUID, input model.CreateTrackInput) (*model.Track, error) {
 	var boundsNorth, boundsEast, boundsSouth, boundsWest, centerLat, centerLng *float64
 	if input.Bounds != nil {
 		boundsNorth = &input.Bounds.North
@@ -73,10 +79,10 @@ func (r *trackRepository) Create(ctx context.Context, input model.CreateTrackInp
 		INSERT INTO tracks (
 			name, length_m, altitude_m, country, official, track_type,
 			bounds_north, bounds_east, bounds_south, bounds_west,
-			center_lat, center_lng, types
+			center_lat, center_lng, types, user_id
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
-			$7, $8, $9, $10, $11, $12, $13
+			$7, $8, $9, $10, $11, $12, $13, $14
 		)
 		RETURNING %s`, trackColumns)
 
@@ -85,7 +91,7 @@ func (r *trackRepository) Create(ctx context.Context, input model.CreateTrackInp
 		ctx, query,
 		input.Name, input.LengthM, input.AltitudeM, input.Country, official, input.TrackType,
 		boundsNorth, boundsEast, boundsSouth, boundsWest,
-		centerLat, centerLng, input.Types,
+		centerLat, centerLng, input.Types, userID,
 	).StructScan(&track); err != nil {
 		r.log.Error("failed to create track", zap.String("name", input.Name), zap.Error(err))
 		return nil, err
@@ -192,11 +198,32 @@ func (r *trackRepository) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model.TrackWithConfigs, error) {
-	trackQuery := fmt.Sprintf(`SELECT %s FROM tracks WHERE id = $1 AND deleted = false`, trackColumns)
+func (r *trackRepository) Owner(ctx context.Context, trackID string) (*uuid.UUID, bool, error) {
+	var row struct {
+		UserID   *uuid.UUID `db:"user_id"`
+		Official bool       `db:"official"`
+	}
+	query := `SELECT user_id, official FROM tracks WHERE id = $1 AND deleted = false`
+	if err := r.db.GetContext(ctx, &row, query, trackID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, false, model.ErrNotFound
+		}
+		r.log.Error("failed to look up track owner", zap.String("track_id", trackID), zap.Error(err))
+		return nil, false, err
+	}
+	return row.UserID, row.Official, nil
+}
+
+func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error) {
+	// A caller must not be able to fetch someone else's track by guessing its
+	// UUID: official tracks are visible to everyone, anything else only to
+	// the user who owns it.
+	trackQuery := fmt.Sprintf(
+		`SELECT %s FROM tracks WHERE id = $1 AND deleted = false AND (official = true OR user_id = $2)`,
+		trackColumns)
 
 	var track model.Track
-	if err := r.db.GetContext(ctx, &track, trackQuery, id); err != nil {
+	if err := r.db.GetContext(ctx, &track, trackQuery, id, callerID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, model.ErrNotFound
 		}
@@ -219,12 +246,16 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, id string) (*model
 	return &model.TrackWithConfigs{Track: track, Configs: configs}, nil
 }
 
-func (r *trackRepository) ListWithConfigs(ctx context.Context, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE deleted = false`, trackColumns))
 
+	// Official tracks are world-visible; anything else only to its owner.
 	args := make([]interface{}, 0)
 	idx := 1
+	sb.WriteString(fmt.Sprintf(" AND (official = true OR user_id = $%d)", idx))
+	args = append(args, callerID)
+	idx++
 
 	if filters.Country != nil && *filters.Country != "" {
 		sb.WriteString(fmt.Sprintf(" AND country = $%d", idx))
@@ -318,14 +349,14 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, filters model.Tra
 	return result, nil
 }
 
-func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
+func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
 	query := fmt.Sprintf(`
 		INSERT INTO track_configs (
 			track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
-			length_m, start_line, split_lines, finish_line, corners, sample_driving_line
+			length_m, start_line, split_lines, finish_line, corners, sample_driving_line, created_by
 		) VALUES (
 			$1, $2, COALESCE($3, false), COALESCE($4, false), false, COALESCE($5, false), COALESCE($6, false), COALESCE($7, false),
-			$8, $9, $10, $11, $12, $13
+			$8, $9, $10, $11, $12, $13, $14
 		)
 		RETURNING %s`, configColumns)
 
@@ -340,6 +371,7 @@ func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, inpu
 		nullableJSON(input.FinishLine),
 		nullableJSON(input.Corners),
 		nullableJSON(input.SampleDrivingLine),
+		createdBy,
 	).StructScan(&config)
 	if err != nil {
 		if pgErr := pgErrCode(err); pgErr != "" {

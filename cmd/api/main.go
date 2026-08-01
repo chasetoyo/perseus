@@ -176,7 +176,7 @@ func main() {
 
 	v1 := router.Group("/api/v1")
 	userHandler.RegisterRoutes(v1, authMiddleware, adminMiddleware)
-	trackHandler.RegisterRoutes(v1, authMiddleware)
+	trackHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 	authHandler.RegisterRoutes(v1)
 	profileHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 	deviceHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)

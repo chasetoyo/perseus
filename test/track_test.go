@@ -32,11 +32,12 @@ const clubConfigUUID = "394244fa-379e-4de7-b64c-63535d3911f1"
 
 func TestListTracks_DefaultPagination(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?limit=5&offset=0", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -49,11 +50,12 @@ func TestListTracks_DefaultPagination(t *testing.T) {
 
 func TestListTracks_SearchByName(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?name=summit&limit=10", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -72,11 +74,12 @@ func TestListTracks_SearchByName(t *testing.T) {
 
 func TestListTracks_FilterByCountry(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?country=United+States&limit=5", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -92,11 +95,12 @@ func TestListTracks_FilterByCountry(t *testing.T) {
 
 func TestListTracks_LimitClamped(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks?limit=9999", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -110,11 +114,12 @@ func TestListTracks_LimitClamped(t *testing.T) {
 
 func TestGetTrack_WithConfigs_Seeded(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/"+summitPointUUID, nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -141,11 +146,12 @@ func TestGetTrack_WithConfigs_Seeded(t *testing.T) {
 
 func TestGetTrack_InvalidUUID(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/not-a-uuid", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -153,11 +159,12 @@ func TestGetTrack_InvalidUUID(t *testing.T) {
 
 func TestGetTrack_NotFound(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks/00000000-0000-0000-0000-000000000001", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -167,14 +174,15 @@ func TestGetTrack_NotFound(t *testing.T) {
 
 func TestCreateTrack_MinimumFields(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	payload := model.CreateTrackInput{Name: "My Test Circuit"}
 	body, _ := json.Marshal(payload)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -194,7 +202,8 @@ func TestCreateTrack_MinimumFields(t *testing.T) {
 
 func TestCreateTrack_WithBoundsAndCenter(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	north, east, south, west := 39.30, -77.90, 39.20, -78.10
 	lat, lng := 39.25, -78.00
@@ -210,7 +219,7 @@ func TestCreateTrack_WithBoundsAndCenter(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -235,7 +244,8 @@ func TestCreateTrack_WithBoundsAndCenter(t *testing.T) {
 
 func TestCreateTrack_NameTooLong(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	longName := make([]byte, 256)
 	for i := range longName {
@@ -246,7 +256,7 @@ func TestCreateTrack_NameTooLong(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -255,7 +265,8 @@ func TestCreateTrack_NameTooLong(t *testing.T) {
 
 func TestCreateTrack_NorthSouthSwapped(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	// south > north is geographically invalid.
 	payload := model.CreateTrackInput{
@@ -268,7 +279,7 @@ func TestCreateTrack_NorthSouthSwapped(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -277,7 +288,8 @@ func TestCreateTrack_NorthSouthSwapped(t *testing.T) {
 
 func TestCreateTrack_InvalidLatitude(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	payload := model.CreateTrackInput{
 		Name: "Out of Range",
@@ -289,7 +301,7 @@ func TestCreateTrack_InvalidLatitude(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -298,7 +310,8 @@ func TestCreateTrack_InvalidLatitude(t *testing.T) {
 
 func TestCreateTrack_InvalidLongitude(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	payload := model.CreateTrackInput{
 		Name: "Out of Range Lng",
@@ -310,7 +323,7 @@ func TestCreateTrack_InvalidLongitude(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -319,7 +332,8 @@ func TestCreateTrack_InvalidLongitude(t *testing.T) {
 
 func TestCreateTrack_NegativeLengthM(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	neg := -100
 	payload := model.CreateTrackInput{Name: "Negative Length", LengthM: &neg}
@@ -327,7 +341,7 @@ func TestCreateTrack_NegativeLengthM(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -338,10 +352,11 @@ func TestCreateTrack_NegativeLengthM(t *testing.T) {
 
 func TestUpdateTrack_Success(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	// Create a track to update.
-	created := createTestTrack(t, env, fbUser.IDToken, "Update Me Circuit")
+	created := createTestTrack(t, env, dbUser.IDToken, "Update Me Circuit")
 
 	newName := "Updated Circuit Name"
 	payload := model.UpdateTrackInput{Name: &newName}
@@ -349,7 +364,7 @@ func TestUpdateTrack_Success(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/tracks/"+created.ID.String(), bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -362,14 +377,15 @@ func TestUpdateTrack_Success(t *testing.T) {
 
 func TestUpdateTrack_EmptyBody(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	created := createTestTrack(t, env, fbUser.IDToken, "Empty Update Circuit")
+	created := createTestTrack(t, env, dbUser.IDToken, "Empty Update Circuit")
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/tracks/"+created.ID.String(),
 		bytes.NewReader([]byte(`{}`)))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -378,7 +394,8 @@ func TestUpdateTrack_EmptyBody(t *testing.T) {
 
 func TestUpdateTrack_NotFound(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	newName := "Ghost"
 	payload := model.UpdateTrackInput{Name: &newName}
@@ -387,7 +404,7 @@ func TestUpdateTrack_NotFound(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/tracks/00000000-0000-0000-0000-000000000001",
 		bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -398,9 +415,10 @@ func TestUpdateTrack_NotFound(t *testing.T) {
 
 func TestDeleteTrack_CascadesConfigs(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "Delete Cascade Circuit")
+	track := createTestTrack(t, env, dbUser.IDToken, "Delete Cascade Circuit")
 
 	// Create a config on the track.
 	configPayload := model.CreateTrackConfigInput{Name: "Layout A"}
@@ -408,7 +426,7 @@ func TestDeleteTrack_CascadesConfigs(t *testing.T) {
 	cfgW := httptest.NewRecorder()
 	cfgReq := httptest.NewRequest(http.MethodPost, "/tracks/"+track.ID.String()+"/configs",
 		bytes.NewReader(cfgBody))
-	cfgReq.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	cfgReq.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	cfgReq.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(cfgW, cfgReq)
 	require.Equal(t, http.StatusCreated, cfgW.Code)
@@ -419,7 +437,7 @@ func TestDeleteTrack_CascadesConfigs(t *testing.T) {
 	// Delete the track.
 	delW := httptest.NewRecorder()
 	delReq := httptest.NewRequest(http.MethodDelete, "/tracks/"+track.ID.String(), nil)
-	delReq.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	delReq.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(delW, delReq)
 	require.Equal(t, http.StatusNoContent, delW.Code)
 
@@ -435,9 +453,10 @@ func TestDeleteTrack_CascadesConfigs(t *testing.T) {
 
 func TestCreateTrackConfig_MinimumFields(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "Config Host Circuit")
+	track := createTestTrack(t, env, dbUser.IDToken, "Config Host Circuit")
 
 	payload := model.CreateTrackConfigInput{Name: "Full Layout"}
 	body, _ := json.Marshal(payload)
@@ -445,7 +464,7 @@ func TestCreateTrackConfig_MinimumFields(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks/"+track.ID.String()+"/configs",
 		bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -459,9 +478,10 @@ func TestCreateTrackConfig_MinimumFields(t *testing.T) {
 
 func TestCreateTrackConfig_DuplicateName(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "Duplicate Config Circuit")
+	track := createTestTrack(t, env, dbUser.IDToken, "Duplicate Config Circuit")
 
 	payload := model.CreateTrackConfigInput{Name: "Layout A"}
 	body, _ := json.Marshal(payload)
@@ -470,7 +490,7 @@ func TestCreateTrackConfig_DuplicateName(t *testing.T) {
 	w1 := httptest.NewRecorder()
 	r1 := httptest.NewRequest(http.MethodPost, "/tracks/"+track.ID.String()+"/configs",
 		bytes.NewReader(body))
-	r1.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	r1.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	r1.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w1, r1)
 	require.Equal(t, http.StatusCreated, w1.Code)
@@ -480,7 +500,7 @@ func TestCreateTrackConfig_DuplicateName(t *testing.T) {
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest(http.MethodPost, "/tracks/"+track.ID.String()+"/configs",
 		bytes.NewReader(body2))
-	r2.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	r2.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	r2.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w2, r2)
 	assert.Equal(t, http.StatusConflict, w2.Code)
@@ -488,9 +508,10 @@ func TestCreateTrackConfig_DuplicateName(t *testing.T) {
 
 func TestCreateTrackConfig_WithStartLine(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "StartLine Circuit")
+	track := createTestTrack(t, env, dbUser.IDToken, "StartLine Circuit")
 
 	startLine := json.RawMessage(`[39.235, -77.969, 39.235, -77.969]`)
 	payload := model.CreateTrackConfigInput{
@@ -502,7 +523,7 @@ func TestCreateTrackConfig_WithStartLine(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks/"+track.ID.String()+"/configs",
 		bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -515,7 +536,8 @@ func TestCreateTrackConfig_WithStartLine(t *testing.T) {
 
 func TestCreateTrackConfig_TrackNotFound(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	payload := model.CreateTrackConfigInput{Name: "Orphan Config"}
 	body, _ := json.Marshal(payload)
@@ -524,7 +546,7 @@ func TestCreateTrackConfig_TrackNotFound(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost,
 		"/tracks/00000000-0000-0000-0000-000000000001/configs",
 		bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -533,10 +555,11 @@ func TestCreateTrackConfig_TrackNotFound(t *testing.T) {
 
 func TestUpdateTrackConfig_Success(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "Config Update Circuit")
-	cfg := createTestConfig(t, env, fbUser.IDToken, track.ID.String(), "Original Name")
+	track := createTestTrack(t, env, dbUser.IDToken, "Config Update Circuit")
+	cfg := createTestConfig(t, env, dbUser.IDToken, track.ID.String(), "Original Name")
 
 	newName := "Revised Name"
 	payload := model.UpdateTrackConfigInput{Name: &newName}
@@ -546,7 +569,7 @@ func TestUpdateTrackConfig_Success(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut,
 		fmt.Sprintf("/tracks/%s/configs/%s", track.ID.String(), cfg.ID.String()),
 		bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 
@@ -559,16 +582,17 @@ func TestUpdateTrackConfig_Success(t *testing.T) {
 
 func TestDeleteTrackConfig_Success(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
-	track := createTestTrack(t, env, fbUser.IDToken, "Config Delete Circuit")
-	cfg := createTestConfig(t, env, fbUser.IDToken, track.ID.String(), "Deletable Layout")
+	track := createTestTrack(t, env, dbUser.IDToken, "Config Delete Circuit")
+	cfg := createTestConfig(t, env, dbUser.IDToken, track.ID.String(), "Deletable Layout")
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodDelete,
 		fmt.Sprintf("/tracks/%s/configs/%s", track.ID.String(), cfg.ID.String()),
 		nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
@@ -581,7 +605,193 @@ func TestDeleteTrackConfig_Success(t *testing.T) {
 	assert.Equal(t, 0, count, "deleted config should not exist in DB")
 }
 
+// ─── Ownership ────────────────────────────────────────────────────────────────
+
+func TestListTracks_ExcludesOtherUsersTracksButIncludesOfficial(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	suffix := fmt.Sprintf("%d", randomInt())
+	mine := createTestTrack(t, env, owner.IDToken, "Owner Scope Circuit "+suffix)
+	_ = createTestTrack(t, env, other.IDToken, "Other Scope Circuit "+suffix)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/tracks?name=Scope+Circuit+"+suffix+"&limit=100", nil)
+	req.Header.Set("Authorization", "Bearer "+owner.IDToken)
+	env.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+
+	var resp model.TrackListResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+
+	found := false
+	for _, tr := range resp.Tracks {
+		if tr.Track.ID == mine.ID {
+			found = true
+		}
+	}
+	assert.True(t, found, "the caller's own track should be listed")
+	assert.Len(t, resp.Tracks, 1, "another user's track must not be listed")
+
+	// Summit Point is an official seeded track — visible regardless of owner.
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/tracks?name=summit&limit=5", nil)
+	req2.Header.Set("Authorization", "Bearer "+owner.IDToken)
+	env.router.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code)
+
+	var resp2 model.TrackListResponse
+	require.NoError(t, json.NewDecoder(w2.Body).Decode(&resp2))
+	assert.NotEmpty(t, resp2.Tracks, "official tracks should be visible to any caller")
+}
+
+func TestGetTrack_OtherUsersTrack_NotFound(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	track := createTestTrack(t, env, owner.IDToken, "Private Get Circuit")
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/tracks/"+track.ID.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+other.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	// Collapsed to 404, never 403 — a caller must not learn a track exists by
+	// guessing its UUID.
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestUpdateTrack_NonOwner_Forbidden(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	track := createTestTrack(t, env, owner.IDToken, "Private Update Circuit")
+
+	newName := "Hijacked Name"
+	payload := model.UpdateTrackInput{Name: &newName}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/tracks/"+track.ID.String(), bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+other.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestDeleteTrack_NonOwner_Forbidden(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	owner := createFirebaseAndDBUser(t, env, adminUser)
+	other := createFirebaseAndDBUser(t, env, adminUser)
+
+	track := createTestTrack(t, env, owner.IDToken, "Private Delete Circuit")
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, "/tracks/"+track.ID.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+other.IDToken)
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestUpdateTrack_Admin_CanMutateOfficialTrack(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	official := createTestOfficialTrack(t, env, "Admin-Editable Official Circuit")
+
+	newName := "Renamed By Admin"
+	payload := model.UpdateTrackInput{Name: &newName}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/tracks/"+official, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+
+	var updated model.Track
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&updated))
+	assert.Equal(t, newName, updated.Name)
+}
+
+func TestUpdateTrack_NonAdmin_CannotMutateOfficialTrack(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+	official := createTestOfficialTrack(t, env, "Non-Admin-Blocked Official Circuit")
+
+	newName := "Should Not Apply"
+	payload := model.UpdateTrackInput{Name: &newName}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/tracks/"+official, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestCreateTrack_NonAdmin_ForcesOfficialFalse(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	official := true
+	payload := model.CreateTrackInput{Name: "Not Really Official Circuit", Official: &official}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+
+	var created model.Track
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+	assert.False(t, created.Official, "a non-admin must not be able to self-declare a track official")
+
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM tracks WHERE id = $1", created.ID)
+	})
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+// createTestOfficialTrack inserts an unowned, official track directly — the
+// shape a seeded circuit takes — and returns its ID. Not reachable through
+// the API since a non-admin caller can never leave a track ownerless.
+func createTestOfficialTrack(t *testing.T, env *testEnv, name string) string {
+	t.Helper()
+
+	var id string
+	err := env.firebaseDB.QueryRowContext(context.Background(), `
+		INSERT INTO tracks (id, name, official, track_type, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, true, 'car', NOW(), NOW())
+		RETURNING id`, name).Scan(&id)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM tracks WHERE id = $1", id)
+	})
+
+	return id
+}
 
 // createTestTrack creates a track and registers a cleanup to delete it.
 func createTestTrack(t *testing.T, env *testEnv, idToken, name string) *model.Track {

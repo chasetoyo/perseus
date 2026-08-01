@@ -1411,6 +1411,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -1483,6 +1487,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -1524,6 +1532,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -1562,6 +1574,10 @@ paths:
             type: string
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/model.ErrorResponse'
         "404":
@@ -1607,6 +1623,10 @@ paths:
             $ref: '#/definitions/model.TrackConfig'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/model.ErrorResponse'
         "404":

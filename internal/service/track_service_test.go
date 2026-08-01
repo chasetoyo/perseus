@@ -1,0 +1,508 @@
+package service_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"perseus/internal/model"
+	"perseus/internal/repository"
+	"perseus/internal/service"
+)
+
+// fakeTrackRepo is a handwritten fake for TrackRepository, mirroring the
+// ownership scoping the real Postgres-backed one enforces: List/Get expose a
+// row only when it is official or owned by the caller, and Owner reports the
+// row's owner (nil for an unowned/official row) so the service can
+// authorize a mutation. A fake laxer than the database lets a service test
+// pass on a request production would reject.
+type fakeTrackRepo struct {
+	tracks  map[uuid.UUID]*model.Track
+	configs map[uuid.UUID]*model.TrackConfig
+}
+
+func newFakeTrackRepo() *fakeTrackRepo {
+	return &fakeTrackRepo{
+		tracks:  make(map[uuid.UUID]*model.Track),
+		configs: make(map[uuid.UUID]*model.TrackConfig),
+	}
+}
+
+func (f *fakeTrackRepo) Create(_ context.Context, userID uuid.UUID, input model.CreateTrackInput) (*model.Track, error) {
+	official := false
+	if input.Official != nil {
+		official = *input.Official
+	}
+	now := time.Now()
+	owner := userID
+	t := &model.Track{
+		ID:        uuid.New(),
+		Name:      input.Name,
+		LengthM:   input.LengthM,
+		AltitudeM: input.AltitudeM,
+		Country:   input.Country,
+		Official:  official,
+		TrackType: input.TrackType,
+		Types:     input.Types,
+		UserID:    &owner,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	f.tracks[t.ID] = t
+	return t, nil
+}
+
+func (f *fakeTrackRepo) Update(_ context.Context, id string, input model.UpdateTrackInput) (*model.Track, error) {
+	tid, err := uuid.Parse(id)
+	if err != nil {
+		return nil, model.ErrNotFound
+	}
+	t, ok := f.tracks[tid]
+	if !ok || t.Deleted {
+		return nil, model.ErrNotFound
+	}
+	if input.Name != nil {
+		t.Name = *input.Name
+	}
+	if input.LengthM != nil {
+		t.LengthM = input.LengthM
+	}
+	if input.AltitudeM != nil {
+		t.AltitudeM = input.AltitudeM
+	}
+	if input.Country != nil {
+		t.Country = input.Country
+	}
+	if input.Official != nil {
+		t.Official = *input.Official
+	}
+	if input.TrackType != nil {
+		t.TrackType = input.TrackType
+	}
+	if input.Types != nil {
+		t.Types = input.Types
+	}
+	t.UpdatedAt = time.Now()
+	return t, nil
+}
+
+func (f *fakeTrackRepo) Delete(_ context.Context, id string) error {
+	tid, err := uuid.Parse(id)
+	if err != nil {
+		return model.ErrNotFound
+	}
+	if _, ok := f.tracks[tid]; !ok {
+		return model.ErrNotFound
+	}
+	delete(f.tracks, tid)
+	return nil
+}
+
+func (f *fakeTrackRepo) GetWithConfigs(_ context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error) {
+	tid, err := uuid.Parse(id)
+	if err != nil {
+		return nil, model.ErrNotFound
+	}
+	t, ok := f.tracks[tid]
+	if !ok || t.Deleted {
+		return nil, model.ErrNotFound
+	}
+	if !t.Official && (t.UserID == nil || *t.UserID != callerID) {
+		return nil, model.ErrNotFound
+	}
+	cfgs := make([]model.TrackConfig, 0)
+	for _, c := range f.configs {
+		if c.TrackID == tid {
+			cfgs = append(cfgs, *c)
+		}
+	}
+	return &model.TrackWithConfigs{Track: *t, Configs: cfgs}, nil
+}
+
+func (f *fakeTrackRepo) ListWithConfigs(_ context.Context, callerID uuid.UUID, _ model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+	out := make([]model.TrackWithConfigs, 0)
+	for _, t := range f.tracks {
+		if t.Deleted {
+			continue
+		}
+		if t.Official || (t.UserID != nil && *t.UserID == callerID) {
+			out = append(out, model.TrackWithConfigs{Track: *t})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeTrackRepo) CreateConfig(_ context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
+	tid, err := uuid.Parse(trackID)
+	if err != nil {
+		return nil, model.ErrNotFound
+	}
+	if _, ok := f.tracks[tid]; !ok {
+		return nil, model.ErrNotFound
+	}
+	now := time.Now()
+	by := createdBy
+	cfg := &model.TrackConfig{
+		ID:        uuid.New(),
+		TrackID:   tid,
+		Name:      input.Name,
+		CreatedBy: &by,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	f.configs[cfg.ID] = cfg
+	return cfg, nil
+}
+
+func (f *fakeTrackRepo) UpdateConfig(_ context.Context, _, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error) {
+	cid, err := uuid.Parse(configID)
+	if err != nil {
+		return nil, model.ErrNotFound
+	}
+	cfg, ok := f.configs[cid]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	if input.Name != nil {
+		cfg.Name = *input.Name
+	}
+	cfg.UpdatedAt = time.Now()
+	return cfg, nil
+}
+
+func (f *fakeTrackRepo) DeleteConfig(_ context.Context, _, configID string) error {
+	cid, err := uuid.Parse(configID)
+	if err != nil {
+		return model.ErrNotFound
+	}
+	if _, ok := f.configs[cid]; !ok {
+		return model.ErrNotFound
+	}
+	delete(f.configs, cid)
+	return nil
+}
+
+func (f *fakeTrackRepo) FindTrackConfigByLocation(_ context.Context, _, _ float64) (*model.TrackConfig, error) {
+	return nil, model.ErrNotFound
+}
+
+func (f *fakeTrackRepo) Owner(_ context.Context, trackID string) (*uuid.UUID, bool, error) {
+	tid, err := uuid.Parse(trackID)
+	if err != nil {
+		return nil, false, model.ErrNotFound
+	}
+	t, ok := f.tracks[tid]
+	if !ok || t.Deleted {
+		return nil, false, model.ErrNotFound
+	}
+	return t.UserID, t.Official, nil
+}
+
+// addOfficialTrack seeds an unowned, official track directly — the shape a
+// seeded circuit takes, and not reachable through Create since a caller can
+// never leave a track ownerless.
+func (f *fakeTrackRepo) addOfficialTrack(name string) *model.Track {
+	now := time.Now()
+	t := &model.Track{ID: uuid.New(), Name: name, Official: true, CreatedAt: now, UpdatedAt: now}
+	f.tracks[t.ID] = t
+	return t
+}
+
+// Confirm fakeTrackRepo satisfies the interface at compile time.
+var _ repository.TrackRepository = (*fakeTrackRepo)(nil)
+
+// ─── CreateTrack ────────────────────────────────────────────────────────────
+
+func TestCreateTrack_SetsOwner(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	callerID := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), callerID, false, model.CreateTrackInput{Name: "My Circuit"})
+
+	require.NoError(t, err)
+	require.NotNil(t, track.UserID)
+	assert.Equal(t, callerID, *track.UserID)
+}
+
+func TestCreateTrack_NonAdminForcesOfficialFalse(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := true
+
+	// Listing sorts official DESC, name ASC — a self-declared "official"
+	// user track would outrank real circuits, so a non-admin's request for
+	// official=true must be silently overridden, not rejected.
+	track, err := svc.CreateTrack(context.Background(), uuid.New(), false,
+		model.CreateTrackInput{Name: "Not Really Official", Official: &official})
+
+	require.NoError(t, err)
+	assert.False(t, track.Official)
+}
+
+func TestCreateTrack_AdminMaySetOfficial(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := true
+
+	track, err := svc.CreateTrack(context.Background(), uuid.New(), true,
+		model.CreateTrackInput{Name: "Admin-Made Circuit", Official: &official})
+
+	require.NoError(t, err)
+	assert.True(t, track.Official)
+}
+
+// ─── ListTracks / GetTrack ──────────────────────────────────────────────────
+
+func TestListTracks_ExcludesOtherUsersTracksButIncludesOfficial(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	mine, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Mine"})
+	require.NoError(t, err)
+	_, err = svc.CreateTrack(context.Background(), uuid.New(), false, model.CreateTrackInput{Name: "Someone Else's"})
+	require.NoError(t, err)
+	official := repo.addOfficialTrack("Real Circuit")
+
+	results, err := svc.ListTracks(context.Background(), owner, model.TrackQueryParams{})
+	require.NoError(t, err)
+
+	ids := make(map[uuid.UUID]bool, len(results))
+	for _, r := range results {
+		ids[r.Track.ID] = true
+	}
+	assert.True(t, ids[mine.ID], "the caller's own track should be listed")
+	assert.True(t, ids[official.ID], "an official track should be listed for everyone")
+	assert.Len(t, results, 2, "another user's track must not be listed")
+}
+
+func TestGetTrack_OtherUsersTrack_NotFound(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Private Circuit"})
+	require.NoError(t, err)
+
+	// Collapsed to 404, never 403 — a caller must not learn a track exists
+	// by guessing its UUID.
+	_, err = svc.GetTrack(context.Background(), uuid.New(), track.ID.String())
+	assert.ErrorIs(t, err, model.ErrNotFound)
+}
+
+func TestGetTrack_OfficialTrack_VisibleToAnyCaller(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := repo.addOfficialTrack("Real Circuit")
+
+	result, err := svc.GetTrack(context.Background(), uuid.New(), official.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, official.ID, result.Track.ID)
+}
+
+// ─── UpdateTrack / DeleteTrack authorization ───────────────────────────────
+
+func TestUpdateTrack_NonOwner_Forbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	newName := "Hijacked Name"
+	_, err = svc.UpdateTrack(context.Background(), uuid.New(), false, track.ID.String(), model.UpdateTrackInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestUpdateTrack_Owner_Succeeds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	newName := "Renamed By Owner"
+	updated, err := svc.UpdateTrack(context.Background(), owner, false, track.ID.String(), model.UpdateTrackInput{Name: &newName})
+	require.NoError(t, err)
+	assert.Equal(t, newName, updated.Name)
+}
+
+func TestUpdateTrack_NonAdminCannotMakeItOfficial(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	official := true
+	updated, err := svc.UpdateTrack(context.Background(), owner, false, track.ID.String(), model.UpdateTrackInput{Official: &official})
+	require.NoError(t, err)
+	assert.False(t, updated.Official, "a non-admin owner must not be able to flip their own track to official")
+}
+
+func TestUpdateTrack_UnownedOfficialTrack_NonAdminForbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := repo.addOfficialTrack("Seeded Circuit")
+
+	newName := "Renamed Seeded Circuit"
+	_, err := svc.UpdateTrack(context.Background(), uuid.New(), false, official.ID.String(), model.UpdateTrackInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestUpdateTrack_Admin_CanMutateOfficialTrack(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := repo.addOfficialTrack("Seeded Circuit")
+
+	newName := "Renamed By Admin"
+	updated, err := svc.UpdateTrack(context.Background(), uuid.New(), true, official.ID.String(), model.UpdateTrackInput{Name: &newName})
+	require.NoError(t, err)
+	assert.Equal(t, newName, updated.Name)
+}
+
+func TestDeleteTrack_NonOwner_Forbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	err = svc.DeleteTrack(context.Background(), uuid.New(), false, track.ID.String())
+	assert.ErrorIs(t, err, model.ErrForbidden)
+	assert.Contains(t, repo.tracks, track.ID, "a rejected delete must not remove the track")
+}
+
+func TestDeleteTrack_Owner_Succeeds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.DeleteTrack(context.Background(), owner, false, track.ID.String()))
+	assert.NotContains(t, repo.tracks, track.ID)
+}
+
+func TestDeleteTrack_NotFound(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+
+	err := svc.DeleteTrack(context.Background(), uuid.New(), false, uuid.New().String())
+	assert.ErrorIs(t, err, model.ErrNotFound)
+}
+
+// ─── Track configs ──────────────────────────────────────────────────────────
+
+func TestCreateTrackConfig_SetsCreatedBy(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+	require.NotNil(t, cfg.CreatedBy)
+	assert.Equal(t, owner, *cfg.CreatedBy)
+}
+
+func TestCreateTrackConfig_NonOwner_Forbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+
+	_, err = svc.CreateTrackConfig(context.Background(), uuid.New(), false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestCreateTrackConfig_OnOfficialTrack_AdminOnly(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := repo.addOfficialTrack("Seeded Circuit")
+
+	_, err := svc.CreateTrackConfig(context.Background(), uuid.New(), false, official.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+
+	cfg, err := svc.CreateTrackConfig(context.Background(), uuid.New(), true, official.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+	assert.Equal(t, official.ID, cfg.TrackID)
+}
+
+func TestUpdateTrackConfig_NonOwner_Forbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+
+	newName := "Hijacked Layout"
+	_, err = svc.UpdateTrackConfig(context.Background(), uuid.New(), false, track.ID.String(), cfg.ID.String(), model.UpdateTrackConfigInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestDeleteTrackConfig_NonOwner_Forbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+
+	err = svc.DeleteTrackConfig(context.Background(), uuid.New(), false, track.ID.String(), cfg.ID.String())
+	assert.ErrorIs(t, err, model.ErrForbidden)
+	assert.Contains(t, repo.configs, cfg.ID, "a rejected delete must not remove the config")
+}
+
+func TestDeleteTrackConfig_Owner_Succeeds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.DeleteTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String()))
+	assert.NotContains(t, repo.configs, cfg.ID)
+}
