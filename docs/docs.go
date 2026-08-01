@@ -125,7 +125,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the authenticated user's account",
+                "description": "Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the authenticated user's account. One device of each type per account.",
                 "consumes": [
                     "application/json"
                 ],
@@ -167,7 +167,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "Conflict",
+                        "description": "\\\"device already paired\\\" when the hardware belongs to some account, \\\"device type already paired\\\" when it is this one's own",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }

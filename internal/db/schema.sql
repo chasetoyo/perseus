@@ -455,6 +455,13 @@ CREATE INDEX idx_devices_user_id ON public.devices USING btree (user_id);
 
 
 --
+-- Name: idx_devices_user_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_devices_user_type ON public.devices USING btree (user_id, device_type);
+
+
+--
 -- Name: idx_laps_session_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -698,4 +705,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260406000002'),
     ('20260418000000'),
     ('20260728000001'),
-    ('20260729000001');
+    ('20260729000001'),
+    ('20260801000001');

@@ -124,6 +124,68 @@ func TestCreateDevice_DuplicateMAC_Returns409(t *testing.T) {
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "device already paired")
+}
+
+// One of each type per account. Different hardware, same type, same user —
+// refused, because a session has no honest way to choose between two adapters
+// and the app used to choose silently.
+func TestCreateDevice_SameTypeTwice_Returns409(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	// createTestDevice pairs a RaceBox Mini.
+	createTestDevice(t, env, dbUser.IDToken, randomMAC())
+
+	payload := model.CreateDeviceInput{
+		DeviceType: model.DeviceTypeRaceBoxMini,
+		DeviceName: "A second RaceBox",
+		MacAddress: randomMAC(),
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/devices", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
+	// Distinct copy from the MAC conflict above: this one the driver can fix
+	// by unpairing what they already have.
+	assert.Contains(t, w.Body.String(), "device type already paired")
+}
+
+// The other half of the rule: one of each is fine, which is the whole point.
+func TestCreateDevice_DifferentTypes_BothSucceed(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	createTestDevice(t, env, dbUser.IDToken, randomMAC())
+
+	payload := model.CreateDeviceInput{
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "My adapter",
+		MacAddress: randomMAC(),
+	}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/devices", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+
+	var created model.Device
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+	t.Cleanup(func() {
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM devices WHERE id = $1", created.ID)
+	})
 }
 
 func TestListDevices_OnlyReturnsCallersDevices(t *testing.T) {

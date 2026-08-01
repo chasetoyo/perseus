@@ -95,6 +95,85 @@ func TestDeviceRepository_MacAddressUniqueAcrossUsers(t *testing.T) {
 		MacAddress: "AA:BB:CC:DD:EE:03",
 	})
 	assert.ErrorIs(t, err, model.ErrConflict)
+	// And specifically *not* the type conflict: the two are different problems
+	// with different fixes, and the app shows different copy for each.
+	assert.NotErrorIs(t, err, model.ErrDeviceTypeConflict)
+}
+
+func TestDeviceRepository_OneDevicePerTypePerUser(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewDeviceRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	_, err := repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "My adapter",
+		MacAddress: "AA:BB:CC:DD:EE:10",
+	})
+	require.NoError(t, err)
+
+	// Different hardware, same type, same account. Refused, because there is
+	// no honest way for a session to pick between two adapters — and the app
+	// used to pick silently.
+	_, err = repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "A second adapter",
+		MacAddress: "AA:BB:CC:DD:EE:11",
+	})
+	assert.ErrorIs(t, err, model.ErrDeviceTypeConflict)
+
+	// One of each is still fine — that is the whole point of the rule.
+	_, err = repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeRaceBoxMini,
+		DeviceName: "My RaceBox",
+		MacAddress: "RACEBOX-9000001",
+	})
+	assert.NoError(t, err)
+
+	// And the rule is per account, not global: another driver may own the same
+	// type of hardware.
+	other := newUser(t, db)
+	_, err = repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     other,
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "Someone else's adapter",
+		MacAddress: "AA:BB:CC:DD:EE:12",
+	})
+	assert.NoError(t, err)
+}
+
+func TestDeviceRepository_UpdateIntoATypeAlreadyHeldIsRefused(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewDeviceRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	_, err := repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "Adapter",
+		MacAddress: "AA:BB:CC:DD:EE:20",
+	})
+	require.NoError(t, err)
+	raceBox, err := repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeRaceBoxMini,
+		DeviceName: "RaceBox",
+		MacAddress: "RACEBOX-9000002",
+	})
+	require.NoError(t, err)
+
+	// Retyping the RaceBox into a VEEPEAK would leave two adapters, so the
+	// update path has to enforce the same rule the insert path does.
+	veepeak := model.DeviceTypeVeepeak
+	_, err = repo.Update(ctx, raceBox.ID, owner, repository.UpdateDeviceParams{
+		DeviceType: &veepeak,
+	})
+	assert.ErrorIs(t, err, model.ErrDeviceTypeConflict)
 }
 
 func TestDeviceRepository_GetAndDeleteScopedToOwner(t *testing.T) {

@@ -57,6 +57,29 @@ func NewDeviceRepository(db *sqlx.DB, log *zap.Logger) DeviceRepository {
 	return &deviceRepository{db: db, log: log}
 }
 
+// Index names, matched by name because that is all Postgres tells us about
+// which uniqueness rule a 23505 broke.
+const (
+	deviceMacIndex      = "idx_devices_mac_address"
+	deviceUserTypeIndex = "idx_devices_user_type"
+)
+
+// deviceConflict says which uniqueness rule a 23505 broke.
+//
+// The two are different problems for the caller. A MAC conflict means the
+// hardware is paired somewhere, possibly to another account, and this user
+// cannot fix it. A user/type conflict means they already have one of these
+// and can unpair it. Reporting both as ErrConflict left the app unable to
+// tell a driver which of those it was.
+func deviceConflict(err error) error {
+	if pgErrConstraint(err) == deviceUserTypeIndex {
+		return model.ErrDeviceTypeConflict
+	}
+	// Falls back to the MAC meaning, which is what every 23505 on this table
+	// meant before the second index existed.
+	return model.ErrConflict
+}
+
 // Create inserts a new device row and returns it.
 func (r *deviceRepository) Create(ctx context.Context, params CreateDeviceParams) (*model.Device, error) {
 	query := fmt.Sprintf(`
@@ -73,9 +96,10 @@ func (r *deviceRepository) Create(ctx context.Context, params CreateDeviceParams
 	).StructScan(&d); err != nil {
 		switch pgErrCode(err) {
 		case "23505":
-			// The MAC address is already paired, on this account or another.
-			r.log.Warn("device conflict", zap.String("user_id", params.UserID.String()))
-			return nil, model.ErrConflict
+			r.log.Warn("device conflict",
+				zap.String("user_id", params.UserID.String()),
+				zap.String("constraint", pgErrConstraint(err)))
+			return nil, deviceConflict(err)
 		case "23514":
 			// Defense in depth: the service validates device_type before this
 			// query runs, so reaching the CHECK constraint means that
@@ -164,7 +188,7 @@ func (r *deviceRepository) Update(ctx context.Context, id, userID uuid.UUID, par
 		}
 		switch pgErrCode(err) {
 		case "23505":
-			return nil, model.ErrConflict
+			return nil, deviceConflict(err)
 		case "23514":
 			return nil, model.ErrBadRequest
 		}

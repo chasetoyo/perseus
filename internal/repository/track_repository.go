@@ -494,6 +494,17 @@ func pgErrCode(err error) string {
 	return ""
 }
 
+// pgErrConstraint returns the index or constraint a Postgres error names, or
+// "" if the error is not one. A table with more than one unique index needs
+// this: the SQLSTATE alone says a uniqueness rule was broken, never which.
+func pgErrConstraint(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.ConstraintName
+	}
+	return ""
+}
+
 // FindTrackConfigByLocation returns the default (non-deleted) TrackConfig for the
 // first track whose bounding box contains the given lat/lng, or ErrNotFound.
 func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error) {

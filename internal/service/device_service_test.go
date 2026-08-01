@@ -14,23 +14,38 @@ import (
 	"perseus/internal/service"
 )
 
-// fakeDeviceRepo is a handwritten fake for DeviceRepository, mirroring the MAC
-// uniqueness and ownership scoping the real Postgres-backed one enforces.
+// fakeDeviceRepo is a handwritten fake for DeviceRepository, mirroring the two
+// uniqueness rules and the ownership scoping the real Postgres-backed one
+// enforces. A fake that is laxer than the database lets a service test pass on
+// a request production would reject.
 type fakeDeviceRepo struct {
-	devices  map[uuid.UUID]*model.Device
-	macIndex map[string]uuid.UUID // mac address -> owning device id
+	devices   map[uuid.UUID]*model.Device
+	macIndex  map[string]uuid.UUID   // mac address -> owning device id
+	typeIndex map[userType]uuid.UUID // (user, type) -> owning device id
+}
+
+// userType keys the one-device-per-type index, mirroring
+// idx_devices_user_type.
+type userType struct {
+	user       uuid.UUID
+	deviceType model.DeviceType
 }
 
 func newFakeDeviceRepo() *fakeDeviceRepo {
 	return &fakeDeviceRepo{
-		devices:  make(map[uuid.UUID]*model.Device),
-		macIndex: make(map[string]uuid.UUID),
+		devices:   make(map[uuid.UUID]*model.Device),
+		macIndex:  make(map[string]uuid.UUID),
+		typeIndex: make(map[userType]uuid.UUID),
 	}
 }
 
 func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDeviceParams) (*model.Device, error) {
 	if _, exists := f.macIndex[params.MacAddress]; exists {
 		return nil, model.ErrConflict
+	}
+	key := userType{user: params.UserID, deviceType: params.DeviceType}
+	if _, exists := f.typeIndex[key]; exists {
+		return nil, model.ErrDeviceTypeConflict
 	}
 	now := time.Now()
 	d := &model.Device{
@@ -44,6 +59,7 @@ func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDevic
 	}
 	f.devices[d.ID] = d
 	f.macIndex[params.MacAddress] = d.ID
+	f.typeIndex[key] = d.ID
 	return d, nil
 }
 
@@ -79,7 +95,13 @@ func (f *fakeDeviceRepo) Update(_ context.Context, id, userID uuid.UUID, params 
 		f.macIndex[d.MacAddress] = id
 	}
 	if params.DeviceType != nil {
+		key := userType{user: d.UserID, deviceType: *params.DeviceType}
+		if owner, exists := f.typeIndex[key]; exists && owner != id {
+			return nil, model.ErrDeviceTypeConflict
+		}
+		delete(f.typeIndex, userType{user: d.UserID, deviceType: d.DeviceType})
 		d.DeviceType = *params.DeviceType
+		f.typeIndex[key] = id
 	}
 	if params.DeviceName != nil {
 		d.DeviceName = *params.DeviceName
