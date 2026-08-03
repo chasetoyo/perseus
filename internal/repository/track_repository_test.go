@@ -1,0 +1,137 @@
+package repository_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"perseus/internal/model"
+	"perseus/internal/repository"
+)
+
+// These exercise the real SQL behind the ownership model: Create persisting
+// user_id, the (official = true OR user_id = $n) scoping predicate on List
+// and Get, and the Owner lookup the service uses to authorize a mutation.
+// A fake repository (see internal/service/track_service_test.go) cannot
+// catch a typo in a column name or a scoping predicate that doesn't fire the
+// way the migration intends.
+//
+// Skipped unless TEST_DATABASE_URL is set — see testDB in
+// telemetry_repository_test.go, shared across this package's tests.
+
+func TestTrackRepository_CreateSetsOwner(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+
+	track, err := repo.Create(ctx, userID, model.CreateTrackInput{Name: "Owner Test Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	require.NotNil(t, track.UserID, "a user-created track must record its owner")
+	assert.Equal(t, userID, *track.UserID)
+	// Nothing in the request asked for official — Create must not default a
+	// user-created track into the seeded circuits' bucket.
+	assert.False(t, track.Official)
+}
+
+func TestTrackRepository_ListScopesToOwnerAndOfficial(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+	other := newUser(t, db)
+
+	mine, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Scope Test Mine"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", mine.ID) })
+
+	theirs, err := repo.Create(ctx, other, model.CreateTrackInput{Name: "Scope Test Theirs"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", theirs.ID) })
+
+	// An official track has no owner (like the seeded circuits) — inserted
+	// directly since CreateTrackInput.Official is service-gated, not repo-gated.
+	var officialID string
+	err = db.QueryRowContext(ctx, `
+		INSERT INTO tracks (id, name, official, track_type, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, true, 'car', NOW(), NOW())
+		RETURNING id`, "Scope Test Official").Scan(&officialID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", officialID) })
+
+	name := "Scope Test"
+	results, err := repo.ListWithConfigs(ctx, owner, model.TrackQueryParams{Name: &name, Limit: 100})
+	require.NoError(t, err)
+
+	ids := make(map[string]bool, len(results))
+	for _, r := range results {
+		ids[r.Track.ID.String()] = true
+	}
+	assert.True(t, ids[mine.ID.String()], "the caller's own track should be listed")
+	assert.True(t, ids[officialID], "an official track should be listed for everyone")
+	assert.False(t, ids[theirs.ID.String()], "another user's track must not be listed")
+}
+
+func TestTrackRepository_GetScopesToOwnerAndOfficial(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+	other := newUser(t, db)
+
+	theirs, err := repo.Create(ctx, other, model.CreateTrackInput{Name: "Get Scope Theirs"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", theirs.ID) })
+
+	// Collapsed to 404, not 403 — a caller must not learn a track exists by
+	// guessing its UUID.
+	_, err = repo.GetWithConfigs(ctx, owner, theirs.ID.String())
+	assert.ErrorIs(t, err, model.ErrNotFound)
+
+	got, err := repo.GetWithConfigs(ctx, other, theirs.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, theirs.ID, got.Track.ID)
+}
+
+func TestTrackRepository_Owner(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Owner Lookup Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	ownerID, official, err := repo.Owner(ctx, track.ID.String())
+	require.NoError(t, err)
+	require.NotNil(t, ownerID)
+	assert.Equal(t, owner, *ownerID)
+	assert.False(t, official)
+
+	_, _, err = repo.Owner(ctx, "00000000-0000-0000-0000-000000000001")
+	assert.ErrorIs(t, err, model.ErrNotFound)
+}
+
+func TestTrackRepository_CreateConfigSetsCreatedBy(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Config Owner Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	cfg, err := repo.CreateConfig(ctx, track.ID.String(), owner, model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", cfg.ID) })
+
+	require.NotNil(t, cfg.CreatedBy)
+	assert.Equal(t, owner, *cfg.CreatedBy)
+}

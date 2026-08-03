@@ -59,6 +59,17 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: backfill_chunks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.backfill_chunks (
+    session_id uuid NOT NULL,
+    chunk_index integer NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: cars; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -74,6 +85,22 @@ CREATE TABLE public.cars (
     horsepower integer,
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- Name: devices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.devices (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    device_type smallint NOT NULL,
+    device_name text NOT NULL,
+    mac_address text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT devices_device_type_check CHECK ((device_type = ANY (ARRAY[1, 2])))
 );
 
 
@@ -160,6 +187,7 @@ CREATE TABLE public.sessions (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone,
+    upload_id text,
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
 
@@ -215,7 +243,11 @@ CREATE TABLE public.track_configs (
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now(),
     created_by uuid,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    geometry_source text DEFAULT 'user'::text NOT NULL,
+    geometry_verified_at timestamp with time zone,
+    geometry_verified_by uuid,
+    CONSTRAINT track_configs_geometry_source_check CHECK ((geometry_source = ANY (ARRAY['seed'::text, 'osm'::text, 'derived'::text, 'user'::text])))
 );
 
 
@@ -277,6 +309,14 @@ ALTER TABLE ONLY public.cars
 
 
 --
+-- Name: devices devices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.devices
+    ADD CONSTRAINT devices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: laps laps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -314,6 +354,14 @@ ALTER TABLE ONLY public.profiles
 
 ALTER TABLE ONLY public.profiles
     ADD CONSTRAINT profiles_username_key UNIQUE (username);
+
+
+--
+-- Name: backfill_chunks backfill_chunks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_pkey PRIMARY KEY (session_id, chunk_index);
 
 
 --
@@ -397,6 +445,27 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: idx_devices_mac_address; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_devices_mac_address ON public.devices USING btree (mac_address);
+
+
+--
+-- Name: idx_devices_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_devices_user_id ON public.devices USING btree (user_id);
+
+
+--
+-- Name: idx_devices_user_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_devices_user_type ON public.devices USING btree (user_id, device_type);
+
+
+--
 -- Name: idx_laps_session_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -408,6 +477,13 @@ CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
 --
 
 CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
+
+
+--
+-- Name: idx_sessions_user_upload_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_sessions_user_upload_id ON public.sessions USING btree (user_id, upload_id) WHERE ((upload_id IS NOT NULL) AND (deleted = false));
 
 
 --
@@ -436,6 +512,13 @@ CREATE INDEX idx_telemetry_session_lap_elapsed ON public.telemetry_samples USING
 --
 
 CREATE INDEX idx_telemetry_session_recorded_at ON public.telemetry_samples USING btree (session_id, recorded_at);
+
+
+--
+-- Name: idx_track_configs_track_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_track_configs_geometry_source ON public.track_configs USING btree (geometry_source) WHERE (deleted = false);
 
 
 --
@@ -514,6 +597,14 @@ CREATE INDEX idx_users_firebase_auth_id ON public.users USING btree (firebase_au
 
 ALTER TABLE ONLY public.cars
     ADD CONSTRAINT cars_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: devices devices_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.devices
+    ADD CONSTRAINT devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
@@ -597,6 +688,14 @@ ALTER TABLE ONLY public.tracks
 
 
 --
+-- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -615,4 +714,10 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260404000001'),
     ('20260406000001'),
     ('20260406000002'),
-    ('20260418000000');
+    ('20260418000000'),
+    ('20260728000001'),
+    ('20260729000001'),
+    ('20260801000001'),
+    ('20260802000001'),
+    ('20260802000002'),
+    ('20260802000003');

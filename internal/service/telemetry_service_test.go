@@ -21,9 +21,10 @@ type fakeTelemetryRepo struct {
 	sessions        map[uuid.UUID]*model.Session
 	laps            map[string]*model.Lap // key: sessionID + ":" + lapNumber
 	samples         []model.TelemetrySample
-	overlapSess     *model.Session // returned by FindOverlappingSession
-	upsertedSummary *model.SessionSummary  // captured by UpsertSummary
+	overlapSess     *model.Session        // returned by FindOverlappingSession
+	upsertedSummary *model.SessionSummary // captured by UpsertSummary
 	summaries       map[uuid.UUID]*model.SessionSummary
+	chunks          map[string]bool // key: sessionID + ":" + chunkIndex
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -31,6 +32,7 @@ func newFakeRepo() *fakeTelemetryRepo {
 		sessions:  make(map[uuid.UUID]*model.Session),
 		laps:      make(map[string]*model.Lap),
 		summaries: make(map[uuid.UUID]*model.SessionSummary),
+		chunks:    make(map[string]bool),
 	}
 }
 
@@ -78,6 +80,37 @@ func (f *fakeTelemetryRepo) FindOverlappingSession(_ context.Context, _ uuid.UUI
 func (f *fakeTelemetryRepo) ListExpiredActiveSessions(_ context.Context, _ time.Time) ([]model.Session, error) {
 	return nil, nil
 }
+func (f *fakeTelemetryRepo) FindSessionByUploadID(_ context.Context, userID uuid.UUID, uploadID string) (*model.Session, error) {
+	for _, s := range f.sessions {
+		if s.UserID == userID && s.UploadID != nil && *s.UploadID == uploadID {
+			return s, nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+	s := &model.Session{
+		ID:            uuid.New(),
+		UserID:        userID,
+		TrackConfigID: trackConfigID,
+		Status:        model.SessionStatusHistorical,
+		StartedAt:     startedAt,
+		UploadID:      uploadID,
+	}
+	f.sessions[s.ID] = s
+	return s, nil
+}
+
+// ClaimBackfillChunk mirrors the real INSERT ... ON CONFLICT DO NOTHING: the
+// first caller for a given (session, chunk) claims it, everyone after does not.
+func (f *fakeTelemetryRepo) ClaimBackfillChunk(_ context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error) {
+	key := fmt.Sprintf("%s:%d", sessionID, chunkIndex)
+	if f.chunks[key] {
+		return false, nil
+	}
+	f.chunks[key] = true
+	return true, nil
+}
 func (f *fakeTelemetryRepo) CreateLap(_ context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error) {
 	l := &model.Lap{ID: uuid.New(), SessionID: sessionID, LapNumber: lapNumber, StartedAt: startedAt}
 	f.laps[lapKey(sessionID, lapNumber)] = l
@@ -101,6 +134,45 @@ func (f *fakeTelemetryRepo) CloseLap(_ context.Context, lapID uuid.UUID, endedAt
 	}
 	return nil
 }
+func (f *fakeTelemetryRepo) SetLapBounds(_ context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error {
+	for _, l := range f.laps {
+		if l.ID == lapID {
+			start, end := startedAt, endedAt
+			l.StartedAt = start
+			l.EndedAt = &end
+			durMS := int(end.Sub(start).Milliseconds())
+			l.DurationMS = &durMS
+			return nil
+		}
+	}
+	return nil
+}
+
+// LapBoundsBySessionID mirrors the real GROUP BY: bounds come from the stored
+// samples, so a lap whose samples arrived across two chunks reports the span of
+// both rather than of whichever request finished last.
+func (f *fakeTelemetryRepo) LapBoundsBySessionID(_ context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error) {
+	bounds := map[int]model.LapBounds{}
+	for _, s := range f.samples {
+		if s.SessionID != sessionID || s.LapNumber == nil {
+			continue
+		}
+		b, seen := bounds[*s.LapNumber]
+		if !seen {
+			bounds[*s.LapNumber] = model.LapBounds{StartedAt: s.RecordedAt, EndedAt: s.RecordedAt}
+			continue
+		}
+		if s.RecordedAt.Before(b.StartedAt) {
+			b.StartedAt = s.RecordedAt
+		}
+		if s.RecordedAt.After(b.EndedAt) {
+			b.EndedAt = s.RecordedAt
+		}
+		bounds[*s.LapNumber] = b
+	}
+	return bounds, nil
+}
+
 func (f *fakeTelemetryRepo) ListLapsBySessionID(_ context.Context, sessionID uuid.UUID) ([]model.Lap, error) {
 	var out []model.Lap
 	for _, l := range f.laps {
@@ -296,7 +368,10 @@ func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	t.Fatal("lap 1 not found")
 }
 
-func TestBackfill_ComputesSummaryWhenComputerProvided(t *testing.T) {
+// Backfill dispatches the summary rather than computing it inline. Scoring
+// reads back every sample just inserted, and holding the request open for that
+// is what forced a five-minute client timeout on large uploads.
+func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
 	computer := &fakeComputer{repo: repo}
@@ -311,9 +386,11 @@ func TestBackfill_ComputesSummaryWhenComputerProvided(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// A summary should have been upserted synchronously.
+	assert.Equal(t, []uuid.UUID{sess.ID}, computer.dispatched,
+		"the summary should be dispatched for background computation")
 	_, err = repo.GetSummaryBySessionID(context.Background(), sess.ID)
-	assert.NoError(t, err, "summary should be available immediately after backfill")
+	assert.ErrorIs(t, err, model.ErrNotFound,
+		"the request must not wait on scoring before returning")
 }
 
 func TestBackfill_NoSummaryComputedWhenComputerNil(t *testing.T) {
@@ -443,7 +520,8 @@ func TestComputeSummary_NilComputer_ReturnsNotImplemented(t *testing.T) {
 }
 
 type fakeComputer struct {
-	repo *fakeTelemetryRepo
+	repo       *fakeTelemetryRepo
+	dispatched []uuid.UUID
 }
 
 func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
@@ -452,7 +530,10 @@ func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error 
 	return fc.repo.UpsertSummary(ctx, s)
 }
 
-func (fc *fakeComputer) DispatchIfAbsent(_ context.Context, _ uuid.UUID) error {
+// DispatchIfAbsent records the request without computing, standing in for the
+// real one's redis lock and background goroutine.
+func (fc *fakeComputer) DispatchIfAbsent(_ context.Context, sessionID uuid.UUID) error {
+	fc.dispatched = append(fc.dispatched, sessionID)
 	return nil
 }
 
@@ -467,4 +548,164 @@ func TestComputeSummary_WithComputer_ReturnsSummary(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, sessionID, result.SessionID)
+}
+
+// ── Backfill: idempotency and chunking ───────────────────────────────────────
+
+// sampleAt builds a sample for a lap at a specific instant, so a test can state
+// exactly which timestamps a lap should be derived from.
+func sampleAt(lapNumber int, recordedAt time.Time) model.IngestSampleInput {
+	return model.IngestSampleInput{
+		ElapsedS:   1.0,
+		LapNumber:  lapNumber,
+		RecordedAt: recordedAt,
+	}
+}
+
+func TestIngestSamples_LapStartsAtEarliestSampleNotArrayOrder(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	sessionID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+
+	// Deliberately out of order: the earliest sample is last in the array.
+	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{
+		sampleAt(1, base.Add(30*time.Second)),
+		sampleAt(1, base.Add(10*time.Second)),
+		sampleAt(1, base),
+	})
+	require.NoError(t, err)
+
+	lap, err := repo.GetLapBySessionAndNumber(context.Background(), sessionID, 1)
+	require.NoError(t, err)
+	assert.True(t, lap.StartedAt.Equal(base),
+		"lap should start at the earliest recorded_at, got %s", lap.StartedAt)
+}
+
+func TestBackfill_SameUploadIDReturnsTheOriginalSession(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	userID := uuid.New()
+	now := time.Now()
+	uploadID := "recording-abc"
+
+	input := model.BackfillSessionInput{
+		UploadID:  &uploadID,
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	}
+
+	first, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+
+	// The retry a client makes when it cannot tell whether the original landed.
+	second, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+
+	assert.Equal(t, first.ID, second.ID, "a retried upload must not create a second session")
+	assert.Len(t, repo.sessions, 1)
+	assert.Len(t, repo.samples, 1, "the retried chunk's samples must not be inserted twice")
+}
+
+func TestBackfill_WithoutUploadIDKeepsOverlapBehaviour(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	userID := uuid.New()
+	now := time.Now()
+
+	input := model.BackfillSessionInput{
+		StartedAt: now.Add(-10 * time.Minute),
+		EndedAt:   now,
+		Samples:   []model.IngestSampleInput{sampleInput(1)},
+	}
+
+	first, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+	second, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+
+	// Unchanged, and the reason upload ids exist: with no key to match on, the
+	// overlap check cannot see historical sessions, so this really is two.
+	assert.NotEqual(t, first.ID, second.ID)
+	assert.Len(t, repo.sessions, 2)
+}
+
+func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	computer := &fakeComputer{repo: repo}
+	svc := service.NewTelemetryService(repo, computer, nil)
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+	uploadID := "recording-chunked"
+
+	chunk := func(index int, final bool, samples ...model.IngestSampleInput) model.BackfillSessionInput {
+		return model.BackfillSessionInput{
+			UploadID:   &uploadID,
+			ChunkIndex: &index,
+			Final:      &final,
+			StartedAt:  base,
+			EndedAt:    base.Add(2 * time.Minute),
+			Samples:    samples,
+		}
+	}
+
+	// Lap 1 spans the boundary: half its samples in each chunk.
+	first, err := svc.Backfill(context.Background(), userID, chunk(0, false,
+		sampleAt(1, base), sampleAt(1, base.Add(20*time.Second))))
+	require.NoError(t, err)
+
+	require.Empty(t, computer.dispatched, "a non-final chunk must not trigger scoring")
+	for _, l := range repo.laps {
+		assert.Nil(t, l.EndedAt, "laps stay open until the upload completes")
+	}
+
+	second, err := svc.Backfill(context.Background(), userID, chunk(1, true,
+		sampleAt(1, base.Add(40*time.Second)), sampleAt(2, base.Add(60*time.Second))))
+	require.NoError(t, err)
+
+	assert.Equal(t, first.ID, second.ID, "every chunk belongs to one session")
+	assert.Len(t, repo.sessions, 1)
+	assert.Equal(t, []uuid.UUID{first.ID}, computer.dispatched)
+
+	// The whole point of deriving bounds from stored samples: lap 1 ran from
+	// the first chunk's earliest sample to the second chunk's latest, so its
+	// duration must span the boundary rather than stop at it.
+	lap1, err := repo.GetLapBySessionAndNumber(context.Background(), first.ID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, lap1.EndedAt)
+	require.NotNil(t, lap1.DurationMS)
+	assert.True(t, lap1.StartedAt.Equal(base))
+	assert.True(t, lap1.EndedAt.Equal(base.Add(40*time.Second)))
+	assert.Equal(t, 40_000, *lap1.DurationMS)
+}
+
+func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(repo, nil, nil)
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+	uploadID := "recording-replay"
+	index, notFinal := 0, false
+
+	input := model.BackfillSessionInput{
+		UploadID:   &uploadID,
+		ChunkIndex: &index,
+		Final:      &notFinal,
+		StartedAt:  base,
+		EndedAt:    base.Add(time.Minute),
+		Samples:    []model.IngestSampleInput{sampleAt(1, base), sampleAt(1, base.Add(time.Second))},
+	}
+
+	_, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+	_, err = svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+
+	assert.Len(t, repo.samples, 2, "a replayed chunk must be a no-op, not a second insert")
 }

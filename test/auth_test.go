@@ -98,9 +98,14 @@ func setupTestEnv(t *testing.T) *testEnv {
 	profileService := service.NewProfileService(profileRepo, log)
 	profileHandler := handler.NewProfileHandler(profileService, log)
 
+	deviceRepo := repository.NewDeviceRepository(database, log)
+	deviceService := service.NewDeviceService(deviceRepo, log)
+	deviceHandler := handler.NewDeviceHandler(deviceService, log)
+
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware, adminMiddleware)
-	trackHandler.RegisterRoutes(router.Group(""), authMiddleware)
+	trackHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 	profileHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+	deviceHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
 	summaryComputer := service.NewSummaryComputer(telemetryRepo, redisClient, log)
@@ -509,11 +514,12 @@ func TestListTracks_RequiresAuth(t *testing.T) {
 
 func TestListTracks_WithAuth(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/tracks", nil)
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -535,7 +541,8 @@ func TestCreateTrack_RequiresAuth(t *testing.T) {
 
 func TestCreateTrack_WithValidAuth(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
 
 	trackName := fmt.Sprintf("Test Track %d", randomInt())
 	payload := model.CreateTrackInput{Name: trackName}
@@ -543,7 +550,7 @@ func TestCreateTrack_WithValidAuth(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/tracks", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
 	req.Header.Set("Content-Type", "application/json")
 	env.router.ServeHTTP(w, req)
 

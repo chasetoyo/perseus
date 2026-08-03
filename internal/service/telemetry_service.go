@@ -43,6 +43,12 @@ func NewTelemetryService(repo repository.TelemetryRepository, computer SummaryCo
 }
 
 func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
+	// A lap starts when its earliest sample was recorded, not when its first
+	// sample happens to appear in the payload. Those coincide only for a
+	// caller that already sorted the array, and an unsorted one used to
+	// produce silently wrong lap durations with no error anywhere.
+	lapStarts := earliestPerLap(samples)
+
 	// Ensure a Lap row exists for every distinct lap_number in the batch.
 	lapCache := map[int]*model.Lap{}
 	for _, sample := range samples {
@@ -54,7 +60,7 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 			if !errors.Is(err, model.ErrNotFound) {
 				return fmt.Errorf("get lap %d: %w", sample.LapNumber, err)
 			}
-			lap, err = s.repo.CreateLap(ctx, sessionID, sample.LapNumber, sample.RecordedAt)
+			lap, err = s.repo.CreateLap(ctx, sessionID, sample.LapNumber, lapStarts[sample.LapNumber])
 			if err != nil {
 				return fmt.Errorf("create lap %d: %w", sample.LapNumber, err)
 			}
@@ -114,71 +120,149 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 		return nil, fmt.Errorf("samples must not be empty: %w", model.ErrBadRequest)
 	}
 
+	sess, err := s.resolveBackfillSession(ctx, userID, input)
+	if err != nil {
+		return nil, err
+	}
+
+	// Insert this chunk's samples exactly once. A retry after a timeout — the
+	// one failure where the client cannot tell whether the request landed —
+	// loses the race for the chunk row and skips straight to finalizing.
+	claimed, err := s.repo.ClaimBackfillChunk(ctx, sess.ID, input.Chunk())
+	if err != nil {
+		return nil, fmt.Errorf("claim backfill chunk: %w", err)
+	}
+	if claimed {
+		if err := s.IngestSamples(ctx, sess.ID, input.Samples); err != nil {
+			return nil, fmt.Errorf("ingest backfill samples: %w", err)
+		}
+	} else {
+		s.log.Info("backfill: chunk already ingested, skipping",
+			zap.String("session_id", sess.ID.String()),
+			zap.Int("chunk_index", input.Chunk()))
+	}
+
+	if !input.IsFinal() {
+		return sess, nil
+	}
+	if err := s.finalizeBackfill(ctx, sess, input.EndedAt); err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+// resolveBackfillSession finds the session this upload belongs to, creating it
+// on first sight.
+//
+// With an upload id the answer is exact, which is the whole point: the overlap
+// check below cannot see historical sessions, so before upload ids a retried
+// POST was indistinguishable from a second drive. Without one, the original
+// overlap behaviour still applies so an older client keeps working.
+func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uuid.UUID, input model.BackfillSessionInput) (*model.Session, error) {
+	if input.UploadID != nil && *input.UploadID != "" {
+		sess, err := s.repo.FindSessionByUploadID(ctx, userID, *input.UploadID)
+		if err != nil && !errors.Is(err, model.ErrNotFound) {
+			return nil, fmt.Errorf("find session by upload id: %w", err)
+		}
+		if sess != nil {
+			return sess, nil
+		}
+		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, input.StartedAt, input.UploadID)
+		if err != nil {
+			return nil, fmt.Errorf("create session: %w", err)
+		}
+		return sess, nil
+	}
+
 	sess, err := s.repo.FindOverlappingSession(ctx, userID, input.StartedAt, input.EndedAt)
 	if err != nil && !errors.Is(err, model.ErrNotFound) {
 		return nil, fmt.Errorf("find overlapping session: %w", err)
 	}
+	if sess != nil {
+		return sess, nil
+	}
+	sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, input.StartedAt, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+	return sess, nil
+}
 
-	if sess == nil {
-		sess, err = s.repo.CreateSession(ctx, userID, input.TrackConfigID, model.SessionStatusHistorical, input.StartedAt)
-		if err != nil {
-			return nil, fmt.Errorf("create session: %w", err)
-		}
-		endedAt := input.EndedAt
+// finalizeBackfill closes the session and its laps once the last chunk lands,
+// then hands the summary off to be computed in the background.
+func (s *telemetryService) finalizeBackfill(ctx context.Context, sess *model.Session, endedAt time.Time) error {
+	if sess.EndedAt == nil {
 		if err := s.repo.UpdateSession(ctx, sess.ID, model.SessionStatusHistorical, &endedAt); err != nil {
-			return nil, fmt.Errorf("set session ended_at: %w", err)
+			return fmt.Errorf("set session ended_at: %w", err)
 		}
 		sess.EndedAt = &endedAt
 	}
 
-	if err := s.IngestSamples(ctx, sess.ID, input.Samples); err != nil {
-		return nil, fmt.Errorf("ingest backfill samples: %w", err)
+	if err := s.closeBackfilledLaps(ctx, sess); err != nil {
+		return fmt.Errorf("close backfill laps: %w", err)
 	}
 
-	// Close all laps using the last recorded sample time per lap, so that
-	// EndedAt and DurationMS are populated without depending on the sweeper.
-	if err := s.closeBackfilledLaps(ctx, sess.ID, input.Samples); err != nil {
-		return nil, fmt.Errorf("close backfill laps: %w", err)
-	}
-
-	// Compute the summary synchronously so it is immediately available.
+	// Dispatch rather than compute. Scoring a session means reading back every
+	// sample just inserted, and holding the request open for it is what made a
+	// large upload need a five-minute client timeout. DispatchIfAbsent takes a
+	// redis lock and computes in the background, exactly as a live session
+	// does when the sweeper closes it — and a client that polls before it
+	// finishes simply sees a session with no summary yet, which every client
+	// already handles.
 	if s.computer != nil {
-		if err := s.computer.Compute(ctx, sess.ID); err != nil {
-			s.log.Error("backfill: compute summary failed",
+		if err := s.computer.DispatchIfAbsent(ctx, sess.ID); err != nil {
+			s.log.Error("backfill: dispatch summary failed",
 				zap.String("session_id", sess.ID.String()), zap.Error(err))
 			// Non-fatal: the session and its samples are persisted successfully.
 		}
 	}
-
-	return sess, nil
+	return nil
 }
 
-// closeBackfilledLaps determines the last recorded_at timestamp per lap from
-// the backfilled samples and calls CloseLap for each open lap. This populates
-// ended_at and duration_ms so the summary computer has complete lap data.
-func (s *telemetryService) closeBackfilledLaps(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
-	// Find max RecordedAt per lap number.
-	lapEndTimes := make(map[int]time.Time)
+// earliestPerLap returns the minimum RecordedAt for each lap_number present.
+func earliestPerLap(samples []model.IngestSampleInput) map[int]time.Time {
+	starts := make(map[int]time.Time, 4)
 	for _, sample := range samples {
-		if t, ok := lapEndTimes[sample.LapNumber]; !ok || sample.RecordedAt.After(t) {
-			lapEndTimes[sample.LapNumber] = sample.RecordedAt
+		if t, ok := starts[sample.LapNumber]; !ok || sample.RecordedAt.Before(t) {
+			starts[sample.LapNumber] = sample.RecordedAt
 		}
 	}
+	return starts
+}
 
-	laps, err := s.repo.ListLapsBySessionID(ctx, sessionID)
+// closeBackfilledLaps writes each lap's true bounds so ended_at and duration_ms
+// are populated without waiting on the sweeper.
+//
+// The timestamps come from the samples already stored, not from the request
+// body: a lap spanning a chunk boundary has half its samples in an earlier
+// request, and asking the database is the only way to see both halves. It also
+// makes the result independent of the order samples arrived in.
+func (s *telemetryService) closeBackfilledLaps(ctx context.Context, sess *model.Session) error {
+	bounds, err := s.repo.LapBoundsBySessionID(ctx, sess.ID)
+	if err != nil {
+		return fmt.Errorf("lap bounds: %w", err)
+	}
+	laps, err := s.repo.ListLapsBySessionID(ctx, sess.ID)
 	if err != nil {
 		return fmt.Errorf("list laps: %w", err)
 	}
+
+	// An upload id means this session exists only because of this upload, so
+	// its laps are ours to rewrite. Without one we may have appended into a
+	// session recorded live, where an already-closed lap was timed by the
+	// session manager and must not be second-guessed here.
+	ownsSession := sess.UploadID != nil
+
 	for _, lap := range laps {
-		if lap.EndedAt != nil {
-			continue // already closed
-		}
-		endedAt, ok := lapEndTimes[lap.LapNumber]
+		b, ok := bounds[lap.LapNumber]
 		if !ok {
 			continue
 		}
-		if err := s.repo.CloseLap(ctx, lap.ID, endedAt); err != nil {
-			return fmt.Errorf("close lap %d: %w", lap.LapNumber, err)
+		if lap.EndedAt != nil && !ownsSession {
+			continue
+		}
+		if err := s.repo.SetLapBounds(ctx, lap.ID, b.StartedAt, b.EndedAt); err != nil {
+			return fmt.Errorf("set bounds for lap %d: %w", lap.LapNumber, err)
 		}
 	}
 	return nil

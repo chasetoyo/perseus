@@ -19,6 +19,15 @@ var (
 	ErrNotImplemented = errors.New("not implemented")
 	ErrForbidden      = errors.New("forbidden")
 	ErrDeleted        = errors.New("resource deleted")
+
+	// ErrDeviceTypeConflict is the account already holding a device of this
+	// type, as opposed to ErrConflict, which for devices means the hardware
+	// itself is paired somewhere — possibly to someone else.
+	//
+	// Two different problems with two different fixes: one is solved by
+	// unpairing your own device, the other cannot be solved by this user at
+	// all. Collapsing them into one 409 leaves the app unable to say which.
+	ErrDeviceTypeConflict = errors.New("device type already paired")
 )
 
 // ErrorResponse represents a standard error payload.
@@ -137,6 +146,70 @@ type UpdateProfilePhotoInput struct {
 	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url"`
 }
 
+// ── Devices ───────────────────────────────────────────────────────────────────
+
+// DeviceType identifies a supported piece of hardware a user can pair.
+//
+// Int-coded starting from 1, not a native Postgres ENUM: an ENUM only gives
+// ordered labels, and the client needs stable integers to send over the wire.
+// The valid set is enforced again by a CHECK constraint on the devices table —
+// this is the client-side half of that same contract.
+type DeviceType int16
+
+const (
+	DeviceTypeRaceBoxMini DeviceType = 1
+	DeviceTypeVeepeak     DeviceType = 2
+)
+
+// IsValid reports whether t is one of the supported device types.
+func (t DeviceType) IsValid() bool {
+	switch t {
+	case DeviceTypeRaceBoxMini, DeviceTypeVeepeak:
+		return true
+	default:
+		return false
+	}
+}
+
+// Device represents the devices table: hardware a user has paired with the app.
+//
+// MacAddress is the stable identifier the client could observe for the
+// hardware, and is globally unique because it names a physical device rather
+// than a per-user label. It holds a real MAC where the client can obtain one,
+// which is not everywhere: iOS does not expose a peripheral's MAC, so it may
+// instead hold a device-published serial or a CoreBluetooth UUID. See
+// normalizeMacAddress in internal/service/device_service.go for the full
+// resolution order.
+type Device struct {
+	ID         uuid.UUID  `db:"id"          json:"id"`
+	UserID     uuid.UUID  `db:"user_id"     json:"user_id"`
+	DeviceType DeviceType `db:"device_type" json:"device_type"`
+	DeviceName string     `db:"device_name" json:"device_name"`
+	MacAddress string     `db:"mac_address" json:"mac_address"`
+	CreatedAt  time.Time  `db:"created_at"  json:"created_at"`
+	UpdatedAt  time.Time  `db:"updated_at"  json:"updated_at"`
+}
+
+// CreateDeviceInput is the REST payload for pairing a new device.
+//
+// DeviceType has binding:"required" safely: unlike a field such as
+// elapsed_s where zero is a legitimate value, no device type is ever 0, so
+// rejecting an absent/zero value here is correct rather than the Go
+// zero-value-as-absent trap.
+type CreateDeviceInput struct {
+	DeviceType DeviceType `json:"device_type" binding:"required"`
+	DeviceName string     `json:"device_name" binding:"required,max=100"`
+	MacAddress string     `json:"mac_address" binding:"required"`
+}
+
+// UpdateDeviceInput is a partial update. Every field optional; only the ones
+// present are changed. Not called by the app itself — see device_handler.go.
+type UpdateDeviceInput struct {
+	DeviceType *DeviceType `json:"device_type"`
+	DeviceName *string     `json:"device_name" binding:"omitempty,max=100"`
+	MacAddress *string     `json:"mac_address"`
+}
+
 // Track represents the tracks table.
 // BoundsNorth/East/South/West and CenterLat/Lng are scanned from DB columns.
 // Bounds and Center are derived fields populated after scanning.
@@ -197,10 +270,26 @@ type TrackConfig struct {
 	FinishLine            *json.RawMessage `db:"finish_line" json:"finish_line,omitempty" swaggertype:"object"`
 	Corners               *json.RawMessage `db:"corners" json:"corners,omitempty" swaggertype:"object"`
 	SampleDrivingLine     *json.RawMessage `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
-	CreatedBy             *uuid.UUID       `db:"created_by" json:"created_by,omitempty"`
-	CreatedAt             time.Time        `db:"created_at" json:"created_at"`
-	UpdatedAt             time.Time        `db:"updated_at" json:"updated_at"`
+
+	// GeometrySource is where the geometry came from: seed, osm, derived or
+	// user. Server-assigned — a client cannot claim its submission is curated
+	// data, which is the whole point of recording it.
+	GeometrySource     string     `db:"geometry_source" json:"geometry_source"`
+	GeometryVerifiedAt *time.Time `db:"geometry_verified_at" json:"geometry_verified_at,omitempty"`
+	GeometryVerifiedBy *uuid.UUID `db:"geometry_verified_by" json:"geometry_verified_by,omitempty"`
+
+	CreatedBy *uuid.UUID `db:"created_by" json:"created_by,omitempty"`
+	CreatedAt time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at" json:"updated_at"`
 }
+
+// Geometry provenance values for TrackConfig.GeometrySource.
+const (
+	GeometrySourceSeed    = "seed"
+	GeometrySourceOSM     = "osm"
+	GeometrySourceDerived = "derived"
+	GeometrySourceUser    = "user"
+)
 
 // TrackWithConfigs is an aggregate of a track and its configurations.
 type TrackWithConfigs struct {
@@ -355,10 +444,17 @@ type Session struct {
 	Status        SessionStatus `db:"status"          json:"status"`
 	StartedAt     time.Time     `db:"started_at"      json:"started_at"`
 	EndedAt       *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	UploadID      *string       `db:"upload_id"       json:"upload_id,omitempty"`
 	CreatedAt     time.Time     `db:"created_at"      json:"created_at"`
 	UpdatedAt     time.Time     `db:"updated_at"      json:"updated_at"`
 	Deleted       bool          `db:"deleted"         json:"deleted"`
 	DeletedAt     *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+}
+
+// LapBounds is the first and last sample timestamp recorded for one lap.
+type LapBounds struct {
+	StartedAt time.Time
+	EndedAt   time.Time
 }
 
 // Lap represents one lap within a session.
@@ -416,8 +512,13 @@ type SessionSummary struct {
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────
 
 // IngestSampleInput is one telemetry row from the device (MQTT or REST backfill).
+//
+// ElapsedS deliberately carries no binding:"required" tag. Go's validator
+// treats the zero value of any type as absent, so a session's first sample —
+// genuinely zero seconds in — would fail validation and reject the whole
+// request with an opaque 400 naming neither the field nor the sample.
 type IngestSampleInput struct {
-	ElapsedS   float64            `json:"elapsed_s"   binding:"required"`
+	ElapsedS   float64            `json:"elapsed_s"`
 	LapNumber  int                `json:"lap_number"`
 	GPSUpdate  bool               `json:"gps_update"`
 	GPSDelayS  float64            `json:"gps_delay_s"`
@@ -436,11 +537,46 @@ type IngestSampleInput struct {
 }
 
 // BackfillSessionInput is the REST payload for uploading a completed offline session.
+//
+// The upload may arrive as one request or several. All three of the fields
+// below are optional, and omitting them all gives the original single-request
+// behaviour, so an older client keeps working unchanged.
 type BackfillSessionInput struct {
-	TrackConfigID *uuid.UUID          `json:"track_config_id"`
-	StartedAt     time.Time           `json:"started_at" binding:"required"`
-	EndedAt       time.Time           `json:"ended_at"   binding:"required"`
-	Samples       []IngestSampleInput `json:"samples"    binding:"required,min=1"`
+	TrackConfigID *uuid.UUID `json:"track_config_id"`
+	StartedAt     time.Time  `json:"started_at" binding:"required"`
+	EndedAt       time.Time  `json:"ended_at"   binding:"required"`
+
+	// UploadID identifies one recorded session across retries and chunks. Supply
+	// it and a repeated request returns the session already created rather than
+	// creating a second one; omit it and the server falls back to matching on
+	// overlapping time ranges, which cannot see historical sessions.
+	UploadID *string `json:"upload_id,omitempty"`
+
+	// ChunkIndex is this request's position in the upload, zero-based. Ignored
+	// unless UploadID is set, since without one there is nothing to group
+	// chunks by. Re-sending a chunk already accepted is a no-op.
+	ChunkIndex *int `json:"chunk_index,omitempty"`
+
+	// Final marks the last chunk. Laps are closed and the summary dispatched
+	// only once it arrives, so a lap spanning a chunk boundary gets its true
+	// duration instead of freezing at the first chunk's edge. Defaults to true,
+	// which is what makes a single-request upload complete on arrival.
+	Final *bool `json:"final,omitempty"`
+
+	Samples []IngestSampleInput `json:"samples" binding:"required,min=1"`
+}
+
+// IsFinal reports whether this request completes the upload.
+func (b BackfillSessionInput) IsFinal() bool {
+	return b.Final == nil || *b.Final
+}
+
+// Chunk returns the zero-based chunk index, defaulting to 0.
+func (b BackfillSessionInput) Chunk() int {
+	if b.ChunkIndex == nil {
+		return 0
+	}
+	return *b.ChunkIndex
 }
 
 // ── Telemetry response DTOs ──────────────────────────────────────────────────
