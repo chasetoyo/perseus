@@ -118,6 +118,29 @@ func TestTrackRepository_Owner(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrNotFound)
 }
 
+func TestTrackRepository_DeleteIsSoft(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Airfield Sprint"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	require.NoError(t, repo.Delete(ctx, track.ID.String()))
+
+	// The row must survive so sessions keep their track_config_id.
+	var deleted bool
+	err = db.GetContext(ctx, &deleted,
+		"SELECT deleted FROM tracks WHERE id = $1", track.ID)
+	require.NoError(t, err, "row must still exist after delete")
+	assert.True(t, deleted, "delete must set deleted = true")
+
+	// A second delete finds nothing undeleted and says so.
+	assert.ErrorIs(t, repo.Delete(ctx, track.ID.String()), model.ErrNotFound)
+}
+
 func TestTrackRepository_CreateConfigSetsCreatedBy(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTrackRepository(db, zap.NewNop())

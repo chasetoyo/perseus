@@ -180,8 +180,14 @@ func (r *trackRepository) Update(ctx context.Context, id string, input model.Upd
 	return &track, nil
 }
 
+// Delete soft-deletes a track. Sessions reference track_config_id with
+// ON DELETE SET NULL, so a hard delete would silently strip the track from
+// every session ever recorded there; flipping deleted/deleted_at instead
+// keeps that link intact while the read paths (see Owner) filter the row
+// out of everything else.
 func (r *trackRepository) Delete(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, "DELETE FROM tracks WHERE id = $1", id)
+	res, err := r.db.ExecContext(ctx,
+		"UPDATE tracks SET deleted = true, deleted_at = NOW() WHERE id = $1 AND deleted = false", id)
 	if err != nil {
 		r.log.Error("failed to delete track", zap.String("track_id", id), zap.Error(err))
 		return err
