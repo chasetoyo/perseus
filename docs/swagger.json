@@ -46,7 +46,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.LoginRequest"
+                            "$ref": "#/definitions/model.LoginRequest"
                         }
                     }
                 ],
@@ -54,25 +54,25 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CustomTokenExchangeResponse"
+                            "$ref": "#/definitions/model.CustomTokenExchangeResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -99,20 +99,20 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/perseus_internal_model.Device"
+                                "$ref": "#/definitions/model.Device"
                             }
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -141,7 +141,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CreateDeviceInput"
+                            "$ref": "#/definitions/model.CreateDeviceInput"
                         }
                     }
                 ],
@@ -149,31 +149,31 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Device"
+                            "$ref": "#/definitions/model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "\\\"device already paired\\\" when the hardware belongs to some account, \\\"device type already paired\\\" when it is this one's own",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -206,31 +206,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Device"
+                            "$ref": "#/definitions/model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -266,7 +266,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.UpdateDeviceInput"
+                            "$ref": "#/definitions/model.UpdateDeviceInput"
                         }
                     }
                 ],
@@ -274,37 +274,37 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Device"
+                            "$ref": "#/definitions/model.Device"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -335,25 +335,25 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -384,7 +384,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.UpdateProfileInput"
+                            "$ref": "#/definitions/model.UpdateProfileInput"
                         }
                     }
                 ],
@@ -392,37 +392,37 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Profile"
+                            "$ref": "#/definitions/model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -451,7 +451,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CreateProfileInput"
+                            "$ref": "#/definitions/model.CreateProfileInput"
                         }
                     }
                 ],
@@ -459,31 +459,31 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Profile"
+                            "$ref": "#/definitions/model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -514,7 +514,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.UpdateProfilePhotoInput"
+                            "$ref": "#/definitions/model.UpdateProfilePhotoInput"
                         }
                     }
                 ],
@@ -522,31 +522,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Profile"
+                            "$ref": "#/definitions/model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -580,31 +580,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Profile"
+                            "$ref": "#/definitions/model.Profile"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -652,19 +652,19 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.SessionListResponse"
+                            "$ref": "#/definitions/model.SessionListResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -695,7 +695,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.BackfillSessionInput"
+                            "$ref": "#/definitions/model.BackfillSessionInput"
                         }
                     }
                 ],
@@ -703,31 +703,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Session"
+                            "$ref": "#/definitions/model.Session"
                         }
                     },
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Session"
+                            "$ref": "#/definitions/model.Session"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -760,25 +760,25 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Session"
+                            "$ref": "#/definitions/model.Session"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -809,19 +809,19 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -856,26 +856,26 @@
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/perseus_internal_model.Lap"
+                                "$ref": "#/definitions/model.Lap"
                             }
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -927,25 +927,25 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.SampleListResponse"
+                            "$ref": "#/definitions/model.SampleListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -979,7 +979,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.SessionSummary"
+                            "$ref": "#/definitions/model.SessionSummary"
                         }
                     },
                     "202": {
@@ -994,19 +994,19 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1072,19 +1072,19 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.TrackListResponse"
+                            "$ref": "#/definitions/model.TrackListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1113,7 +1113,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CreateTrackInput"
+                            "$ref": "#/definitions/model.CreateTrackInput"
                         }
                     }
                 ],
@@ -1121,19 +1121,19 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Track"
+                            "$ref": "#/definitions/model.Track"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1167,25 +1167,25 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.TrackWithConfigs"
+                            "$ref": "#/definitions/model.TrackWithConfigs"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1221,7 +1221,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.UpdateTrackInput"
+                            "$ref": "#/definitions/model.UpdateTrackInput"
                         }
                     }
                 ],
@@ -1229,31 +1229,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.Track"
+                            "$ref": "#/definitions/model.Track"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1288,25 +1288,25 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1344,7 +1344,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CreateTrackConfigInput"
+                            "$ref": "#/definitions/model.CreateTrackConfigInput"
                         }
                     }
                 ],
@@ -1352,37 +1352,31 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.TrackConfig"
+                            "$ref": "#/definitions/model.TrackConfig"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1427,7 +1421,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.UpdateTrackConfigInput"
+                            "$ref": "#/definitions/model.UpdateTrackConfigInput"
                         }
                     }
                 ],
@@ -1435,31 +1429,31 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.TrackConfig"
+                            "$ref": "#/definitions/model.TrackConfig"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1501,25 +1495,25 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1550,7 +1544,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.CreateUserInput"
+                            "$ref": "#/definitions/model.CreateUserInput"
                         }
                     }
                 ],
@@ -1558,37 +1552,37 @@
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.User"
+                            "$ref": "#/definitions/model.User"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1613,25 +1607,25 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.User"
+                            "$ref": "#/definitions/model.User"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1665,31 +1659,31 @@
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/perseus_internal_model.ErrorResponse"
+                            "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
                 }
@@ -1709,7 +1703,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/cmd_api.healthResponse"
+                            "$ref": "#/definitions/main.healthResponse"
                         }
                     }
                 }
@@ -1729,7 +1723,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/cmd_api.versionResponse"
+                            "$ref": "#/definitions/main.versionResponse"
                         }
                     }
                 }
@@ -1737,7 +1731,7 @@
         }
     },
     "definitions": {
-        "cmd_api.healthResponse": {
+        "main.healthResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -1745,7 +1739,7 @@
                 }
             }
         },
-        "cmd_api.versionResponse": {
+        "main.versionResponse": {
             "type": "object",
             "properties": {
                 "service": {
@@ -1756,7 +1750,7 @@
                 }
             }
         },
-        "perseus_internal_model.BackfillSessionInput": {
+        "model.BackfillSessionInput": {
             "type": "object",
             "required": [
                 "ended_at",
@@ -1779,7 +1773,7 @@
                     "type": "array",
                     "minItems": 1,
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.IngestSampleInput"
+                        "$ref": "#/definitions/model.IngestSampleInput"
                     }
                 },
                 "started_at": {
@@ -1794,7 +1788,7 @@
                 }
             }
         },
-        "perseus_internal_model.CreateDeviceInput": {
+        "model.CreateDeviceInput": {
             "type": "object",
             "required": [
                 "device_name",
@@ -1807,14 +1801,14 @@
                     "maxLength": 100
                 },
                 "device_type": {
-                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
+                    "$ref": "#/definitions/model.DeviceType"
                 },
                 "mac_address": {
                     "type": "string"
                 }
             }
         },
-        "perseus_internal_model.CreateProfileInput": {
+        "model.CreateProfileInput": {
             "type": "object",
             "required": [
                 "first_name",
@@ -1847,7 +1841,7 @@
                 }
             }
         },
-        "perseus_internal_model.CreateTrackConfigInput": {
+        "model.CreateTrackConfigInput": {
             "type": "object",
             "required": [
                 "name"
@@ -1892,7 +1886,7 @@
                 }
             }
         },
-        "perseus_internal_model.CreateTrackInput": {
+        "model.CreateTrackInput": {
             "type": "object",
             "required": [
                 "name"
@@ -1902,10 +1896,10 @@
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -1921,17 +1915,17 @@
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackType"
+                    "$ref": "#/definitions/model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TrackType"
+                        "$ref": "#/definitions/model.TrackType"
                     }
                 }
             }
         },
-        "perseus_internal_model.CreateUserInput": {
+        "model.CreateUserInput": {
             "type": "object",
             "required": [
                 "firebase_auth_id"
@@ -1942,7 +1936,7 @@
                 }
             }
         },
-        "perseus_internal_model.CustomTokenExchangeResponse": {
+        "model.CustomTokenExchangeResponse": {
             "type": "object",
             "properties": {
                 "access_token": {
@@ -1959,7 +1953,7 @@
                 }
             }
         },
-        "perseus_internal_model.Device": {
+        "model.Device": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -1969,7 +1963,7 @@
                     "type": "string"
                 },
                 "device_type": {
-                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
+                    "$ref": "#/definitions/model.DeviceType"
                 },
                 "id": {
                     "type": "string"
@@ -1985,7 +1979,7 @@
                 }
             }
         },
-        "perseus_internal_model.DeviceType": {
+        "model.DeviceType": {
             "type": "integer",
             "format": "int32",
             "enum": [
@@ -1997,7 +1991,7 @@
                 "DeviceTypeVeepeak"
             ]
         },
-        "perseus_internal_model.ErrorResponse": {
+        "model.ErrorResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -2005,7 +1999,7 @@
                 }
             }
         },
-        "perseus_internal_model.IngestSampleInput": {
+        "model.IngestSampleInput": {
             "type": "object",
             "required": [
                 "recorded_at"
@@ -2065,7 +2059,7 @@
                 }
             }
         },
-        "perseus_internal_model.Lap": {
+        "model.Lap": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -2091,7 +2085,7 @@
                 }
             }
         },
-        "perseus_internal_model.LoginRequest": {
+        "model.LoginRequest": {
             "type": "object",
             "properties": {
                 "password": {
@@ -2107,7 +2101,7 @@
                 }
             }
         },
-        "perseus_internal_model.Profile": {
+        "model.Profile": {
             "type": "object",
             "properties": {
                 "birthday": {
@@ -2148,7 +2142,7 @@
                 }
             }
         },
-        "perseus_internal_model.SampleListResponse": {
+        "model.SampleListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2160,7 +2154,7 @@
                 "samples": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TelemetrySample"
+                        "$ref": "#/definitions/model.TelemetrySample"
                     }
                 },
                 "session_id": {
@@ -2171,7 +2165,7 @@
                 }
             }
         },
-        "perseus_internal_model.Session": {
+        "model.Session": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -2193,7 +2187,7 @@
                     "type": "string"
                 },
                 "status": {
-                    "$ref": "#/definitions/perseus_internal_model.SessionStatus"
+                    "$ref": "#/definitions/model.SessionStatus"
                 },
                 "track_config_id": {
                     "type": "string"
@@ -2209,7 +2203,7 @@
                 }
             }
         },
-        "perseus_internal_model.SessionListResponse": {
+        "model.SessionListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2221,7 +2215,7 @@
                 "sessions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.Session"
+                        "$ref": "#/definitions/model.Session"
                     }
                 },
                 "total_count": {
@@ -2229,7 +2223,7 @@
                 }
             }
         },
-        "perseus_internal_model.SessionStatus": {
+        "model.SessionStatus": {
             "type": "string",
             "enum": [
                 "staging",
@@ -2244,7 +2238,7 @@
                 "SessionStatusHistorical"
             ]
         },
-        "perseus_internal_model.SessionSummary": {
+        "model.SessionSummary": {
             "type": "object",
             "properties": {
                 "avg_lap_ms": {
@@ -2291,7 +2285,7 @@
                 }
             }
         },
-        "perseus_internal_model.TelemetrySample": {
+        "model.TelemetrySample": {
             "type": "object",
             "properties": {
                 "accel_x": {
@@ -2353,17 +2347,17 @@
                 }
             }
         },
-        "perseus_internal_model.Track": {
+        "model.Track": {
             "type": "object",
             "properties": {
                 "altitude_m": {
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -2390,12 +2384,12 @@
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackType"
+                    "$ref": "#/definitions/model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TrackType"
+                        "$ref": "#/definitions/model.TrackType"
                     }
                 },
                 "updated_at": {
@@ -2406,7 +2400,7 @@
                 }
             }
         },
-        "perseus_internal_model.TrackBounds": {
+        "model.TrackBounds": {
             "type": "object",
             "properties": {
                 "east": {
@@ -2423,7 +2417,7 @@
                 }
             }
         },
-        "perseus_internal_model.TrackCenter": {
+        "model.TrackCenter": {
             "type": "object",
             "properties": {
                 "lat": {
@@ -2434,7 +2428,7 @@
                 }
             }
         },
-        "perseus_internal_model.TrackConfig": {
+        "model.TrackConfig": {
             "type": "object",
             "properties": {
                 "bridge_to_gate": {
@@ -2503,7 +2497,7 @@
                 }
             }
         },
-        "perseus_internal_model.TrackListResponse": {
+        "model.TrackListResponse": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -2515,12 +2509,12 @@
                 "tracks": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TrackWithConfigs"
+                        "$ref": "#/definitions/model.TrackWithConfigs"
                     }
                 }
             }
         },
-        "perseus_internal_model.TrackType": {
+        "model.TrackType": {
             "type": "string",
             "enum": [
                 "car",
@@ -2533,21 +2527,21 @@
                 "TrackTypeRC"
             ]
         },
-        "perseus_internal_model.TrackWithConfigs": {
+        "model.TrackWithConfigs": {
             "type": "object",
             "properties": {
                 "configs": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TrackConfig"
+                        "$ref": "#/definitions/model.TrackConfig"
                     }
                 },
                 "track": {
-                    "$ref": "#/definitions/perseus_internal_model.Track"
+                    "$ref": "#/definitions/model.Track"
                 }
             }
         },
-        "perseus_internal_model.UpdateDeviceInput": {
+        "model.UpdateDeviceInput": {
             "type": "object",
             "properties": {
                 "device_name": {
@@ -2555,14 +2549,14 @@
                     "maxLength": 100
                 },
                 "device_type": {
-                    "$ref": "#/definitions/perseus_internal_model.DeviceType"
+                    "$ref": "#/definitions/model.DeviceType"
                 },
                 "mac_address": {
                     "type": "string"
                 }
             }
         },
-        "perseus_internal_model.UpdateProfileInput": {
+        "model.UpdateProfileInput": {
             "type": "object",
             "properties": {
                 "birthday": {
@@ -2590,7 +2584,7 @@
                 }
             }
         },
-        "perseus_internal_model.UpdateProfilePhotoInput": {
+        "model.UpdateProfilePhotoInput": {
             "type": "object",
             "required": [
                 "profile_photo_url"
@@ -2601,7 +2595,7 @@
                 }
             }
         },
-        "perseus_internal_model.UpdateTrackConfigInput": {
+        "model.UpdateTrackConfigInput": {
             "type": "object",
             "properties": {
                 "bridge_to_gate": {
@@ -2645,17 +2639,17 @@
                 }
             }
         },
-        "perseus_internal_model.UpdateTrackInput": {
+        "model.UpdateTrackInput": {
             "type": "object",
             "properties": {
                 "altitude_m": {
                     "type": "integer"
                 },
                 "bounds": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackBounds"
+                    "$ref": "#/definitions/model.TrackBounds"
                 },
                 "center": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackCenter"
+                    "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
                     "type": "string"
@@ -2670,17 +2664,17 @@
                     "type": "boolean"
                 },
                 "track_type": {
-                    "$ref": "#/definitions/perseus_internal_model.TrackType"
+                    "$ref": "#/definitions/model.TrackType"
                 },
                 "types": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/perseus_internal_model.TrackType"
+                        "$ref": "#/definitions/model.TrackType"
                     }
                 }
             }
         },
-        "perseus_internal_model.User": {
+        "model.User": {
             "type": "object",
             "properties": {
                 "created_at": {
