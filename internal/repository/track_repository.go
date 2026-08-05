@@ -33,6 +33,12 @@ type TrackRepository interface {
 	// touching Update/Delete/CreateConfig/etc. Returns model.ErrNotFound when
 	// the track doesn't exist or is soft-deleted.
 	Owner(ctx context.Context, trackID string) (ownerID *uuid.UUID, official bool, err error)
+	// ConfigCreator returns a configuration's created_by (nil for a seeded,
+	// nobody's-in-particular row) and its official flag, so the service can
+	// authorize a mutation against the config itself rather than its track.
+	// Returns model.ErrNotFound when the config doesn't exist, isn't on that
+	// track, or is soft-deleted.
+	ConfigCreator(ctx context.Context, trackID, configID string) (createdBy *uuid.UUID, official bool, err error)
 }
 
 // trackRepository is a sqlx-backed TrackRepository implementation.
@@ -221,6 +227,28 @@ func (r *trackRepository) Owner(ctx context.Context, trackID string) (*uuid.UUID
 	return row.UserID, row.Official, nil
 }
 
+// ConfigCreator reports who created a configuration and whether it is
+// official, for authorizing a mutation against the config itself rather than
+// against its track — a driver's private layout at a seeded circuit is theirs
+// to edit even though the track never will be.
+func (r *trackRepository) ConfigCreator(ctx context.Context, trackID, configID string) (*uuid.UUID, bool, error) {
+	var row struct {
+		CreatedBy *uuid.UUID `db:"created_by"`
+		Official  bool       `db:"official"`
+	}
+	query := `SELECT created_by, official FROM track_configs
+	          WHERE id = $1 AND track_id = $2 AND deleted = false`
+	if err := r.db.GetContext(ctx, &row, query, configID, trackID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, model.ErrNotFound
+		}
+		r.log.Error("failed to look up track config creator",
+			zap.String("track_id", trackID), zap.String("config_id", configID), zap.Error(err))
+		return nil, false, err
+	}
+	return row.CreatedBy, row.Official, nil
+}
+
 func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error) {
 	// A caller must not be able to fetch someone else's track by guessing its
 	// UUID: official tracks are visible to everyone, anything else only to
@@ -239,13 +267,18 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID
 	}
 	track.PopulateComputed()
 
+	// Same visibility rule as the track itself: official layouts are for
+	// everyone, anything else only for the driver who created it — even on a
+	// track this caller owns, since a track owner does not automatically see
+	// another driver's private layout on their circuit.
 	configQuery := fmt.Sprintf(`
 		SELECT %s FROM track_configs
 		WHERE track_id = $1 AND deleted = false
+		  AND (official = true OR created_by = $2)
 		ORDER BY created_at ASC`, configColumns)
 
 	configs := make([]model.TrackConfig, 0)
-	if err := r.db.SelectContext(ctx, &configs, configQuery, id); err != nil {
+	if err := r.db.SelectContext(ctx, &configs, configQuery, id, callerID); err != nil {
 		r.log.Error("failed to retrieve track configs", zap.String("track_id", id), zap.Error(err))
 		return nil, err
 	}
@@ -330,10 +363,11 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 	configQuery := fmt.Sprintf(`
 		SELECT %s FROM track_configs
 		WHERE track_id = ANY($1) AND deleted = false
+		  AND (official = true OR created_by = $2)
 		ORDER BY created_at ASC`, configColumns)
 
 	var allConfigs []model.TrackConfig
-	if err := r.db.SelectContext(ctx, &allConfigs, configQuery, pq.Array(trackIDs)); err != nil {
+	if err := r.db.SelectContext(ctx, &allConfigs, configQuery, pq.Array(trackIDs), callerID); err != nil {
 		r.log.Error("failed to batch-fetch track configs", zap.Error(err))
 		return nil, err
 	}

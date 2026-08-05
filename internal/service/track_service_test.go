@@ -176,6 +176,12 @@ func (f *fakeTrackRepo) UpdateConfig(_ context.Context, _, configID string, inpu
 	if input.Name != nil {
 		cfg.Name = *input.Name
 	}
+	if input.IsDefault != nil {
+		cfg.IsDefault = *input.IsDefault
+	}
+	if input.Official != nil {
+		cfg.Official = *input.Official
+	}
 	cfg.UpdatedAt = time.Now()
 	return cfg, nil
 }
@@ -194,6 +200,22 @@ func (f *fakeTrackRepo) DeleteConfig(_ context.Context, _, configID string) erro
 
 func (f *fakeTrackRepo) FindTrackConfigByLocation(_ context.Context, _, _ float64) (*model.TrackConfig, error) {
 	return nil, model.ErrNotFound
+}
+
+// ConfigCreator mirrors the real repository's lookup off the same map
+// CreateConfig/UpdateConfig already maintain, so a test sets up creator
+// scenarios by seeding f.configs directly rather than through a bespoke
+// field the fake alone would understand.
+func (f *fakeTrackRepo) ConfigCreator(_ context.Context, trackID, configID string) (*uuid.UUID, bool, error) {
+	cid, err := uuid.Parse(configID)
+	if err != nil {
+		return nil, false, model.ErrNotFound
+	}
+	cfg, ok := f.configs[cid]
+	if !ok || cfg.Deleted || cfg.TrackID.String() != trackID {
+		return nil, false, model.ErrNotFound
+	}
+	return cfg.CreatedBy, cfg.Official, nil
 }
 
 func (f *fakeTrackRepo) Owner(_ context.Context, trackID string) (*uuid.UUID, bool, error) {
@@ -573,4 +595,104 @@ func TestDeleteTrackConfig_Owner_Succeeds(t *testing.T) {
 
 	require.NoError(t, svc.DeleteTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String()))
 	assert.NotContains(t, repo.configs, cfg.ID)
+}
+
+// ─── Config mutation authorized on the config, not the track ──────────────────
+
+func TestUpdateConfigAuthorizesOnCreator(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	driver := uuid.New()
+
+	// A seeded circuit, and a layout this driver made on it.
+	seeded := repo.addOfficialTrack("Seeded Circuit")
+	cfg, err := svc.CreateTrackConfig(context.Background(), driver, false, seeded.ID.String(),
+		model.CreateTrackConfigInput{Name: "My layout"})
+	require.NoError(t, err)
+
+	newName := "Renamed"
+	_, err = svc.UpdateTrackConfig(context.Background(), driver, false, seeded.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{Name: &newName})
+	require.NoError(t, err, "my own layout is mine to edit")
+}
+
+func TestUpdateSeededConfigIsForbidden(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+
+	seeded := repo.addOfficialTrack("Seeded Circuit")
+	// The seeded layout itself: official, created by nobody.
+	now := time.Now()
+	official := true
+	cfg := &model.TrackConfig{
+		ID: uuid.New(), TrackID: seeded.ID, Name: "Seeded layout",
+		Official: official, CreatedAt: now, UpdatedAt: now,
+	}
+	repo.configs[cfg.ID] = cfg
+
+	newName := "Renamed"
+	_, err := svc.UpdateTrackConfig(context.Background(), uuid.New(), false, seeded.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{Name: &newName})
+	require.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestTrackOwnerMayEditConfigsOnTheirTrack(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	somebodyElse := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), somebodyElse, false, track.ID.String(),
+		model.CreateTrackConfigInput{Name: "Someone else's layout"})
+	require.NoError(t, err)
+
+	newName := "Renamed"
+	_, err = svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{Name: &newName})
+	require.NoError(t, err, "a track's owner administers layouts on it")
+}
+
+func TestUpdateTrackConfig_NonAdminForcesOfficialFalse(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+
+	official := true
+	updated, err := svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{Official: &official})
+	require.NoError(t, err)
+	assert.False(t, updated.Official, "a non-admin must not be able to promote a layout to official")
+}
+
+func TestUpdateTrackConfig_NonOwnerForcesIsDefaultFalse(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	// A layout someone else made on the owner's track — the driver may edit
+	// it (it's theirs), but must not be able to reorder the circuit's
+	// default for everyone else since they don't own the track.
+	driver := uuid.New()
+	cfg, err := svc.CreateTrackConfig(context.Background(), driver, false, track.ID.String(), model.CreateTrackConfigInput{Name: "Layout A"})
+	require.NoError(t, err)
+
+	isDefault := true
+	updated, err := svc.UpdateTrackConfig(context.Background(), driver, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{IsDefault: &isDefault})
+	require.NoError(t, err)
+	assert.False(t, updated.IsDefault, "a non-owner must not be able to set a layout as default")
 }
