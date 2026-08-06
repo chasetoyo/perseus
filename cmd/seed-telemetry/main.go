@@ -7,10 +7,10 @@
 // no database access and no special privileges, so what it produces is
 // reachable by every code path a real upload is.
 //
-//	export FIREBASE_API_KEY=…            # the Firebase *Web* API key
 //	go run ./cmd/seed-telemetry \
 //	  --api https://perseus.example.com \
 //	  --email me@example.com --password '…' \
+//	  --dates 06-01-2026,06-15-2026 \
 //	  --dry-run
 //
 // Everything it writes is fake. Point it at a development instance; if you
@@ -29,6 +29,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,19 +53,46 @@ const (
 	gpsNoiseM = 2.0
 
 	earthRadiusM = 6371008.8
+
+	// sessionSpacing separates sessions that were not given an explicit date.
+	// Slightly over a day, so consecutive sessions land on consecutive dates
+	// at drifting times rather than stacking on one minute.
+	sessionSpacing = 26 * time.Hour
 )
+
+// dateFormats are the month-day-year spellings --dates accepts. A bare date
+// gets a plausible track-day start time; a date with a clock is taken at its
+// word.
+var dateFormats = []struct {
+	layout   string
+	hasClock bool
+}{
+	{"01-02-2006", false},
+	{"01/02/2006", false},
+	{"1-2-2006", false},
+	{"1/2/2006", false},
+	{"01-02-2006 15:04", true},
+	{"01/02/2006 15:04", true},
+	{"1-2-2006 15:04", true},
+	{"1/2/2006 15:04", true},
+	{"01-02-2006 15:04:05", true},
+	{"01/02/2006 15:04:05", true},
+	{"1-2-2006 15:04:05", true},
+	{"1/2/2006 15:04:05", true},
+}
 
 func main() {
 	var (
 		apiURL   = flag.String("api", "", "Perseus base URL, e.g. https://perseus.example.com")
 		email    = flag.String("email", "", "account email")
 		password = flag.String("password", "", "account password (or set SEED_PASSWORD)")
-		configID = flag.String("config", "", "track config UUID; default picks the first track with geometry")
-		sessions = flag.Int("sessions", 1, "how many sessions to upload")
+		configID = flag.String("config", "", "track config UUID; default picks a random track config with geometry")
+		dates    = flag.String("dates", "", "comma-separated session dates as MM-DD-YYYY (optionally 'MM-DD-YYYY HH:MM'); default backdates from now")
+		sessions = flag.Int("sessions", 1, "how many sessions to upload; defaults to the number of --dates given")
 		laps     = flag.Int("laps", 6, "racing laps per session, plus an out-lap")
 		withOBD  = flag.Bool("obd", true, "include engine channels on the samples")
+		seed     = flag.Int64("seed", 0, "random seed; 0 picks one from the clock")
 		dryRun   = flag.Bool("dry-run", false, "build everything and print, but upload nothing")
-		apiKey   = flag.String("firebase-key", os.Getenv("FIREBASE_API_KEY"), "Firebase Web API key")
 	)
 	flag.Parse()
 
@@ -76,16 +104,28 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if *apiKey == "" && !*dryRun {
-		fmt.Fprintln(os.Stderr, "FIREBASE_API_KEY (the Web API key) is required to sign in")
+	*apiURL = strings.TrimRight(*apiURL, "/")
+
+	if *seed == 0 {
+		*seed = time.Now().UnixNano()
+	}
+	rng := rand.New(rand.NewSource(*seed)) //nolint:gosec // fake data, not crypto
+
+	requested, err := parseDates(*dates, rng)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "--dates: %v\n", err)
 		os.Exit(2)
 	}
-	*apiURL = strings.TrimRight(*apiURL, "/")
+	// A list of dates is itself a session count, unless one was asked for.
+	if len(requested) > 0 && !flagPassed("sessions") {
+		*sessions = len(requested)
+	}
+	starts := sessionStarts(requested, *sessions)
 
 	// Loud, because the one mistake worth preventing here is running it
 	// against real data.
-	fmt.Printf("target   %s\naccount  %s\nplan     %d session(s) x %d laps, synthetic\n\n",
-		*apiURL, *email, *sessions, *laps)
+	fmt.Printf("target   %s\naccount  %s\nplan     %d session(s) x %d laps, synthetic (seed %d)\n\n",
+		*apiURL, *email, *sessions, *laps, *seed)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -94,8 +134,7 @@ func main() {
 
 	var token string
 	if !*dryRun {
-		var err error
-		token, err = signIn(ctx, client, *apiKey, *email, *password)
+		token, err = signIn(ctx, client, *apiURL, *email, *password)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sign-in failed: %v\n", err)
 			os.Exit(1)
@@ -103,23 +142,22 @@ func main() {
 		fmt.Println("signed in")
 	}
 
-	shape, err := chooseShape(ctx, client, *apiURL, token, *configID, *dryRun)
+	shapes, err := collectShapes(ctx, client, *apiURL, token, *configID, *dryRun)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "could not choose a track: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("track    %s (%d reference points, %.0fm)\n\n", shape.label, len(shape.points), shape.lengthM)
+	fmt.Printf("tracks   %d config(s) available to draw from\n\n", len(shapes))
 
-	rng := rand.New(rand.NewSource(time.Now().UnixNano())) //nolint:gosec // fake data, not crypto
-
-	for s := 0; s < *sessions; s++ {
-		// Backdated so several seeded sessions do not all land on the same
-		// minute, which would make the sessions list read oddly.
-		start := time.Now().Add(-time.Duration(s+1) * 26 * time.Hour).Truncate(time.Second)
+	for s, start := range starts {
+		// A different circuit per session, so a seeded account looks like a
+		// season rather than one car going round one track forever.
+		shape := shapes[rng.Intn(len(shapes))]
 		payload := buildSession(shape, start, *laps, *withOBD, rng)
 
-		fmt.Printf("session %d  %s  %d samples across %d laps\n",
-			s+1, start.Format("2006-01-02 15:04"), len(payload), *laps+1)
+		fmt.Printf("session %d  %s  %s (%d reference points, %.0fm)  %d samples across %d laps\n",
+			s+1, start.Format("01-02-2006 15:04"), shape.label, len(shape.points), shape.lengthM,
+			len(payload), *laps+1)
 
 		if *dryRun {
 			continue
@@ -136,20 +174,97 @@ func main() {
 	}
 }
 
+// ── Dates ───────────────────────────────────────────────────────────────────
+
+// parseDates reads the comma-separated month-day-year list from --dates.
+//
+// Dates are interpreted in the machine's local zone, because that is the zone
+// the person typing "06-01-2026" means; the server stores UTC either way. A
+// date with no clock is given a random late-morning start, since a track day
+// beginning at midnight would read as obviously fake.
+func parseDates(list string, rng *rand.Rand) ([]time.Time, error) {
+	if strings.TrimSpace(list) == "" {
+		return nil, nil
+	}
+
+	out := make([]time.Time, 0, 4)
+	for _, field := range strings.Split(list, ",") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+
+		parsed, ok := parseDate(field, rng)
+		if !ok {
+			return nil, fmt.Errorf("%q is not MM-DD-YYYY or 'MM-DD-YYYY HH:MM'", field)
+		}
+		out = append(out, parsed)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no dates found")
+	}
+
+	// Oldest first, so session numbering runs forwards through the history
+	// however the list was typed.
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out, nil
+}
+
+func parseDate(field string, rng *rand.Rand) (time.Time, bool) {
+	for _, format := range dateFormats {
+		parsed, err := time.ParseInLocation(format.layout, field, time.Local)
+		if err != nil {
+			continue
+		}
+		if !format.hasClock {
+			// Somewhere between 09:00 and 15:00, on the minute.
+			parsed = parsed.Add(time.Duration(9*60+rng.Intn(6*60)) * time.Minute)
+		}
+		return parsed.Truncate(time.Second), true
+	}
+	return time.Time{}, false
+}
+
+// sessionStarts fixes when each session begins: the given dates first, then
+// steps forward from the last one. With no dates at all it falls back to
+// backdating from now, so the default behaviour is unchanged.
+func sessionStarts(dates []time.Time, count int) []time.Time {
+	starts := make([]time.Time, 0, count)
+	for i := 0; i < count; i++ {
+		switch {
+		case i < len(dates):
+			starts = append(starts, dates[i])
+		case len(starts) > 0:
+			starts = append(starts, starts[len(starts)-1].Add(sessionSpacing))
+		default:
+			starts = append(starts, time.Now().Add(-time.Duration(count-i)*sessionSpacing).Truncate(time.Second))
+		}
+	}
+	return starts
+}
+
+func flagPassed(name string) bool {
+	seen := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			seen = true
+		}
+	})
+	return seen
+}
+
 // ── Firebase ────────────────────────────────────────────────────────────────
 
 // signIn exchanges an email and password for an ID token, the same grant the
 // app uses. The password is never logged, and the token is only ever put in an
 // Authorization header.
-func signIn(ctx context.Context, client *http.Client, apiKey, email, password string) (string, error) {
+func signIn(ctx context.Context, client *http.Client, apiURL, email, password string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
-		"email":             email,
-		"password":          password,
-		"returnSecureToken": true,
+		"username": email,
+		"password": password,
 	})
-	url := "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + apiKey
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/api/v1/auth/login", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -161,22 +276,17 @@ func signIn(ctx context.Context, client *http.Client, apiKey, email, password st
 	}
 	defer res.Body.Close() //nolint:errcheck
 
-	var parsed struct {
-		IDToken string `json:"idToken"`
-		Error   struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
 	raw, _ := io.ReadAll(res.Body)
-	if err := json.Unmarshal(raw, &parsed); err != nil {
+	var tokenExchange model.CustomTokenExchangeResponse
+	if err := json.Unmarshal(raw, &tokenExchange); err != nil {
 		return "", fmt.Errorf("unreadable response (%d)", res.StatusCode)
 	}
-	if parsed.IDToken == "" {
+	if tokenExchange.AccessToken == "" {
 		// Firebase's own message ("INVALID_LOGIN_CREDENTIALS", "USER_DISABLED")
 		// is more useful than anything this could invent.
-		return "", fmt.Errorf("%s", firstNonEmpty(parsed.Error.Message, fmt.Sprintf("status %d", res.StatusCode)))
+		return "", fmt.Errorf("%s", fmt.Sprintf("status %d", res.StatusCode))
 	}
-	return parsed.IDToken, nil
+	return tokenExchange.AccessToken, nil
 }
 
 // ── Track selection ─────────────────────────────────────────────────────────
@@ -188,24 +298,27 @@ type trackShape struct {
 	lengthM  float64
 }
 
-// chooseShape finds a real config to attach the session to and a closed path
-// to drive round.
+// collectShapes gathers every real config a session could be attached to,
+// each with a closed path to drive round. Sessions then draw from the set at
+// random, so a seed run spreads across tracks and configs instead of hammering
+// whichever one the API happened to list first.
 //
-// Preference order is driving line, then corners, then a synthetic oval at the
-// track's centre. That order matters for what the data is *for*: a config that
-// already has a driving line is the one where laps should follow it, and a
-// config that has neither is exactly the case cmd/derive-geometry exists to
-// fix — so the oval has to be plausible enough to derive from.
-func chooseShape(ctx context.Context, client *http.Client, apiURL, token, configID string, dryRun bool) (*trackShape, error) {
+// Per config the preference order is driving line, then corners, then a
+// synthetic oval at the track's centre. That order matters for what the data
+// is *for*: a config that already has a driving line is the one where laps
+// should follow it, and a config that has neither is exactly the case
+// cmd/derive-geometry exists to fix — so the oval has to be plausible enough
+// to derive from.
+func collectShapes(ctx context.Context, client *http.Client, apiURL, token, configID string, dryRun bool) ([]*trackShape, error) {
 	if dryRun && token == "" {
 		// Nothing to query with. A synthetic circuit still exercises every
 		// line of generation below.
-		return &trackShape{
+		return []*trackShape{{
 			configID: uuid.MustParse("00000000-0000-0000-0000-000000000000"),
 			label:    "(dry run, synthetic oval)",
 			points:   oval(model.GeoPoint{Lat: 39.235, Lng: -77.972}, 400, 80),
 			lengthM:  2*400 + 2*math.Pi*80,
-		}, nil
+		}}, nil
 	}
 
 	body, err := get(ctx, client, apiURL+"/api/v1/tracks?limit=200", token)
@@ -232,6 +345,7 @@ func chooseShape(ctx context.Context, client *http.Client, apiURL, token, config
 		return nil, fmt.Errorf("unexpected /tracks response: %w", err)
 	}
 
+	shapes := make([]*trackShape, 0, 64)
 	for _, track := range listed.Tracks {
 		for _, config := range track.Configs {
 			if configID != "" && config.ID.String() != configID {
@@ -239,25 +353,31 @@ func chooseShape(ctx context.Context, client *http.Client, apiURL, token, config
 			}
 
 			label := track.Name + " / " + config.Name
-			if points := parseDrivingLine(config.SampleDrivingLine); len(points) > 8 {
-				return &trackShape{config.ID, label, points, pathLength(points)}, nil
-			}
-			if points := parsePoints(config.Corners); len(points) > 4 {
+			switch {
+			case len(parseDrivingLine(config.SampleDrivingLine)) > 8:
+				points := parseDrivingLine(config.SampleDrivingLine)
+				shapes = append(shapes, &trackShape{config.ID, label, points, pathLength(points)})
+			case len(parsePoints(config.Corners)) > 4:
 				// Corners are apexes, not a path — a handful of widely spaced
 				// points that nonetheless trace the circuit's shape. Rounding
 				// them into a loop is enough to drive.
-				return &trackShape{config.ID, label, points, pathLength(points)}, nil
-			}
-			if track.CenterLat != nil && track.CenterLng != nil {
+				points := parsePoints(config.Corners)
+				shapes = append(shapes, &trackShape{config.ID, label, points, pathLength(points)})
+			case track.CenterLat != nil && track.CenterLng != nil:
 				points := oval(model.GeoPoint{Lat: *track.CenterLat, Lng: *track.CenterLng}, 400, 80)
-				return &trackShape{config.ID, label + " (synthetic shape)", points, pathLength(points)}, nil
-			}
-			if configID != "" {
+				shapes = append(shapes, &trackShape{config.ID, label + " (synthetic shape)", points, pathLength(points)})
+			case configID != "":
 				return nil, fmt.Errorf("config %s has no geometry and its track has no centre", configID)
 			}
 		}
 	}
-	return nil, fmt.Errorf("no usable track config found")
+	if len(shapes) == 0 {
+		if configID != "" {
+			return nil, fmt.Errorf("config %s was not found", configID)
+		}
+		return nil, fmt.Errorf("no usable track config found")
+	}
+	return shapes, nil
 }
 
 // ── Session generation ──────────────────────────────────────────────────────

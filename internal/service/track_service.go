@@ -189,11 +189,32 @@ func (s *trackService) CreateTrackConfig(ctx context.Context, callerID uuid.UUID
 		return nil, err
 	}
 
-	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
-		if err != model.ErrNotFound && err != model.ErrForbidden {
-			s.log.Error("failed to authorize track config create", zap.String("track_id", trackID), zap.Error(err))
+	// Deliberately not authorizeTrackMutation. A driver at a seeded circuit
+	// that runs a layout the catalog does not carry has to be able to add it,
+	// and they will never own that track. The layout is theirs — created_by
+	// scopes who can see and edit it — so the only thing to check here is
+	// that the track exists.
+	ownerID, _, err := s.repo.Owner(ctx, trackID)
+	if err != nil {
+		if err != model.ErrNotFound {
+			s.log.Error("failed to resolve track owner",
+				zap.String("track_id", trackID), zap.Error(err))
 		}
 		return nil, err
+	}
+
+	isOwner := ownerID != nil && *ownerID == callerID
+
+	// Same reasoning as CreateTrack: listing sorts official first, so only an
+	// admin may declare a layout official.
+	if !isAdmin && input.Official != nil {
+		notOfficial := false
+		input.Official = &notOfficial
+	}
+	// A private layout must not reorder a circuit for everyone else.
+	if !isAdmin && !isOwner && input.IsDefault != nil {
+		notDefault := false
+		input.IsDefault = &notDefault
 	}
 
 	config, err := s.repo.CreateConfig(ctx, trackID, callerID, input)
@@ -221,11 +242,28 @@ func (s *trackService) UpdateTrackConfig(ctx context.Context, callerID uuid.UUID
 		}
 	}
 
-	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
+	if err := s.authorizeConfigMutation(ctx, callerID, isAdmin, trackID, configID); err != nil {
 		if err != model.ErrNotFound && err != model.ErrForbidden {
 			s.log.Error("failed to authorize track config update", zap.String("track_id", trackID), zap.Error(err))
 		}
 		return nil, err
+	}
+
+	// Same reasoning as CreateTrackConfig: listing sorts official first, so
+	// only an admin may declare a layout official.
+	if !isAdmin && input.Official != nil {
+		notOfficial := false
+		input.Official = &notOfficial
+	}
+	// A private layout must not reorder a circuit for everyone else — only
+	// the track's owner (or an admin) may set the default.
+	ownerID, _, err := s.repo.Owner(ctx, trackID)
+	if err != nil {
+		return nil, err
+	}
+	if !isAdmin && (ownerID == nil || *ownerID != callerID) && input.IsDefault != nil {
+		notDefault := false
+		input.IsDefault = &notDefault
 	}
 
 	config, err := s.repo.UpdateConfig(ctx, trackID, configID, input)
@@ -243,7 +281,7 @@ func (s *trackService) DeleteTrackConfig(ctx context.Context, callerID uuid.UUID
 		return model.ErrBadRequest
 	}
 
-	if err := s.authorizeTrackMutation(ctx, callerID, isAdmin, trackID); err != nil {
+	if err := s.authorizeConfigMutation(ctx, callerID, isAdmin, trackID, configID); err != nil {
 		if err != model.ErrNotFound && err != model.ErrForbidden {
 			s.log.Error("failed to authorize track config delete", zap.String("track_id", trackID), zap.Error(err))
 		}
@@ -283,6 +321,33 @@ func (s *trackService) authorizeTrackMutation(ctx context.Context, callerID uuid
 		return model.ErrForbidden
 	}
 	return nil
+}
+
+// authorizeConfigMutation rejects a caller who may not mutate one
+// configuration. Unlike authorizeTrackMutation this asks about the config
+// itself: a driver's private layout at a seeded circuit is theirs to edit,
+// and a seeded layout is nobody's. The track's owner is granted too, so they
+// still administer layouts on a track they created.
+func (s *trackService) authorizeConfigMutation(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string) error {
+	createdBy, _, err := s.repo.ConfigCreator(ctx, trackID, configID)
+	if err != nil {
+		return err
+	}
+	if isAdmin {
+		return nil
+	}
+	if createdBy != nil && *createdBy == callerID {
+		return nil
+	}
+
+	ownerID, _, err := s.repo.Owner(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	if ownerID != nil && *ownerID == callerID {
+		return nil
+	}
+	return model.ErrForbidden
 }
 
 // ─── Validation helpers ────────────────────────────────────────────────────────

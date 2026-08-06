@@ -14,25 +14,24 @@
       "runtime": "python313"
     }
   ],
-  "auth": {
-    "providers": {
-      "emailPassword": true,
-      "googleSignIn": {
-        "oAuthBrandDisplayName": "Orion",
-        "supportEmail": "support@undefined.firebaseapp.com"
-      }
-    }
-  },
   "emulators": {
     "auth": {
+      "host": "0.0.0.0",
       "port": 9099
     },
     "functions": {
+      "host": "0.0.0.0",
       "port": 5001
     },
     "ui": {
+      "host": "0.0.0.0",
       "enabled": true
     },
     "singleProjectMode": true
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true
+    }
   }
 }

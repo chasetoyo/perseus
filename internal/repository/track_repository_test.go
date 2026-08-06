@@ -118,6 +118,29 @@ func TestTrackRepository_Owner(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrNotFound)
 }
 
+func TestTrackRepository_DeleteIsSoft(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Airfield Sprint"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	require.NoError(t, repo.Delete(ctx, track.ID.String()))
+
+	// The row must survive so sessions keep their track_config_id.
+	var deleted bool
+	err = db.GetContext(ctx, &deleted,
+		"SELECT deleted FROM tracks WHERE id = $1", track.ID)
+	require.NoError(t, err, "row must still exist after delete")
+	assert.True(t, deleted, "delete must set deleted = true")
+
+	// A second delete finds nothing undeleted and says so.
+	assert.ErrorIs(t, repo.Delete(ctx, track.ID.String()), model.ErrNotFound)
+}
+
 func TestTrackRepository_CreateConfigSetsCreatedBy(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTrackRepository(db, zap.NewNop())
@@ -134,4 +157,72 @@ func TestTrackRepository_CreateConfigSetsCreatedBy(t *testing.T) {
 
 	require.NotNil(t, cfg.CreatedBy)
 	assert.Equal(t, owner, *cfg.CreatedBy)
+}
+
+func TestConfigVisibility(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+	stranger := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Config Visibility Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+	trackID := track.ID.String()
+
+	mine, err := repo.CreateConfig(ctx, trackID, owner, model.CreateTrackConfigInput{Name: "My layout"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", mine.ID) })
+
+	theirs, err := repo.CreateConfig(ctx, trackID, stranger, model.CreateTrackConfigInput{Name: "Their layout"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", theirs.ID) })
+
+	got, err := repo.GetWithConfigs(ctx, owner, trackID)
+	require.NoError(t, err)
+
+	names := map[string]bool{}
+	for _, c := range got.Configs {
+		names[c.ID.String()] = true
+	}
+	require.True(t, names[mine.ID.String()], "my own layout must be visible")
+	require.False(t, names[theirs.ID.String()], "another driver's layout must not be")
+}
+
+// TestConfigVisibility_OfficialLayoutVisibleToStranger covers the other half
+// of the matrix: a seeded circuit's config (official = true, created_by
+// NULL) must stay visible to a caller who neither owns the track nor
+// created the config — otherwise scoping configs to their creator would
+// hide the catalog from everybody.
+func TestConfigVisibility_OfficialLayoutVisibleToStranger(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	stranger := newUser(t, db)
+
+	var trackID string
+	err := db.QueryRowContext(ctx, `
+		INSERT INTO tracks (id, name, official, track_type, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, true, 'car', NOW(), NOW())
+		RETURNING id`, "Config Visibility Official Circuit").Scan(&trackID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", trackID) })
+
+	var configID string
+	err = db.QueryRowContext(ctx, `
+		INSERT INTO track_configs (id, track_id, name, official, deleted, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, true, false, NOW(), NOW())
+		RETURNING id`, trackID, "Seeded layout").Scan(&configID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", configID) })
+
+	got, err := repo.GetWithConfigs(ctx, stranger, trackID)
+	require.NoError(t, err)
+
+	names := map[string]bool{}
+	for _, c := range got.Configs {
+		names[c.ID.String()] = true
+	}
+	require.True(t, names[configID], "an official layout must stay visible to a stranger")
 }

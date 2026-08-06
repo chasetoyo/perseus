@@ -267,7 +267,6 @@ func (h *TrackHandler) deleteTrack(c *gin.Context) {
 // @Param        config   body      model.CreateTrackConfigInput true  "Track configuration payload"
 // @Success      201      {object}  model.TrackConfig
 // @Failure      400      {object}  model.ErrorResponse
-// @Failure      403      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
 // @Failure      409      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
