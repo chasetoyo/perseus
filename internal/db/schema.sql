@@ -134,8 +134,8 @@ CREATE TABLE public.profiles (
     height_cm numeric(5,2),
     weight_kg numeric(5,2),
     profile_photo_url text,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now()
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -285,11 +285,19 @@ CREATE TABLE public.tracks (
 CREATE TABLE public.users (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     firebase_auth_id text NOT NULL,
-    created_at timestamp with time zone DEFAULT now(),
-    updated_at timestamp with time zone DEFAULT now(),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone
 );
+
+
+--
+-- Name: backfill_chunks backfill_chunks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_pkey PRIMARY KEY (session_id, chunk_index);
 
 
 --
@@ -354,14 +362,6 @@ ALTER TABLE ONLY public.profiles
 
 ALTER TABLE ONLY public.profiles
     ADD CONSTRAINT profiles_username_key UNIQUE (username);
-
-
---
--- Name: backfill_chunks backfill_chunks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.backfill_chunks
-    ADD CONSTRAINT backfill_chunks_pkey PRIMARY KEY (session_id, chunk_index);
 
 
 --
@@ -480,13 +480,6 @@ CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
 
 
 --
--- Name: idx_sessions_user_upload_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX idx_sessions_user_upload_id ON public.sessions USING btree (user_id, upload_id) WHERE ((upload_id IS NOT NULL) AND (deleted = false));
-
-
---
 -- Name: idx_sessions_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -498,6 +491,13 @@ CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
 --
 
 CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, status);
+
+
+--
+-- Name: idx_sessions_user_upload_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_sessions_user_upload_id ON public.sessions USING btree (user_id, upload_id) WHERE ((upload_id IS NOT NULL) AND (deleted = false));
 
 
 --
@@ -515,7 +515,7 @@ CREATE INDEX idx_telemetry_session_recorded_at ON public.telemetry_samples USING
 
 
 --
--- Name: idx_track_configs_track_id; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_track_configs_geometry_source; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_track_configs_geometry_source ON public.track_configs USING btree (geometry_source) WHERE (deleted = false);
@@ -589,6 +589,14 @@ CREATE INDEX idx_tracks_user_id ON public.tracks USING btree (user_id);
 --
 
 CREATE INDEX idx_users_firebase_auth_id ON public.users USING btree (firebase_auth_id);
+
+
+--
+-- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.backfill_chunks
+    ADD CONSTRAINT backfill_chunks_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -688,14 +696,6 @@ ALTER TABLE ONLY public.tracks
 
 
 --
--- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.backfill_chunks
-    ADD CONSTRAINT backfill_chunks_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
-
-
---
 -- PostgreSQL database dump complete
 --
 
@@ -715,6 +715,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260406000001'),
     ('20260406000002'),
     ('20260418000000'),
+    ('20260606000001'),
     ('20260728000001'),
     ('20260729000001'),
     ('20260801000001'),
