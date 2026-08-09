@@ -54,9 +54,13 @@ func (f *fakeSessionRepo) ListLapsBySessionID(_ context.Context, _ uuid.UUID) ([
 type fakeTrackBounds struct {
 	result    *model.TrackConfig
 	resultErr error
+	// gotCallerID records who the lookup was scoped to, so a test can assert
+	// the driver's own identity reaches the query rather than a zero UUID.
+	gotCallerID uuid.UUID
 }
 
-func (f *fakeTrackBounds) FindTrackConfigByLocation(_ context.Context, _, _ float64) (*model.TrackConfig, error) {
+func (f *fakeTrackBounds) FindTrackConfigByLocation(_ context.Context, callerID uuid.UUID, _, _ float64) (*model.TrackConfig, error) {
+	f.gotCallerID = callerID
 	return f.result, f.resultErr
 }
 
@@ -156,6 +160,24 @@ func TestGetOrCreateSession_AboveThresholdWithTrackMatch_CreatesStagingSession(t
 	require.NotNil(t, sess)
 	assert.Equal(t, model.SessionStatusStaging, sess.Status)
 	assert.Len(t, repo.created, 1)
+}
+
+// The bounding-box lookup must be scoped to the driver, so a stranger's private
+// track can never capture their session. The repository enforces that in SQL;
+// what the manager owes is passing the real caller down rather than a zero UUID.
+func TestGetOrCreateSession_ScopesTrackLookupToDriver(t *testing.T) {
+	t.Parallel()
+	repo := &fakeSessionRepo{}
+	bounds := &fakeTrackBounds{result: &model.TrackConfig{ID: uuid.New(), TrackID: uuid.New()}}
+	mgr := newManager(repo, bounds, newFakeRedis())
+
+	driverID := uuid.New()
+	_, err := mgr.GetOrCreateSession(context.Background(), driverID.String(), model.IngestSampleInput{
+		SpeedMPH:   20.0,
+		RecordedAt: time.Now(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, driverID, bounds.gotCallerID)
 }
 
 func TestGetOrCreateSession_RedisCacheHit_ReturnsWithoutDBCall(t *testing.T) {

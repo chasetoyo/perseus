@@ -38,10 +38,10 @@ type sessionRepository interface {
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 }
 
-// TrackBoundsQuerier looks up a track config by geographic coordinates.
-// Satisfied by repository.TrackRepository.
+// TrackBoundsQuerier looks up a track config by geographic coordinates, scoped
+// to the tracks callerID may see. Satisfied by repository.TrackRepository.
 type TrackBoundsQuerier interface {
-	FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error)
+	FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error)
 }
 
 // summaryDispatcher is satisfied by service.SummaryComputer.
@@ -144,8 +144,11 @@ func (m *sessionManager) GetOrCreateSession(ctx context.Context, userID string, 
 		return sess, nil
 	}
 
-	// 4. Waking: create a new staging session if coordinates match a known track.
-	trackCfg, err := m.bounds.FindTrackConfigByLocation(ctx, sample.Lat, sample.Lng)
+	// 4. Waking: create a new staging session if the coordinates match a track
+	// this driver can see — official circuits, or one they created themselves.
+	// Someone else's private track must not capture their session.
+	userUUID := mustParseUserUUID(userID)
+	trackCfg, err := m.bounds.FindTrackConfigByLocation(ctx, userUUID, sample.Lat, sample.Lng)
 	if errors.Is(err, model.ErrNotFound) {
 		return nil, nil
 	}
@@ -153,7 +156,6 @@ func (m *sessionManager) GetOrCreateSession(ctx context.Context, userID string, 
 		return nil, fmt.Errorf("find track config: %w", err)
 	}
 
-	userUUID := mustParseUserUUID(userID)
 	sess, err = m.repo.CreateSession(ctx, userUUID, &trackCfg.ID, model.SessionStatusStaging, sample.RecordedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create staging session: %w", err)

@@ -190,6 +190,76 @@ func TestConfigVisibility(t *testing.T) {
 	require.False(t, names[theirs.ID.String()], "another driver's layout must not be")
 }
 
+// FindTrackConfigByLocation is the auto-detect path the MQTT worker uses to
+// decide which track a moving driver is at. It has to obey the same visibility
+// rule as the read paths: a private track sitting over a public circuit's
+// coordinates must not capture a stranger's session, or that session ends up
+// pointing at a config its own owner gets a 404 for.
+func TestFindTrackConfigByLocation_ScopesToOwnerAndOfficial(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+	stranger := newUser(t, db)
+
+	// A bounding box far from any seeded circuit so only this track matches.
+	bounds := &model.TrackBounds{North: 10.2, East: 10.2, South: 10.0, West: 10.0}
+	lat, lng := 10.1, 10.1
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{
+		Name: "Bounds Scope Private Circuit", Bounds: bounds,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	isDefault := true
+	cfg, err := repo.CreateConfig(ctx, track.ID.String(), owner, model.CreateTrackConfigInput{
+		Name: "Private layout", IsDefault: &isDefault,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", cfg.ID) })
+
+	got, err := repo.FindTrackConfigByLocation(ctx, owner, lat, lng)
+	require.NoError(t, err, "the owner driving at their own track should match it")
+	assert.Equal(t, cfg.ID, got.ID)
+
+	_, err = repo.FindTrackConfigByLocation(ctx, stranger, lat, lng)
+	assert.ErrorIs(t, err, model.ErrNotFound,
+		"another driver at the same coordinates must not match a private track")
+}
+
+// The other half: a seeded circuit (official track, official config, no
+// created_by) must still auto-detect for every driver — scoping the lookup
+// must not switch off track detection for the catalog.
+func TestFindTrackConfigByLocation_OfficialTrackMatchesAnyDriver(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	stranger := newUser(t, db)
+
+	var trackID string
+	err := db.QueryRowContext(ctx, `
+		INSERT INTO tracks (id, name, official, track_type,
+		                    bounds_north, bounds_east, bounds_south, bounds_west,
+		                    created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, true, 'car', 20.2, 20.2, 20.0, 20.0, NOW(), NOW())
+		RETURNING id`, "Bounds Scope Official Circuit").Scan(&trackID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", trackID) })
+
+	var configID string
+	err = db.QueryRowContext(ctx, `
+		INSERT INTO track_configs (id, track_id, name, official, is_default, deleted, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, true, true, false, NOW(), NOW())
+		RETURNING id`, trackID, "Seeded layout").Scan(&configID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", configID) })
+
+	got, err := repo.FindTrackConfigByLocation(ctx, stranger, 20.1, 20.1)
+	require.NoError(t, err)
+	assert.Equal(t, configID, got.ID.String())
+}
+
 // TestConfigVisibility_OfficialLayoutVisibleToStranger covers the other half
 // of the matrix: a seeded circuit's config (official = true, created_by
 // NULL) must stay visible to a caller who neither owns the track nor
