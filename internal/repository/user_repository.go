@@ -158,7 +158,8 @@ func (r *userRepository) Restore(ctx context.Context, id uuid.UUID) (*model.User
 	return &user, nil
 }
 
-// SoftDelete marks a user as deleted and cascades to their sessions and tracks in a single transaction.
+// SoftDelete marks a user as deleted and cascades to their sessions, tracks
+// and vehicles in a single transaction.
 func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -193,6 +194,18 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		now, id,
 	); err != nil {
 		return fmt.Errorf("cascade tracks: %w", err)
+	}
+
+	// Vehicles follow their owner. is_default is cleared alongside so a
+	// restored account does not come back holding a default on a car it can
+	// no longer see, and so the partial unique index stops counting these
+	// rows the moment the user is gone.
+	if _, err = tx.ExecContext(ctx,
+		`UPDATE vehicles SET deleted = true, deleted_at = $1, is_default = false, updated_at = $1
+		 WHERE user_id = $2 AND deleted = false`,
+		now, id,
+	); err != nil {
+		return fmt.Errorf("cascade vehicles: %w", err)
 	}
 
 	// track_configs are accessed only through their parent tracks; since tracks are

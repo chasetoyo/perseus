@@ -26,8 +26,8 @@ type fakeSessionRepo struct {
 	expired   []model.Session
 }
 
-func (f *fakeSessionRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
-	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, Status: status, StartedAt: startedAt}
+func (f *fakeSessionRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, Status: status, StartedAt: startedAt}
 	f.created = append(f.created, s)
 	return s, nil
 }
@@ -115,7 +115,7 @@ func (f *fakeSummaryDispatcher) DispatchIfAbsent(_ context.Context, id uuid.UUID
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 func newManager(repo *fakeSessionRepo, bounds *fakeTrackBounds, rdb *fakeRedis) session.SessionManager {
-	return session.NewSessionManager(repo, bounds, rdb, nil, nil)
+	return session.NewSessionManager(repo, bounds, rdb, nil, nil, nil)
 }
 
 func TestGetOrCreateSession_BelowSpeedThreshold_NoSessionCreated(t *testing.T) {
@@ -272,7 +272,7 @@ func TestCloseSession_DispatchesSummaryCompute(t *testing.T) {
 		active: &model.Session{ID: sessID, Status: model.SessionStatusActive},
 	}
 	dispatcher := &fakeSummaryDispatcher{}
-	mgr := session.NewSessionManager(repo, &fakeTrackBounds{}, rdb, dispatcher, nil)
+	mgr := session.NewSessionManager(repo, &fakeTrackBounds{}, rdb, dispatcher, nil, nil)
 
 	err := mgr.CloseSession(context.Background(), "user1")
 	require.NoError(t, err)

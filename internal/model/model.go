@@ -438,17 +438,20 @@ const (
 
 // Session represents a single track-visit recording.
 type Session struct {
-	ID            uuid.UUID     `db:"id"              json:"id"`
-	UserID        uuid.UUID     `db:"user_id"         json:"user_id"`
-	TrackConfigID *uuid.UUID    `db:"track_config_id" json:"track_config_id,omitempty"`
-	Status        SessionStatus `db:"status"          json:"status"`
-	StartedAt     time.Time     `db:"started_at"      json:"started_at"`
-	EndedAt       *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
-	UploadID      *string       `db:"upload_id"       json:"upload_id,omitempty"`
-	CreatedAt     time.Time     `db:"created_at"      json:"created_at"`
-	UpdatedAt     time.Time     `db:"updated_at"      json:"updated_at"`
-	Deleted       bool          `db:"deleted"         json:"deleted"`
-	DeletedAt     *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+	ID            uuid.UUID  `db:"id"              json:"id"`
+	UserID        uuid.UUID  `db:"user_id"         json:"user_id"`
+	TrackConfigID *uuid.UUID `db:"track_config_id" json:"track_config_id,omitempty"`
+	// VehicleID is the car this session was run in, or nil for a session
+	// recorded without one.
+	VehicleID *uuid.UUID    `db:"vehicle_id"      json:"vehicle_id,omitempty"`
+	Status    SessionStatus `db:"status"          json:"status"`
+	StartedAt time.Time     `db:"started_at"      json:"started_at"`
+	EndedAt   *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	UploadID  *string       `db:"upload_id"       json:"upload_id,omitempty"`
+	CreatedAt time.Time     `db:"created_at"      json:"created_at"`
+	UpdatedAt time.Time     `db:"updated_at"      json:"updated_at"`
+	Deleted   bool          `db:"deleted"         json:"deleted"`
+	DeletedAt *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
 }
 
 // LapBounds is the first and last sample timestamp recorded for one lap.
@@ -543,8 +546,15 @@ type IngestSampleInput struct {
 // behaviour, so an older client keeps working unchanged.
 type BackfillSessionInput struct {
 	TrackConfigID *uuid.UUID `json:"track_config_id"`
-	StartedAt     time.Time  `json:"started_at" binding:"required"`
-	EndedAt       time.Time  `json:"ended_at"   binding:"required"`
+
+	// VehicleID names the car this session was run in. Omit it and the
+	// driver's default vehicle is used; send null to record a session
+	// against no vehicle at all. See OptionalUUID for why the difference
+	// has to survive decoding.
+	VehicleID OptionalUUID `json:"vehicle_id" swaggertype:"string" format:"uuid"`
+
+	StartedAt time.Time `json:"started_at" binding:"required"`
+	EndedAt   time.Time `json:"ended_at"   binding:"required"`
 
 	// UploadID identifies one recorded session across retries and chunks. Supply
 	// it and a repeated request returns the session already created rather than

@@ -30,7 +30,7 @@ type redisClient interface {
 
 // sessionRepository is the subset of TelemetryRepository needed by SessionManager.
 type sessionRepository interface {
-	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
 	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
@@ -48,6 +48,16 @@ type TrackBoundsQuerier interface {
 // Defined here as a narrow interface to avoid an import cycle.
 type summaryDispatcher interface {
 	DispatchIfAbsent(ctx context.Context, sessionID uuid.UUID) error
+}
+
+// vehicleResolver is satisfied by service.VehicleService. Narrow, for the
+// same reason as summaryDispatcher.
+//
+// A live session waking on the track has nobody to ask which car the driver
+// is in — there is no request, only a stream of samples — so it resolves the
+// absent case, meaning the driver's default vehicle.
+type vehicleResolver interface {
+	ResolveSessionVehicle(ctx context.Context, userID uuid.UUID, requested model.OptionalUUID) (*uuid.UUID, error)
 }
 
 // SessionManager handles session lifecycle for the MQTT ingestion path.
@@ -71,17 +81,44 @@ type sessionManager struct {
 	bounds     TrackBoundsQuerier
 	rdb        redisClient
 	dispatcher summaryDispatcher
+	vehicles   vehicleResolver
 	log        *zap.Logger
 	stopChan   chan struct{}
 }
 
 // NewSessionManager constructs a SessionManager.
 // dispatcher may be nil — summary dispatch is skipped when nil.
-func NewSessionManager(repo sessionRepository, bounds TrackBoundsQuerier, rdb redisClient, dispatcher summaryDispatcher, log *zap.Logger) SessionManager {
+// vehicles may be nil — sessions are then created without a vehicle.
+func NewSessionManager(repo sessionRepository, bounds TrackBoundsQuerier, rdb redisClient, dispatcher summaryDispatcher, vehicles vehicleResolver, log *zap.Logger) SessionManager {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &sessionManager{repo: repo, bounds: bounds, rdb: rdb, dispatcher: dispatcher, log: log, stopChan: make(chan struct{})}
+	return &sessionManager{
+		repo:       repo,
+		bounds:     bounds,
+		rdb:        rdb,
+		dispatcher: dispatcher,
+		vehicles:   vehicles,
+		log:        log,
+		stopChan:   make(chan struct{}),
+	}
+}
+
+// defaultVehicle resolves the driver's default car for a session that has no
+// request to name one. A failure here is logged and swallowed: a driver whose
+// garage is momentarily unreadable should still get their session recorded,
+// just without a vehicle attached.
+func (m *sessionManager) defaultVehicle(ctx context.Context, userID uuid.UUID) *uuid.UUID {
+	if m.vehicles == nil {
+		return nil
+	}
+	vehicleID, err := m.vehicles.ResolveSessionVehicle(ctx, userID, model.OptionalUUID{})
+	if err != nil {
+		m.log.Warn("could not resolve default vehicle for session",
+			zap.String("user_id", userID.String()), zap.Error(err))
+		return nil
+	}
+	return vehicleID
 }
 
 func cacheKey(userID string) string { return sessionKeyPrefix + userID }
@@ -156,7 +193,8 @@ func (m *sessionManager) GetOrCreateSession(ctx context.Context, userID string, 
 		return nil, fmt.Errorf("find track config: %w", err)
 	}
 
-	sess, err = m.repo.CreateSession(ctx, userUUID, &trackCfg.ID, model.SessionStatusStaging, sample.RecordedAt)
+	sess, err = m.repo.CreateSession(ctx, userUUID, &trackCfg.ID, m.defaultVehicle(ctx, userUUID),
+		model.SessionStatusStaging, sample.RecordedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create staging session: %w", err)
 	}
