@@ -139,6 +139,34 @@ func TestDeleteUser_CascadeTracks(t *testing.T) {
 	assert.True(t, trackDeleted, "user-created track should be soft-deleted when user is deleted")
 }
 
+// A deleted account's garage goes with it. is_default is cleared too, so the
+// partial unique index stops counting these rows and a restored account does
+// not come back holding a default on a car it can no longer see.
+func TestDeleteUser_CascadeVehicles(t *testing.T) {
+	env := setupTestEnv(t)
+	adminUser := createAdminFirebaseUser(t, env)
+	dbUser := createFirebaseAndDBUser(t, env, adminUser)
+
+	ctx := context.Background()
+	vehicle := createTestVehicle(t, env, dbUser.IDToken,
+		model.CreateVehicleInput{Name: uniqueVehicleName("Cascade Miata")})
+	require.True(t, vehicle.IsDefault)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodDelete, "/users/"+dbUser.InternalID.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+	env.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code)
+
+	var deleted, isDefault bool
+	err := env.firebaseDB.QueryRowContext(ctx,
+		"SELECT deleted, is_default FROM vehicles WHERE id = $1", vehicle.ID,
+	).Scan(&deleted, &isDefault)
+	require.NoError(t, err)
+	assert.True(t, deleted, "a deleted user's vehicle should be soft-deleted too")
+	assert.False(t, isDefault, "a deleted vehicle must not stay the default")
+}
+
 func TestDeleteUser_NotFound_Returns404(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)

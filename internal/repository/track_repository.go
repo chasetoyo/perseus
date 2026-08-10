@@ -27,7 +27,7 @@ type TrackRepository interface {
 	CreateConfig(ctx context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
-	FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error)
+	FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error)
 	// Owner returns the parent track's owner (nil for an unowned/official row)
 	// and its official flag, so the service can authorize a mutation before
 	// touching Update/Delete/CreateConfig/etc. Returns model.ErrNotFound when
@@ -63,6 +63,21 @@ const configColumns = `
 	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
 	length_m, start_line, split_lines, finish_line, corners, sample_driving_line,
 	geometry_source, geometry_verified_at, geometry_verified_by, created_by, created_at, updated_at`
+
+// qualifiedConfigColumns is configColumns with every name prefixed for a query
+// that joins track_configs to tracks. The bare list cannot be used there: id,
+// name, official, deleted, length_m and created_at all exist on both tables,
+// so Postgres rejects the select as ambiguous. Derived from configColumns
+// rather than written out so the two cannot drift.
+var qualifiedConfigColumns = qualifyColumns("tc", configColumns)
+
+func qualifyColumns(alias, columns string) string {
+	parts := strings.Split(columns, ",")
+	for i, p := range parts {
+		parts[i] = alias + "." + strings.TrimSpace(p)
+	}
+	return strings.Join(parts, ", ")
+}
 
 func (r *trackRepository) Create(ctx context.Context, userID uuid.UUID, input model.CreateTrackInput) (*model.Track, error) {
 	var boundsNorth, boundsEast, boundsSouth, boundsWest, centerLat, centerLng *float64
@@ -594,11 +609,18 @@ func pgErrConstraint(err error) string {
 }
 
 // FindTrackConfigByLocation returns the default (non-deleted) TrackConfig for the
-// first track whose bounding box contains the given lat/lng, or ErrNotFound.
-func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, lat, lng float64) (*model.TrackConfig, error) {
+// first track visible to callerID whose bounding box contains the given lat/lng,
+// or ErrNotFound.
+//
+// Visibility is scoped exactly as it is on the read paths, and for the same
+// reason: a private track must not capture a stranger's session. Without the
+// filter, any user could draw a bounding box over a public circuit and have
+// every driver there auto-assigned to a layout they can neither see nor fetch —
+// their sessions would point at a config that 404s for them.
+func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error) {
 	var cfg model.TrackConfig
 	err := r.db.QueryRowxContext(ctx, `
-		SELECT `+configColumns+`
+		SELECT `+qualifiedConfigColumns+`
 		FROM track_configs tc
 		JOIN tracks t ON t.id = tc.track_id
 		WHERE t.bounds_north >= $1
@@ -608,9 +630,11 @@ func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, lat, ln
 		  AND t.deleted      = false
 		  AND tc.is_default  = true
 		  AND tc.deleted     = false
-		ORDER BY t.id
+		  AND (t.official  = true OR t.user_id    = $3)
+		  AND (tc.official = true OR tc.created_by = $3)
+		ORDER BY t.official DESC, t.id
 		LIMIT 1`,
-		lat, lng,
+		lat, lng, callerID,
 	).StructScan(&cfg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, model.ErrNotFound

@@ -188,6 +188,7 @@ CREATE TABLE public.sessions (
     deleted boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone,
     upload_id text,
+    vehicle_id uuid,
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
 
@@ -289,6 +290,31 @@ CREATE TABLE public.users (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted boolean DEFAULT false NOT NULL,
     deleted_at timestamp with time zone
+);
+
+
+--
+-- Name: vehicles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vehicles (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    name text NOT NULL,
+    make text,
+    model text,
+    year smallint,
+    horsepower integer,
+    weight_lbs integer,
+    other_modifications text,
+    is_default boolean DEFAULT false NOT NULL,
+    deleted boolean DEFAULT false NOT NULL,
+    deleted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT vehicles_horsepower_check CHECK (((horsepower IS NULL) OR ((horsepower >= 0) AND (horsepower <= 5000)))),
+    CONSTRAINT vehicles_weight_lbs_check CHECK (((weight_lbs IS NULL) OR ((weight_lbs >= 0) AND (weight_lbs <= 100000)))),
+    CONSTRAINT vehicles_year_check CHECK (((year IS NULL) OR ((year >= 1885) AND (year <= 2100))))
 );
 
 
@@ -445,6 +471,14 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: vehicles vehicles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vehicles
+    ADD CONSTRAINT vehicles_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: idx_devices_mac_address; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -498,6 +532,13 @@ CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, s
 --
 
 CREATE UNIQUE INDEX idx_sessions_user_upload_id ON public.sessions USING btree (user_id, upload_id) WHERE ((upload_id IS NOT NULL) AND (deleted = false));
+
+
+--
+-- Name: idx_sessions_vehicle_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_vehicle_id ON public.sessions USING btree (vehicle_id) WHERE (vehicle_id IS NOT NULL);
 
 
 --
@@ -592,6 +633,27 @@ CREATE INDEX idx_users_firebase_auth_id ON public.users USING btree (firebase_au
 
 
 --
+-- Name: idx_vehicles_user_default; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_vehicles_user_default ON public.vehicles USING btree (user_id) WHERE (is_default AND (deleted = false));
+
+
+--
+-- Name: idx_vehicles_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_vehicles_user_id ON public.vehicles USING btree (user_id) WHERE (deleted = false);
+
+
+--
+-- Name: idx_vehicles_user_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_vehicles_user_name ON public.vehicles USING btree (user_id, name) WHERE (deleted = false);
+
+
+--
 -- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -656,6 +718,14 @@ ALTER TABLE ONLY public.sessions
 
 
 --
+-- Name: sessions sessions_vehicle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sessions
+    ADD CONSTRAINT sessions_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE SET NULL;
+
+
+--
 -- Name: telemetry_samples telemetry_samples_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -696,6 +766,14 @@ ALTER TABLE ONLY public.tracks
 
 
 --
+-- Name: vehicles vehicles_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vehicles
+    ADD CONSTRAINT vehicles_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -721,4 +799,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260801000001'),
     ('20260802000001'),
     ('20260802000002'),
-    ('20260802000003');
+    ('20260802000003'),
+    ('20260809000001');

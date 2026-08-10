@@ -27,19 +27,37 @@ type TelemetryService interface {
 	DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error
 }
 
+// vehicleResolver is the slice of VehicleService this package needs to decide
+// which car a session was run in. Declared narrowly here so telemetry depends
+// on the one question it asks, not on the whole garage API.
+type vehicleResolver interface {
+	ResolveSessionVehicle(ctx context.Context, userID uuid.UUID, requested model.OptionalUUID) (*uuid.UUID, error)
+}
+
 type telemetryService struct {
 	repo     repository.TelemetryRepository
 	computer SummaryComputer
+	vehicles vehicleResolver
 	log      *zap.Logger
 }
 
 // NewTelemetryService constructs a TelemetryService.
 // computer may be nil — ComputeSummary returns ErrNotImplemented when nil.
-func NewTelemetryService(repo repository.TelemetryRepository, computer SummaryComputer, log *zap.Logger) TelemetryService {
+// vehicles may be nil, in which case sessions are recorded without a vehicle.
+func NewTelemetryService(repo repository.TelemetryRepository, computer SummaryComputer, vehicles vehicleResolver, log *zap.Logger) TelemetryService {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &telemetryService{repo: repo, computer: computer, log: log}
+	return &telemetryService{repo: repo, computer: computer, vehicles: vehicles, log: log}
+}
+
+// resolveVehicle asks the garage which vehicle this session belongs to,
+// yielding no vehicle when the service was constructed without one.
+func (s *telemetryService) resolveVehicle(ctx context.Context, userID uuid.UUID, requested model.OptionalUUID) (*uuid.UUID, error) {
+	if s.vehicles == nil {
+		return nil, nil
+	}
+	return s.vehicles.ResolveSessionVehicle(ctx, userID, requested)
 }
 
 func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
@@ -167,7 +185,15 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 		if sess != nil {
 			return sess, nil
 		}
-		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, input.StartedAt, input.UploadID)
+		// Resolved only on the path that creates a session. A later chunk of
+		// an upload already under way must not re-decide which car it was,
+		// and a driver who promotes a different default mid-upload would
+		// otherwise split one recording across two vehicles.
+		vehicleID, err := s.resolveVehicle(ctx, userID, input.VehicleID)
+		if err != nil {
+			return nil, err
+		}
+		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.StartedAt, input.UploadID)
 		if err != nil {
 			return nil, fmt.Errorf("create session: %w", err)
 		}
@@ -181,7 +207,11 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 	if sess != nil {
 		return sess, nil
 	}
-	sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, input.StartedAt, nil)
+	vehicleID, err := s.resolveVehicle(ctx, userID, input.VehicleID)
+	if err != nil {
+		return nil, err
+	}
+	sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.StartedAt, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
 	}

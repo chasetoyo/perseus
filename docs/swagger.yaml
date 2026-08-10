@@ -45,6 +45,14 @@ definitions:
           creating a second one; omit it and the server falls back to matching on
           overlapping time ranges, which cannot see historical sessions.
         type: string
+      vehicle_id:
+        description: |-
+          VehicleID names the car this session was run in. Omit it and the
+          driver's default vehicle is used; send null to record a session
+          against no vehicle at all. See OptionalUUID for why the difference
+          has to survive decoding.
+        format: uuid
+        type: string
     required:
     - ended_at
     - samples
@@ -149,6 +157,31 @@ definitions:
         type: string
     required:
     - firebase_auth_id
+    type: object
+  model.CreateVehicleInput:
+    properties:
+      horsepower:
+        type: integer
+      is_default:
+        type: boolean
+      make:
+        maxLength: 100
+        type: string
+      model:
+        maxLength: 100
+        type: string
+      name:
+        maxLength: 100
+        type: string
+      other_modifications:
+        maxLength: 5000
+        type: string
+      weight_lbs:
+        type: integer
+      year:
+        type: integer
+    required:
+    - name
     type: object
   model.CustomTokenExchangeResponse:
     properties:
@@ -325,6 +358,11 @@ definitions:
       upload_id:
         type: string
       user_id:
+        type: string
+      vehicle_id:
+        description: |-
+          VehicleID is the car this session was run in, or nil for a session
+          recorded without one.
         type: string
     type: object
   model.SessionListResponse:
@@ -644,6 +682,29 @@ definitions:
           $ref: '#/definitions/model.TrackType'
         type: array
     type: object
+  model.UpdateVehicleInput:
+    properties:
+      horsepower:
+        type: integer
+      is_default:
+        type: boolean
+      make:
+        maxLength: 100
+        type: string
+      model:
+        maxLength: 100
+        type: string
+      name:
+        maxLength: 100
+        type: string
+      other_modifications:
+        maxLength: 5000
+        type: string
+      weight_lbs:
+        type: integer
+      year:
+        type: integer
+    type: object
   model.User:
     properties:
       created_at:
@@ -658,6 +719,37 @@ definitions:
         type: string
       updated_at:
         type: string
+    type: object
+  model.Vehicle:
+    properties:
+      created_at:
+        type: string
+      deleted:
+        type: boolean
+      deleted_at:
+        type: string
+      horsepower:
+        type: integer
+      id:
+        type: string
+      is_default:
+        type: boolean
+      make:
+        type: string
+      model:
+        type: string
+      name:
+        type: string
+      other_modifications:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+      weight_lbs:
+        type: integer
+      year:
+        type: integer
     type: object
 host: localhost:8080
 info:
@@ -1759,6 +1851,205 @@ paths:
       summary: Get current user
       tags:
       - Users
+  /api/v1/vehicles:
+    get:
+      description: Returns every vehicle in the authenticated driver's garage, default
+        first.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.Vehicle'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List vehicles
+      tags:
+      - Vehicles
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Adds a car to the authenticated driver's garage. Only name is required.
+
+        Names are unique per driver, not globally: two drivers may both have a
+        "Miata", one driver may not have two.
+
+        is_default: omit it and the first vehicle in an empty garage becomes the
+        default while later ones do not. Send true to promote this vehicle,
+        demoting whichever held it. Exactly one vehicle is the default while the
+        driver has any.
+      parameters:
+      - description: Vehicle payload
+        in: body
+        name: vehicle
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateVehicleInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.Vehicle'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: a vehicle with that name already exists
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Add a vehicle
+      tags:
+      - Vehicles
+  /api/v1/vehicles/{vehicleID}:
+    delete:
+      description: |-
+        Removes a car from the driver's garage. Sessions already recorded keep the
+        association, so past lap history still shows the car it was run in, and the
+        name becomes available again immediately. If this vehicle was the default,
+        the driver's oldest remaining vehicle takes it.
+      parameters:
+      - description: Vehicle ID
+        in: path
+        name: vehicleID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Delete a vehicle
+      tags:
+      - Vehicles
+    get:
+      parameters:
+      - description: Vehicle ID
+        in: path
+        name: vehicleID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Vehicle'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get a vehicle
+      tags:
+      - Vehicles
+    put:
+      consumes:
+      - application/json
+      description: |-
+        Partial update; only the fields present are changed.
+
+        is_default accepts true, which promotes this vehicle and demotes whichever
+        held it. false is rejected: a garage with vehicles always has exactly one
+        default, so a vehicle is demoted by promoting another, not on its own.
+      parameters:
+      - description: Vehicle ID
+        in: path
+        name: vehicleID
+        required: true
+        type: string
+      - description: Partial vehicle update
+        in: body
+        name: vehicle
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateVehicleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Vehicle'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Update a vehicle
+      tags:
+      - Vehicles
   /health:
     get:
       description: Returns a simple status to indicate the service is up

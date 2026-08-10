@@ -102,14 +102,19 @@ func setupTestEnv(t *testing.T) *testEnv {
 	deviceService := service.NewDeviceService(deviceRepo, log)
 	deviceHandler := handler.NewDeviceHandler(deviceService, log)
 
+	vehicleRepo := repository.NewVehicleRepository(database, log)
+	vehicleService := service.NewVehicleService(vehicleRepo, log)
+	vehicleHandler := handler.NewVehicleHandler(vehicleService, log)
+
 	userHandler.RegisterRoutes(router.Group(""), authMiddleware, adminMiddleware)
 	trackHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 	profileHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 	deviceHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+	vehicleHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
 	summaryComputer := service.NewSummaryComputer(telemetryRepo, redisClient, log)
-	telemetryService := service.NewTelemetryService(telemetryRepo, summaryComputer, log)
+	telemetryService := service.NewTelemetryService(telemetryRepo, summaryComputer, vehicleService, log)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, summaryComputer, log)
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
@@ -126,6 +131,10 @@ func setupTestEnv(t *testing.T) *testEnv {
 type firebaseTestUser struct {
 	UID     string
 	IDToken string
+	// InternalID is the users row id. Zero for a Firebase-only identity
+	// (createFirebaseUser); set for admins, which are registered like any
+	// other account.
+	InternalID uuid.UUID
 }
 
 // createFirebaseUser creates a Firebase user via the Admin SDK (bypasses sign-up blocking
@@ -158,7 +167,12 @@ func createFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	return &firebaseTestUser{UID: record.UID, IDToken: idToken}
 }
 
-// createAdminFirebaseUser creates a Firebase user with the admin:true custom claim.
+// createAdminFirebaseUser creates a Firebase user with the admin:true custom claim
+// and registers them in the database, the same as any other user: in production
+// every account is created through the registration flow, and the admin claim only
+// widens what that account may do. The DB row matters because the track routes run
+// UserUUIDMiddleware, which rejects a Firebase identity with no user row — an admin
+// token alone is not an identity the API can attribute a track to.
 // The returned IDToken carries the admin claim and can be used for admin-protected endpoints.
 func createAdminFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	t.Helper()
@@ -188,7 +202,39 @@ func createAdminFirebaseUser(t *testing.T, env *testEnv) *firebaseTestUser {
 	idToken, err := exchangeCustomToken(env.apiKey, customToken)
 	require.NoError(t, err, "failed to exchange admin custom token for ID token")
 
-	return &firebaseTestUser{UID: record.UID, IDToken: idToken}
+	// Self-register: POST /users is admin-gated, and this token already carries
+	// the claim, so the admin can create its own row without a bootstrap admin.
+	internalID := registerDBUser(t, env, record.UID, idToken)
+
+	return &firebaseTestUser{UID: record.UID, IDToken: idToken, InternalID: internalID}
+}
+
+// registerDBUser creates the users row for firebaseUID by calling POST /users with
+// adminToken, and registers cleanup. Shared by the admin and ordinary-user helpers.
+func registerDBUser(t *testing.T, env *testEnv, firebaseUID, adminToken string) uuid.UUID {
+	t.Helper()
+
+	payload := model.CreateUserInput{FirebaseAuthID: firebaseUID}
+	body, _ := json.Marshal(payload)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Content-Type", "application/json")
+	env.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusCreated, w.Code, "create db user: %s", w.Body.String())
+
+	var created model.User
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+
+	t.Cleanup(func() {
+		// Hard-delete cascades to profiles and sessions (ON DELETE CASCADE).
+		// Tracks use ON DELETE SET NULL, so no orphan constraint issues.
+		_, _ = env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM users WHERE id = $1", created.ID)
+	})
+
+	return created.ID
 }
 
 func getFirebaseUserByEmail(env *testEnv, email string) (*firebaseauth.UserRecord, error) {
@@ -251,31 +297,12 @@ type firebaseAndDBUser struct {
 func createFirebaseAndDBUser(t *testing.T, env *testEnv, adminUser *firebaseTestUser) *firebaseAndDBUser {
 	t.Helper()
 	fbUser := createFirebaseUser(t, env)
-
-	payload := model.CreateUserInput{FirebaseAuthID: fbUser.UID}
-	body, _ := json.Marshal(payload)
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+adminUser.IDToken)
-	req.Header.Set("Content-Type", "application/json")
-	env.router.ServeHTTP(w, req)
-	require.Equal(t, http.StatusCreated, w.Code, "create db user: %s", w.Body.String())
-
-	var created model.User
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
-
-	t.Cleanup(func() {
-		// Hard-delete cascades to profiles and sessions (ON DELETE CASCADE).
-		// Tracks use ON DELETE SET NULL, so no orphan constraint issues.
-		_, _ = env.firebaseDB.ExecContext(context.Background(),
-			"DELETE FROM users WHERE id = $1", created.ID)
-	})
+	internalID := registerDBUser(t, env, fbUser.UID, adminUser.IDToken)
 
 	return &firebaseAndDBUser{
 		UID:        fbUser.UID,
 		IDToken:    fbUser.IDToken,
-		InternalID: created.ID,
+		InternalID: internalID,
 	}
 }
 
