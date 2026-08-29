@@ -131,6 +131,9 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 }
 
 func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input model.BackfillSessionInput) (*model.Session, error) {
+	if err := validateSessionType(input.SessionType); err != nil {
+		return nil, err
+	}
 	if input.EndedAt.Before(input.StartedAt) {
 		return nil, fmt.Errorf("ended_at must be after started_at: %w", model.ErrBadRequest)
 	}
@@ -193,7 +196,7 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 		if err != nil {
 			return nil, err
 		}
-		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.StartedAt, input.UploadID)
+		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.SessionType, input.StartedAt, input.UploadID)
 		if err != nil {
 			return nil, fmt.Errorf("create session: %w", err)
 		}
@@ -211,7 +214,7 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 	if err != nil {
 		return nil, err
 	}
-	sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.StartedAt, nil)
+	sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.SessionType, input.StartedAt, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
 	}
@@ -392,4 +395,13 @@ func (s *telemetryService) ComputeSummary(ctx context.Context, sessionID uuid.UU
 		return nil, fmt.Errorf("compute summary: %w", err)
 	}
 	return s.GetSummary(ctx, sessionID)
+}
+
+// ─── Validation helpers ────────────────────────────────────────────────────────
+
+func validateSessionType(t model.SessionType) error {
+	if !t.IsValid() {
+		return fmt.Errorf("%w: unsupported session_type %q", model.ErrBadRequest, t)
+	}
+	return nil
 }

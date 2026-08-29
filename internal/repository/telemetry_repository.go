@@ -17,14 +17,14 @@ import (
 // TelemetryRepository describes persistence operations for telemetry data.
 type TelemetryRepository interface {
 	// Sessions
-	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
 	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error)
 	FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error)
 	FindSessionByUploadID(ctx context.Context, userID uuid.UUID, uploadID string) (*model.Session, error)
-	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error)
+	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error)
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
 
 	// Backfill chunks
@@ -49,7 +49,7 @@ type TelemetryRepository interface {
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 }
 
-const sessionColumns = `id, user_id, track_config_id, vehicle_id, status, started_at, ended_at, upload_id, deleted, deleted_at, created_at, updated_at`
+const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id, deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
 
@@ -71,13 +71,13 @@ func NewTelemetryRepository(db *sqlx.DB, log *zap.Logger) TelemetryRepository {
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
-func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, status, started_at, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING `+sessionColumns,
-		userID, trackConfigID, vehicleID, string(status), startedAt,
+		userID, trackConfigID, vehicleID, string(sessionType), string(status), startedAt,
 	).StructScan(&s)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
@@ -88,13 +88,13 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 // CreateBackfillSession creates a historical session tagged with the client's
 // upload id. Separate from CreateSession because only backfill has an upload to
 // identify — live sessions are matched by user and recency instead.
-func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, status, started_at, upload_id, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
 		RETURNING `+sessionColumns,
-		userID, trackConfigID, vehicleID, string(model.SessionStatusHistorical), startedAt, uploadID,
+		userID, trackConfigID, vehicleID, string(sessionType), string(model.SessionStatusHistorical), startedAt, uploadID,
 	).StructScan(&s)
 	if err != nil {
 		return nil, fmt.Errorf("create backfill session: %w", err)
@@ -214,8 +214,12 @@ func (r *telemetryRepository) ListSessionsByUserID(ctx context.Context, userID u
 	args := []interface{}{userID}
 
 	if params.Status != "" {
-		whereClause += ` AND status = $2`
 		args = append(args, string(params.Status))
+		whereClause += fmt.Sprintf(` AND status = $%d`, len(args))
+	}
+	if params.SessionType != "" {
+		args = append(args, string(params.SessionType))
+		whereClause += fmt.Sprintf(` AND session_type = $%d`, len(args))
 	}
 
 	var total int

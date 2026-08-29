@@ -55,7 +55,7 @@ func TestCreateAndFindBackfillSessionByUploadID(t *testing.T) {
 	userID := newUser(t, db)
 	uploadID := "recording-" + uuid.NewString()
 
-	created, err := repo.CreateBackfillSession(ctx, userID, nil, nil, time.Now().UTC(), &uploadID)
+	created, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
 	require.NoError(t, err)
 	require.NotNil(t, created.UploadID)
 	assert.Equal(t, uploadID, *created.UploadID)
@@ -82,7 +82,7 @@ func TestClaimBackfillChunkIsOnceOnly(t *testing.T) {
 	userID := newUser(t, db)
 	uploadID := "recording-" + uuid.NewString()
 
-	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, time.Now().UTC(), &uploadID)
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
 	require.NoError(t, err)
 
 	claimed, err := repo.ClaimBackfillChunk(ctx, sess.ID, 0)
@@ -108,7 +108,7 @@ func TestLapBoundsAndSetLapBounds(t *testing.T) {
 	uploadID := "recording-" + uuid.NewString()
 	base := time.Now().UTC().Truncate(time.Second)
 
-	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, base, &uploadID)
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
 	require.NoError(t, err)
 
 	lap, err := repo.CreateLap(ctx, sess.ID, 1, base.Add(time.Minute))
@@ -151,7 +151,7 @@ func TestBulkInsertAcceptsZeroElapsed(t *testing.T) {
 	userID := newUser(t, db)
 	uploadID := "recording-" + uuid.NewString()
 
-	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, time.Now().UTC(), &uploadID)
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
 	require.NoError(t, err)
 
 	lapNumber := 0

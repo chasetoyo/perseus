@@ -40,8 +40,8 @@ func lapKey(sessionID uuid.UUID, lapNumber int) string {
 	return sessionID.String() + ":" + fmt.Sprintf("%d", lapNumber)
 }
 
-func (f *fakeTelemetryRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
-	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, Status: status, StartedAt: startedAt}
+func (f *fakeTelemetryRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, SessionType: sessionType, Status: status, StartedAt: startedAt}
 	f.sessions[s.ID] = s
 	return s, nil
 }
@@ -88,12 +88,13 @@ func (f *fakeTelemetryRepo) FindSessionByUploadID(_ context.Context, userID uuid
 	}
 	return nil, model.ErrNotFound
 }
-func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
 	s := &model.Session{
 		ID:            uuid.New(),
 		UserID:        userID,
 		TrackConfigID: trackConfigID,
 		VehicleID:     vehicleID,
+		SessionType:   sessionType,
 		Status:        model.SessionStatusHistorical,
 		StartedAt:     startedAt,
 		UploadID:      uploadID,
@@ -277,9 +278,10 @@ func TestBackfill_CreatesHistoricalSessionWhenNoOverlap(t *testing.T) {
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, model.SessionStatusHistorical, sess.Status)
@@ -298,9 +300,10 @@ func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1), sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1), sampleInput(1)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, existing.ID, sess.ID, "should return existing session, not create new")
@@ -313,9 +316,10 @@ func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
-		StartedAt: now,
-		EndedAt:   now.Add(-1 * time.Minute),
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now,
+		EndedAt:     now.Add(-1 * time.Minute),
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, model.ErrBadRequest))
@@ -327,9 +331,10 @@ func TestBackfill_RejectsEmptySamples(t *testing.T) {
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
-		StartedAt: now.Add(-5 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-5 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{},
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, model.ErrBadRequest))
@@ -351,9 +356,10 @@ func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	}
 
 	_, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   samples,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     samples,
 	})
 	require.NoError(t, err)
 
@@ -381,9 +387,10 @@ func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 
@@ -402,9 +409,10 @@ func TestBackfill_NoSummaryComputedWhenComputerNil(t *testing.T) {
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 
@@ -593,10 +601,11 @@ func TestBackfill_SameUploadIDReturnsTheOriginalSession(t *testing.T) {
 	uploadID := "recording-abc"
 
 	input := model.BackfillSessionInput{
-		UploadID:  &uploadID,
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		UploadID:    &uploadID,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	}
 
 	first, err := svc.Backfill(context.Background(), userID, input)
@@ -619,9 +628,10 @@ func TestBackfill_WithoutUploadIDKeepsOverlapBehaviour(t *testing.T) {
 	now := time.Now()
 
 	input := model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	}
 
 	first, err := svc.Backfill(context.Background(), userID, input)
@@ -646,12 +656,13 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 
 	chunk := func(index int, final bool, samples ...model.IngestSampleInput) model.BackfillSessionInput {
 		return model.BackfillSessionInput{
-			UploadID:   &uploadID,
-			ChunkIndex: &index,
-			Final:      &final,
-			StartedAt:  base,
-			EndedAt:    base.Add(2 * time.Minute),
-			Samples:    samples,
+			SessionType: model.SessionTypeCircuit,
+			UploadID:    &uploadID,
+			ChunkIndex:  &index,
+			Final:       &final,
+			StartedAt:   base,
+			EndedAt:     base.Add(2 * time.Minute),
+			Samples:     samples,
 		}
 	}
 
@@ -695,12 +706,13 @@ func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
 	index, notFinal := 0, false
 
 	input := model.BackfillSessionInput{
-		UploadID:   &uploadID,
-		ChunkIndex: &index,
-		Final:      &notFinal,
-		StartedAt:  base,
-		EndedAt:    base.Add(time.Minute),
-		Samples:    []model.IngestSampleInput{sampleAt(1, base), sampleAt(1, base.Add(time.Second))},
+		SessionType: model.SessionTypeCircuit,
+		UploadID:    &uploadID,
+		ChunkIndex:  &index,
+		Final:       &notFinal,
+		StartedAt:   base,
+		EndedAt:     base.Add(time.Minute),
+		Samples:     []model.IngestSampleInput{sampleAt(1, base), sampleAt(1, base.Add(time.Second))},
 	}
 
 	_, err := svc.Backfill(context.Background(), userID, input)

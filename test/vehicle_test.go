@@ -380,6 +380,7 @@ func backfillWithVehicle(t *testing.T, vehicleIDJSON string) []byte {
 	}
 
 	payload := fmt.Sprintf(`{
+		"session_type": "circuit",
 		%s
 		"started_at": %q,
 		"ended_at": %q,

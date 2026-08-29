@@ -34,6 +34,16 @@ definitions:
           $ref: '#/definitions/model.IngestSampleInput'
         minItems: 1
         type: array
+      session_type:
+        allOf:
+        - $ref: '#/definitions/model.SessionType'
+        description: |-
+          SessionType is chosen by the driver before the session starts, not
+          inferred from TrackConfigID — a hill climb or drag run may carry no
+          track config at all, and a free drive can still name one. Resolved only
+          on the path that creates the session, same as TrackConfigID and
+          VehicleID below: a later chunk of an upload already under way must not
+          re-decide what kind of session it was.
       started_at:
         type: string
       track_config_id:
@@ -56,6 +66,7 @@ definitions:
     required:
     - ended_at
     - samples
+    - session_type
     - started_at
     type: object
   model.CreateDeviceInput:
@@ -347,6 +358,8 @@ definitions:
         type: string
       id:
         type: string
+      session_type:
+        $ref: '#/definitions/model.SessionType'
       started_at:
         type: string
       status:
@@ -421,6 +434,18 @@ definitions:
       total_time_ms:
         type: integer
     type: object
+  model.SessionType:
+    enum:
+    - circuit
+    - hill_climb
+    - free_drive
+    - drag
+    type: string
+    x-enum-varnames:
+    - SessionTypeCircuit
+    - SessionTypeHillClimb
+    - SessionTypeFreeDrive
+    - SessionTypeDrag
   model.TelemetrySample:
     properties:
       accel_x:

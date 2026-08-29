@@ -21,9 +21,10 @@ func backfillPayload(t *testing.T, samples int) []byte {
 	t.Helper()
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-time.Duration(samples) * time.Second),
-		EndedAt:   now,
-		Samples:   make([]model.IngestSampleInput, samples),
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-time.Duration(samples) * time.Second),
+		EndedAt:     now,
+		Samples:     make([]model.IngestSampleInput, samples),
 	}
 	for i := range inp.Samples {
 		inp.Samples[i] = model.IngestSampleInput{
@@ -161,8 +162,9 @@ func TestListSamples_LapFilter_ReturnsOnlyMatchingLap(t *testing.T) {
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-20 * time.Second),
-		EndedAt:   now,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-20 * time.Second),
+		EndedAt:     now,
 		Samples: []model.IngestSampleInput{
 			{ElapsedS: 0.1, LapNumber: 0, RecordedAt: now.Add(-20 * time.Second)},
 			{ElapsedS: 0.2, LapNumber: 1, RecordedAt: now.Add(-15 * time.Second)},
@@ -209,8 +211,9 @@ func TestListLaps_Returns200InOrder(t *testing.T) {
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Second),
-		EndedAt:   now,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Second),
+		EndedAt:     now,
 		Samples: []model.IngestSampleInput{
 			{ElapsedS: 0.1, LapNumber: 0, RecordedAt: now.Add(-30 * time.Second)},
 			{ElapsedS: 1.0, LapNumber: 1, RecordedAt: now.Add(-20 * time.Second)},
@@ -307,9 +310,10 @@ func TestGetSummary_AfterCompute_Returns200(t *testing.T) {
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   make([]model.IngestSampleInput, 20),
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     make([]model.IngestSampleInput, 20),
 	}
 	for i := range inp.Samples {
 		lapNum := (i / 5) + 1

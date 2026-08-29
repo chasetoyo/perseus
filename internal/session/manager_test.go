@@ -26,8 +26,8 @@ type fakeSessionRepo struct {
 	expired   []model.Session
 }
 
-func (f *fakeSessionRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
-	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, Status: status, StartedAt: startedAt}
+func (f *fakeSessionRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, SessionType: sessionType, Status: status, StartedAt: startedAt}
 	f.created = append(f.created, s)
 	return s, nil
 }

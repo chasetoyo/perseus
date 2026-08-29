@@ -2039,6 +2039,7 @@ const docTemplate = `{
             "required": [
                 "ended_at",
                 "samples",
+                "session_type",
                 "started_at"
             ],
             "properties": {
@@ -2059,6 +2060,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/model.IngestSampleInput"
                     }
+                },
+                "session_type": {
+                    "description": "SessionType is chosen by the driver before the session starts, not\ninferred from TrackConfigID — a hill climb or drag run may carry no\ntrack config at all, and a free drive can still name one. Resolved only\non the path that creates the session, same as TrackConfigID and\nVehicleID below: a later chunk of an upload already under way must not\nre-decide what kind of session it was.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.SessionType"
+                        }
+                    ]
                 },
                 "started_at": {
                     "type": "string"
@@ -2508,6 +2517,9 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "session_type": {
+                    "$ref": "#/definitions/model.SessionType"
+                },
                 "started_at": {
                     "type": "string"
                 },
@@ -2613,6 +2625,21 @@ const docTemplate = `{
                     "type": "integer"
                 }
             }
+        },
+        "model.SessionType": {
+            "type": "string",
+            "enum": [
+                "circuit",
+                "hill_climb",
+                "free_drive",
+                "drag"
+            ],
+            "x-enum-varnames": [
+                "SessionTypeCircuit",
+                "SessionTypeHillClimb",
+                "SessionTypeFreeDrive",
+                "SessionTypeDrag"
+            ]
         },
         "model.TelemetrySample": {
             "type": "object",

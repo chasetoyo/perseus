@@ -436,6 +436,31 @@ const (
 	SessionStatusHistorical SessionStatus = "historical"
 )
 
+// SessionType categorizes the kind of driving a session records. The driver
+// chooses it up front, before the session starts — it is not inferred from
+// whether a track config is attached, because hill_climb and drag are
+// point-to-point disciplines that may never reference the track catalogue at
+// all, and free_drive is defined by carrying no lap-timing expectations even
+// when it happens to have a track_config_id.
+type SessionType string
+
+const (
+	SessionTypeCircuit   SessionType = "circuit"
+	SessionTypeHillClimb SessionType = "hill_climb"
+	SessionTypeFreeDrive SessionType = "free_drive"
+	SessionTypeDrag      SessionType = "drag"
+)
+
+// IsValid reports whether t is one of the known session types.
+func (t SessionType) IsValid() bool {
+	switch t {
+	case SessionTypeCircuit, SessionTypeHillClimb, SessionTypeFreeDrive, SessionTypeDrag:
+		return true
+	default:
+		return false
+	}
+}
+
 // Session represents a single track-visit recording.
 type Session struct {
 	ID            uuid.UUID  `db:"id"              json:"id"`
@@ -443,15 +468,16 @@ type Session struct {
 	TrackConfigID *uuid.UUID `db:"track_config_id" json:"track_config_id,omitempty"`
 	// VehicleID is the car this session was run in, or nil for a session
 	// recorded without one.
-	VehicleID *uuid.UUID    `db:"vehicle_id"      json:"vehicle_id,omitempty"`
-	Status    SessionStatus `db:"status"          json:"status"`
-	StartedAt time.Time     `db:"started_at"      json:"started_at"`
-	EndedAt   *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
-	UploadID  *string       `db:"upload_id"       json:"upload_id,omitempty"`
-	CreatedAt time.Time     `db:"created_at"      json:"created_at"`
-	UpdatedAt time.Time     `db:"updated_at"      json:"updated_at"`
-	Deleted   bool          `db:"deleted"         json:"deleted"`
-	DeletedAt *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+	VehicleID   *uuid.UUID    `db:"vehicle_id"      json:"vehicle_id,omitempty"`
+	SessionType SessionType   `db:"session_type"    json:"session_type"`
+	Status      SessionStatus `db:"status"          json:"status"`
+	StartedAt   time.Time     `db:"started_at"      json:"started_at"`
+	EndedAt     *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	UploadID    *string       `db:"upload_id"       json:"upload_id,omitempty"`
+	CreatedAt   time.Time     `db:"created_at"      json:"created_at"`
+	UpdatedAt   time.Time     `db:"updated_at"      json:"updated_at"`
+	Deleted     bool          `db:"deleted"         json:"deleted"`
+	DeletedAt   *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
 }
 
 // LapBounds is the first and last sample timestamp recorded for one lap.
@@ -545,6 +571,14 @@ type IngestSampleInput struct {
 // below are optional, and omitting them all gives the original single-request
 // behaviour, so an older client keeps working unchanged.
 type BackfillSessionInput struct {
+	// SessionType is chosen by the driver before the session starts, not
+	// inferred from TrackConfigID — a hill climb or drag run may carry no
+	// track config at all, and a free drive can still name one. Resolved only
+	// on the path that creates the session, same as TrackConfigID and
+	// VehicleID below: a later chunk of an upload already under way must not
+	// re-decide what kind of session it was.
+	SessionType SessionType `json:"session_type" binding:"required"`
+
 	TrackConfigID *uuid.UUID `json:"track_config_id"`
 
 	// VehicleID names the car this session was run in. Omit it and the
@@ -617,7 +651,8 @@ type TelemetryQueryParams struct {
 
 // SessionQueryParams are query filters for GET /sessions.
 type SessionQueryParams struct {
-	Status SessionStatus `form:"status"`
-	Limit  int           `form:"limit"`
-	Offset int           `form:"offset"`
+	Status      SessionStatus `form:"status"`
+	SessionType SessionType   `form:"session_type"`
+	Limit       int           `form:"limit"`
+	Offset      int           `form:"offset"`
 }
