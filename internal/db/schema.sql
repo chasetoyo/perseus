@@ -168,7 +168,9 @@ CREATE TABLE public.session_summaries (
     score_overall double precision,
     computed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    score_version smallint DEFAULT 1 NOT NULL,
+    score_reasons jsonb
 );
 
 
@@ -189,6 +191,8 @@ CREATE TABLE public.sessions (
     deleted_at timestamp with time zone,
     upload_id text,
     vehicle_id uuid,
+    session_type text DEFAULT 'circuit'::text NOT NULL,
+    CONSTRAINT sessions_session_type_check CHECK ((session_type = ANY (ARRAY['circuit'::text, 'hill_climb'::text, 'free_drive'::text, 'drag'::text]))),
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
 
@@ -521,6 +525,13 @@ CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
 
 
 --
+-- Name: idx_sessions_user_session_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_session_type ON public.sessions USING btree (user_id, session_type);
+
+
+--
 -- Name: idx_sessions_user_status; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -800,4 +811,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260802000001'),
     ('20260802000002'),
     ('20260802000003'),
-    ('20260809000001');
+    ('20260809000001'),
+    ('20260829000001'),
+    ('20260830000001');

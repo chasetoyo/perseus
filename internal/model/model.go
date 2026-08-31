@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -520,7 +521,79 @@ type TelemetrySample struct {
 	RecordedAt time.Time        `db:"recorded_at" json:"recorded_at"`
 }
 
+// Score version identifiers. A row records which scorer produced it so that
+// clients and recalibration work can tell generations of scores apart.
+const (
+	// ScoreVersionLegacy is the pre-v1.5 scorer: fixed 85 mph performance
+	// reference, sample-rate-dependent handling, and 5.0 defaults.
+	ScoreVersionLegacy = 1
+	// ScoreVersionV15 is the v1.5 scorer: no fabricated defaults, jerk
+	// normalised by elapsed time, no absolute speed reference.
+	ScoreVersionV15 = 2
+)
+
+// Reasons a sub-score could not be computed. Stored in
+// SessionSummary.ScoreReasons keyed by the score's JSON field name.
+const (
+	// ReasonInsufficientLaps means too few scorable laps to say anything.
+	ReasonInsufficientLaps = "insufficient_laps"
+	// ReasonInsufficientSamples means too few usable telemetry samples.
+	ReasonInsufficientSamples = "insufficient_samples"
+	// ReasonNoReference means no benchmark exists to score against. Pace
+	// gains one when personal bests land (plan F8); until then performance
+	// has nothing honest to compare against.
+	ReasonNoReference = "no_reference"
+	// ReasonNoSubscores means every sub-score was null, so the weighted
+	// overall has no inputs.
+	ReasonNoSubscores = "no_subscores"
+)
+
+// ScoreReasons explains, per sub-score, why it is null. Keys are the score's
+// JSON field name (e.g. "score_consistency"); values are one of the Reason
+// constants above. Stored as JSONB.
+type ScoreReasons map[string]string
+
+// Value implements driver.Valuer, encoding the map as JSONB. A nil or empty
+// map stores SQL NULL rather than an empty object.
+func (r ScoreReasons) Value() (driver.Value, error) {
+	if len(r) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(map[string]string(r))
+	if err != nil {
+		return nil, fmt.Errorf("marshal score reasons: %w", err)
+	}
+	return b, nil
+}
+
+// Scan implements sql.Scanner for JSONB (and SQL NULL) input.
+func (r *ScoreReasons) Scan(src any) error {
+	if src == nil {
+		*r = nil
+		return nil
+	}
+	var b []byte
+	switch v := src.(type) {
+	case []byte:
+		b = v
+	case string:
+		b = []byte(v)
+	default:
+		return fmt.Errorf("scan score reasons: unsupported type %T", src)
+	}
+	m := make(map[string]string)
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("unmarshal score reasons: %w", err)
+	}
+	*r = m
+	return nil
+}
+
 // SessionSummary holds computed stats for a closed session.
+//
+// Every score field is nullable and genuinely null when it could not be
+// computed — never a neutral placeholder. ScoreReasons carries the reason for
+// each null, and ScoreVersion pins the scorer that produced the row.
 type SessionSummary struct {
 	ID               uuid.UUID        `db:"id"                json:"id"`
 	SessionID        uuid.UUID        `db:"session_id"        json:"session_id"`
@@ -535,6 +608,8 @@ type SessionSummary struct {
 	ScoreHandling    *float64         `db:"score_handling"    json:"score_handling,omitempty"`
 	ScorePerformance *float64         `db:"score_performance" json:"score_performance,omitempty"`
 	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
+	ScoreVersion     int              `db:"score_version"     json:"score_version"`
+	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
 	ComputedAt       *time.Time       `db:"computed_at"       json:"computed_at,omitempty"`
 }
 

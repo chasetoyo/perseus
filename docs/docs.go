@@ -2609,6 +2609,12 @@ const docTemplate = `{
                 "score_performance": {
                     "type": "number"
                 },
+                "score_reasons": {
+                    "type": "object"
+                },
+                "score_version": {
+                    "type": "integer"
+                },
                 "sector_times_ms": {
                     "type": "object"
                 },

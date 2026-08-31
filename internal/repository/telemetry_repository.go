@@ -471,7 +471,7 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
 		       score_consistency, score_handling, score_performance, score_overall,
-		       computed_at
+		       score_version, score_reasons, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -489,8 +489,8 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 			lap_count, total_time_ms, top_accel_g, sector_times_ms,
 			score_consistency, score_handling, score_performance, score_overall,
-			computed_at, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW())
+			score_version, score_reasons, computed_at, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -503,12 +503,14 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_handling    = EXCLUDED.score_handling,
 			score_performance = EXCLUDED.score_performance,
 			score_overall     = EXCLUDED.score_overall,
+			score_version     = EXCLUDED.score_version,
+			score_reasons     = EXCLUDED.score_reasons,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
 		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
 		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
-		s.ComputedAt,
+		s.ScoreVersion, s.ScoreReasons, s.ComputedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)
