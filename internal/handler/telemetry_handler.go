@@ -40,6 +40,90 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
 	router.GET("/sessions/:sessionID/samples", chain(h.listSamples)...)
 	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
+	router.GET("/sessions/:sessionID/segments", chain(h.getSegments)...)
+	router.GET("/sessions/:sessionID/opportunities", chain(h.getOpportunities)...)
+}
+
+// GetSegments godoc
+// @Summary      Segment times for a session
+// @Description  Returns the lap x segment matrix: one row per segment per lap,
+// @Description  with the time through it and what the car did inside it.
+// @Description
+// @Description  The lap is divided at the config's split lines, or — for configs
+// @Description  without them — at the midpoints between detected corners, so each
+// @Description  segment holds one corner. segment_source says which was used.
+// @Description
+// @Description  A config with neither yields an empty matrix and a segment_count
+// @Description  of 0 rather than an error: most track configs carry no geometry,
+// @Description  and lap-level analysis still works for them.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionSegmentsResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/segments [get]
+func (h *TelemetryHandler) getSegments(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for segments")
+		return
+	}
+
+	segments, err := h.service.GetSegments(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get segments")
+		return
+	}
+	c.JSON(http.StatusOK, segments)
+}
+
+// GetOpportunities godoc
+// @Summary      Ranked time loss for a session
+// @Description  Where the driver is losing the most time, largest gap first.
+// @Description
+// @Description  For each segment the response gives the driver's best clean-lap
+// @Description  time there, their median, and the difference — time they have
+// @Description  already proved they can find, since both numbers are their own.
+// @Description
+// @Description  theoretical_best_ms is the sum of the best time in every segment:
+// @Description  the lap they had in them today. Compare it to best_lap_ms.
+// @Description
+// @Description  Returns an empty ranking when the session has too few clean laps
+// @Description  to distinguish a mistake from an ordinary lap, or when the config
+// @Description  carries no geometry to segment on.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionOpportunitiesResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/opportunities [get]
+func (h *TelemetryHandler) getOpportunities(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for opportunities")
+		return
+	}
+
+	opportunities, err := h.service.GetOpportunities(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get opportunities")
+		return
+	}
+	c.JSON(http.StatusOK, opportunities)
 }
 
 // Backfill godoc

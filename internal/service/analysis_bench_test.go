@@ -90,3 +90,69 @@ func BenchmarkClassifyLaps(b *testing.B) {
 func closedLapForBench(sessionID uuid.UUID, lapNumber, durationMS int) model.Lap {
 	return closedLap(sessionID, lapNumber, durationMS)
 }
+
+// BenchmarkComputeSessionSegments measures the pass Phase 2 adds to the
+// pipeline. The §6 risk row deferred the streaming rework on the condition that
+// it be re-measured when F3 added passes over the samples — this is that
+// measurement.
+//
+// The work is one walk over each lap's samples to find boundary crossings plus
+// one walk per segment for the interior metrics, so it is linear in samples and
+// in segments, and cheap next to distance mapping.
+func BenchmarkComputeSessionSegments(b *testing.B) {
+	samples := benchSamples(benchSampleCount)
+	mapper := service.NewDistanceMapper(ovalLine(testCentre, 900, 200, 2000), service.DefaultDistanceMapperParams())
+	if mapper == nil {
+		b.Fatal("mapper should build")
+	}
+	mapper.MapSession(samples)
+
+	grouped := service.GroupSamplesByLap(samples)
+	sessionID := samples[0].SessionID
+	var laps []model.Lap
+	for lapNumber := range grouped {
+		laps = append(laps, closedLapForBench(sessionID, lapNumber, 200_000))
+	}
+
+	// A 12-segment lap, the shape a config with authored split lines gives.
+	boundaries := make([]float64, 0, 13)
+	length := mapper.LengthM()
+	for i := 0; i <= 12; i++ {
+		boundaries = append(boundaries, length*float64(i)/12)
+	}
+	plan := &service.SegmentPlan{Boundaries: boundaries, Source: model.SegmentSourceSplitLines, LengthM: length}
+
+	p := service.DefaultSegmentComputerParams()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		service.ComputeSessionSegments(sessionID, laps, grouped, plan, p)
+	}
+}
+
+// BenchmarkRankOpportunities covers the read path: the opportunities endpoint
+// recomputes the ranking on every request rather than storing it, so its cost
+// is a per-request cost rather than a per-session one.
+func BenchmarkRankOpportunities(b *testing.B) {
+	laps := make([]model.Lap, 0, 12)
+	var segments []model.LapSegment
+	sessionID := uuid.New()
+
+	for lapNumber := 1; lapNumber <= 12; lapNumber++ {
+		lap := closedLapForBench(sessionID, lapNumber, 200_000)
+		lap.Quality = model.LapQualityClean
+		laps = append(laps, lap)
+		for k := 0; k < 12; k++ {
+			segments = append(segments, model.LapSegment{
+				ID: uuid.New(), LapID: lap.ID, SessionID: sessionID,
+				SegmentIndex: k, DurationMS: 16_000 + (lapNumber*k)%700,
+				LapNumber: lapNumber,
+			})
+		}
+	}
+
+	p := service.DefaultSegmentComputerParams()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		service.RankOpportunities(segments, laps, p)
+	}
+}

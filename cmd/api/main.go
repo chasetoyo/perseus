@@ -187,8 +187,9 @@ func main() {
 
 	// Telemetry stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
-	summaryComputer := service.NewSummaryComputer(telemetryRepo, redisClient, logger)
-	telemetryService := service.NewTelemetryService(telemetryRepo, summaryComputer, vehicleService, logger)
+	segmentRepo := repository.NewSegmentRepository(database, logger)
+	summaryComputer := service.NewSummaryComputer(telemetryRepo, segmentRepo, redisClient, logger)
+	telemetryService := service.NewTelemetryService(telemetryRepo, segmentRepo, summaryComputer, vehicleService, logger)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, summaryComputer, logger)
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 

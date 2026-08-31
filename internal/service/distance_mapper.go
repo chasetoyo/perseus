@@ -177,6 +177,29 @@ func (m *DistanceMapper) project(s model.TelemetrySample, prevDistance float64) 
 	return distance, true
 }
 
+// DistanceAt is the arc length of the line point nearest an arbitrary point,
+// searched globally. Reports false when the point is farther from the line than
+// MaxOffLineM.
+//
+// Unlike project this takes no previous position, because its callers are
+// fixed track features — split-line midpoints, corner apexes — rather than a
+// moving car. There is no trajectory to disambiguate with, so a split line
+// placed near a crossover can in principle bind to the wrong side of it; that
+// is a property of the geometry, not of the search, and is why the derived
+// boundaries are sorted and de-duplicated before use.
+func (m *DistanceMapper) DistanceAt(p model.GeoPoint) (float64, bool) {
+	best, bestDistM := -1, math.MaxFloat64
+	for i := range m.line {
+		if d := HaversineM(p, m.line[i]); d < bestDistM {
+			best, bestDistM = i, d
+		}
+	}
+	if best < 0 || bestDistM > m.params.MaxOffLineM {
+		return 0, false
+	}
+	return m.cumulative[best], true
+}
+
 // indexAtDistance is the line index at or after an arc length, clamped to the
 // line. Distances outside the line are clamped rather than wrapped: a lap that
 // runs past the end of the line is better left unplaced than folded onto its

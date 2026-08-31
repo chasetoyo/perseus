@@ -300,6 +300,38 @@ definitions:
       started_at:
         type: string
     type: object
+  model.LapSegment:
+    properties:
+      created_at:
+        type: string
+      duration_ms:
+        type: integer
+      entry_offset_ms:
+        type: integer
+      entry_speed_mph:
+        type: number
+      exit_speed_mph:
+        type: number
+      id:
+        type: string
+      lap_id:
+        type: string
+      lap_number:
+        description: |-
+          LapNumber is joined from laps for read endpoints; it is not stored on
+          this table. Zero when the row was not read through a joining query.
+        type: integer
+      max_brake_g:
+        type: number
+      max_lat_g:
+        type: number
+      min_speed_mph:
+        type: number
+      segment_index:
+        type: integer
+      session_id:
+        type: string
+    type: object
   model.LoginRequest:
     properties:
       password:
@@ -351,6 +383,30 @@ definitions:
       session_id:
         type: string
       total_count:
+        type: integer
+    type: object
+  model.SegmentOpportunity:
+    properties:
+      best_lap_id:
+        type: string
+      best_lap_number:
+        type: integer
+      best_ms:
+        description: |-
+          BestMS is the quickest clean-lap time through this segment, and
+          BestLapID and BestLapNumber identify the lap that set it.
+        type: integer
+      lap_count:
+        description: |-
+          LapCount is how many clean laps this segment was timed on. A ranking
+          built on two laps deserves less trust than one built on twelve.
+        type: integer
+      loss_ms:
+        description: 'LossMS is MedianMS - BestMS: the time available in this segment.'
+        type: integer
+      median_ms:
+        type: integer
+      segment_index:
         type: integer
     type: object
   model.Session:
@@ -410,6 +466,43 @@ definitions:
       total_count:
         type: integer
     type: object
+  model.SessionOpportunitiesResponse:
+    properties:
+      best_lap_ms:
+        type: integer
+      clean_lap_count:
+        description: |-
+          CleanLapCount is how many laps the ranking was computed over, and
+          TheoreticalBestMS the sum of the best segment times across them.
+        type: integer
+      opportunities:
+        items:
+          $ref: '#/definitions/model.SegmentOpportunity'
+        type: array
+      segment_source:
+        type: string
+      session_id:
+        type: string
+      theoretical_best_ms:
+        type: integer
+    type: object
+  model.SessionSegmentsResponse:
+    properties:
+      segment_count:
+        description: |-
+          SegmentCount is the number of segments the lap was divided into;
+          SegmentSource is one of the SegmentSource constants. Empty and zero
+          when the config carried no geometry to segment on.
+        type: integer
+      segment_source:
+        type: string
+      segments:
+        items:
+          $ref: '#/definitions/model.LapSegment'
+        type: array
+      session_id:
+        type: string
+    type: object
   model.SessionStatus:
     enum:
     - staging
@@ -427,6 +520,8 @@ definitions:
       avg_lap_ms:
         type: integer
       best_lap_ms:
+        type: integer
+      clean_lap_count:
         type: integer
       computed_at:
         type: string
@@ -448,8 +543,23 @@ definitions:
         type: integer
       sector_times_ms:
         type: object
+      segment_count:
+        description: |-
+          SegmentCount is how many segments the lap was divided into and
+          SegmentSource one of the SegmentSource constants. Both null when the
+          config carried no geometry to segment on, which is the common case.
+        type: integer
+      segment_source:
+        type: string
       session_id:
         type: string
+      theoretical_best_ms:
+        description: |-
+          TheoreticalBestMS is the sum of the driver's best time in each segment
+          — the lap they demonstrably had in them. Null when the config has no
+          segment geometry, or when no segment was timed on a clean lap.
+          CleanLapCount is how many clean laps the session produced.
+        type: integer
       top_accel_g:
         type: number
       top_speed_mph:
@@ -1329,6 +1439,55 @@ paths:
       summary: List laps for a session
       tags:
       - Telemetry
+  /api/v1/sessions/{sessionID}/opportunities:
+    get:
+      description: |-
+        Where the driver is losing the most time, largest gap first.
+
+        For each segment the response gives the driver's best clean-lap
+        time there, their median, and the difference — time they have
+        already proved they can find, since both numbers are their own.
+
+        theoretical_best_ms is the sum of the best time in every segment:
+        the lap they had in them today. Compare it to best_lap_ms.
+
+        Returns an empty ranking when the session has too few clean laps
+        to distinguish a mistake from an ordinary lap, or when the config
+        carries no geometry to segment on.
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionOpportunitiesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Ranked time loss for a session
+      tags:
+      - Telemetry
   /api/v1/sessions/{sessionID}/samples:
     get:
       description: Paginated sample list for a session; filter by lap with ?lap=N
@@ -1372,6 +1531,53 @@ paths:
       security:
       - OAuth2Password: []
       summary: List telemetry samples
+      tags:
+      - Telemetry
+  /api/v1/sessions/{sessionID}/segments:
+    get:
+      description: |-
+        Returns the lap x segment matrix: one row per segment per lap,
+        with the time through it and what the car did inside it.
+
+        The lap is divided at the config's split lines, or — for configs
+        without them — at the midpoints between detected corners, so each
+        segment holds one corner. segment_source says which was used.
+
+        A config with neither yields an empty matrix and a segment_count
+        of 0 rather than an error: most track configs carry no geometry,
+        and lap-level analysis still works for them.
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSegmentsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Segment times for a session
       tags:
       - Telemetry
   /api/v1/sessions/{sessionID}/summary:

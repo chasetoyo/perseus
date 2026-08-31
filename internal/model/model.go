@@ -571,6 +571,97 @@ type TelemetrySample struct {
 	RecordedAt time.Time `db:"recorded_at" json:"recorded_at"`
 }
 
+// ConfigGeometry is the geometry a track config offers the analysis layer.
+// Every field is independently optional: most seeded configs have none of it,
+// and each analysis stage degrades on its own rather than the set failing
+// together.
+type ConfigGeometry struct {
+	DrivingLine *json.RawMessage `db:"sample_driving_line"`
+	SplitLines  *json.RawMessage `db:"split_lines"`
+	Corners     *json.RawMessage `db:"corners"`
+}
+
+// Sources a segmentation can be derived from, recorded so a client can tell an
+// authored split from an inferred one.
+const (
+	// SegmentSourceSplitLines is the config's authored split_lines — the
+	// driver's or the track's own sector boundaries.
+	SegmentSourceSplitLines = "split_lines"
+	// SegmentSourceCorners is derived: boundaries placed at the midpoints
+	// between detected corners, so each segment holds exactly one corner.
+	SegmentSourceCorners = "corners"
+)
+
+// LapSegment is one lap's time and behaviour through one segment of the lap.
+//
+// EntryOffsetMS and DurationMS are measured from boundary crossings
+// interpolated between samples, not from the samples themselves, so a segment
+// time does not quantise to the device's sample interval.
+type LapSegment struct {
+	ID            uuid.UUID `db:"id"            json:"id"`
+	LapID         uuid.UUID `db:"lap_id"        json:"lap_id"`
+	SessionID     uuid.UUID `db:"session_id"    json:"session_id"`
+	SegmentIndex  int       `db:"segment_index" json:"segment_index"`
+	EntryOffsetMS int       `db:"entry_offset_ms" json:"entry_offset_ms"`
+	DurationMS    int       `db:"duration_ms"     json:"duration_ms"`
+
+	EntrySpeedMPH *float64 `db:"entry_speed_mph" json:"entry_speed_mph,omitempty"`
+	MinSpeedMPH   *float64 `db:"min_speed_mph"   json:"min_speed_mph,omitempty"`
+	ExitSpeedMPH  *float64 `db:"exit_speed_mph"  json:"exit_speed_mph,omitempty"`
+	MaxLatG       *float64 `db:"max_lat_g"       json:"max_lat_g,omitempty"`
+	MaxBrakeG     *float64 `db:"max_brake_g"     json:"max_brake_g,omitempty"`
+
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+
+	// LapNumber is joined from laps for read endpoints; it is not stored on
+	// this table. Zero when the row was not read through a joining query.
+	LapNumber int `db:"lap_number" json:"lap_number,omitempty"`
+}
+
+// SegmentOpportunity ranks how much time a driver is leaving in one segment,
+// measured against their own best there rather than against anyone else.
+//
+// The gap is median-minus-best, not mean-minus-best: the median is what the
+// driver actually does most laps, so the gap is the time they would recover by
+// repeating a lap they have already driven.
+type SegmentOpportunity struct {
+	SegmentIndex int `json:"segment_index"`
+	// BestMS is the quickest clean-lap time through this segment, and
+	// BestLapID and BestLapNumber identify the lap that set it.
+	BestMS        int       `json:"best_ms"`
+	BestLapID     uuid.UUID `json:"best_lap_id"`
+	BestLapNumber int       `json:"best_lap_number"`
+	MedianMS      int       `json:"median_ms"`
+	// LossMS is MedianMS - BestMS: the time available in this segment.
+	LossMS int `json:"loss_ms"`
+	// LapCount is how many clean laps this segment was timed on. A ranking
+	// built on two laps deserves less trust than one built on twelve.
+	LapCount int `json:"lap_count"`
+}
+
+// SessionSegmentsResponse is the lap x segment matrix for one session.
+type SessionSegmentsResponse struct {
+	SessionID uuid.UUID `json:"session_id"`
+	// SegmentCount is the number of segments the lap was divided into;
+	// SegmentSource is one of the SegmentSource constants. Empty and zero
+	// when the config carried no geometry to segment on.
+	SegmentCount  int          `json:"segment_count"`
+	SegmentSource string       `json:"segment_source,omitempty"`
+	Segments      []LapSegment `json:"segments"`
+}
+
+// SessionOpportunitiesResponse is the ranked time-loss list for one session.
+type SessionOpportunitiesResponse struct {
+	SessionID uuid.UUID `json:"session_id"`
+	// CleanLapCount is how many laps the ranking was computed over, and
+	// TheoreticalBestMS the sum of the best segment times across them.
+	CleanLapCount     int                  `json:"clean_lap_count"`
+	TheoreticalBestMS *int                 `json:"theoretical_best_ms,omitempty"`
+	BestLapMS         *int                 `json:"best_lap_ms,omitempty"`
+	SegmentSource     string               `json:"segment_source,omitempty"`
+	Opportunities     []SegmentOpportunity `json:"opportunities"`
+}
+
 // Score version identifiers. A row records which scorer produced it so that
 // clients and recalibration work can tell generations of scores apart.
 const (
@@ -660,7 +751,21 @@ type SessionSummary struct {
 	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
 	ScoreVersion     int              `db:"score_version"     json:"score_version"`
 	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
-	ComputedAt       *time.Time       `db:"computed_at"       json:"computed_at,omitempty"`
+
+	// TheoreticalBestMS is the sum of the driver's best time in each segment
+	// — the lap they demonstrably had in them. Null when the config has no
+	// segment geometry, or when no segment was timed on a clean lap.
+	// CleanLapCount is how many clean laps the session produced.
+	TheoreticalBestMS *int `db:"theoretical_best_ms" json:"theoretical_best_ms,omitempty"`
+	CleanLapCount     *int `db:"clean_lap_count"     json:"clean_lap_count,omitempty"`
+
+	// SegmentCount is how many segments the lap was divided into and
+	// SegmentSource one of the SegmentSource constants. Both null when the
+	// config carried no geometry to segment on, which is the common case.
+	SegmentCount  *int    `db:"segment_count"  json:"segment_count,omitempty"`
+	SegmentSource *string `db:"segment_source" json:"segment_source,omitempty"`
+
+	ComputedAt *time.Time `db:"computed_at" json:"computed_at,omitempty"`
 }
 
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────

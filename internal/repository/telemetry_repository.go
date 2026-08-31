@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -48,7 +47,7 @@ type TelemetryRepository interface {
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
 	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
 	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
-	GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error)
+	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
 
 	// Summary
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
@@ -501,25 +500,30 @@ func (r *telemetryRepository) UpdateSessionFrameAlignment(ctx context.Context, s
 	return nil
 }
 
-// GetDrivingLineForSession returns the sample_driving_line of the config the
-// session was recorded against. Returns nil, nil when the session has no
-// config or the config has no line — both ordinary, and both meaning distance
-// mapping is simply unavailable rather than broken.
-func (r *telemetryRepository) GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error) {
-	var line *json.RawMessage
-	err := r.db.QueryRowContext(ctx, `
-		SELECT tc.sample_driving_line
+// GetConfigGeometryForSession returns the geometry of the config the session
+// was recorded against: the driving line distance mapping projects onto, and
+// the split lines and corners segmentation is derived from.
+//
+// One query for all three because the summary pipeline needs them together and
+// they come from the same row. Returns nil, nil when the session has no config
+// at all; individual fields are nil when the config simply lacks that geometry.
+// Both are ordinary — most seeded configs have none of it — and mean the
+// dependent analysis is unavailable rather than broken.
+func (r *telemetryRepository) GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error) {
+	var geom model.ConfigGeometry
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT tc.sample_driving_line, tc.split_lines, tc.corners
 		FROM sessions s
 		JOIN track_configs tc ON tc.id = s.track_config_id
 		WHERE s.id = $1`, sessionID,
-	).Scan(&line)
+	).StructScan(&geom)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get driving line for session: %w", err)
+		return nil, fmt.Errorf("get config geometry for session: %w", err)
 	}
-	return line, nil
+	return &geom, nil
 }
 
 // ── Samples ───────────────────────────────────────────────────────────────────
@@ -603,7 +607,8 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
 		       score_consistency, score_handling, score_performance, score_overall,
-		       score_version, score_reasons, computed_at
+		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+		       segment_count, segment_source, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -621,8 +626,9 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 			lap_count, total_time_ms, top_accel_g, sector_times_ms,
 			score_consistency, score_handling, score_performance, score_overall,
-			score_version, score_reasons, computed_at, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW(),NOW())
+			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+			segment_count, segment_source, computed_at, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -637,12 +643,17 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_overall     = EXCLUDED.score_overall,
 			score_version     = EXCLUDED.score_version,
 			score_reasons     = EXCLUDED.score_reasons,
+			theoretical_best_ms = EXCLUDED.theoretical_best_ms,
+			clean_lap_count     = EXCLUDED.clean_lap_count,
+			segment_count       = EXCLUDED.segment_count,
+			segment_source      = EXCLUDED.segment_source,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
 		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
 		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
-		s.ScoreVersion, s.ScoreReasons, s.ComputedAt,
+		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
+		s.SegmentCount, s.SegmentSource, s.ComputedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)

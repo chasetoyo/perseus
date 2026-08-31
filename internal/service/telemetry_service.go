@@ -24,6 +24,8 @@ type TelemetryService interface {
 	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
 	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	GetSegments(ctx context.Context, sessionID uuid.UUID) (*model.SessionSegmentsResponse, error)
+	GetOpportunities(ctx context.Context, sessionID uuid.UUID) (*model.SessionOpportunitiesResponse, error)
 	DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error
 }
 
@@ -36,6 +38,7 @@ type vehicleResolver interface {
 
 type telemetryService struct {
 	repo     repository.TelemetryRepository
+	segments repository.SegmentRepository
 	computer SummaryComputer
 	vehicles vehicleResolver
 	log      *zap.Logger
@@ -43,12 +46,14 @@ type telemetryService struct {
 
 // NewTelemetryService constructs a TelemetryService.
 // computer may be nil — ComputeSummary returns ErrNotImplemented when nil.
+// segments may be nil, in which case the segment endpoints return
+// ErrNotImplemented.
 // vehicles may be nil, in which case sessions are recorded without a vehicle.
-func NewTelemetryService(repo repository.TelemetryRepository, computer SummaryComputer, vehicles vehicleResolver, log *zap.Logger) TelemetryService {
+func NewTelemetryService(repo repository.TelemetryRepository, segments repository.SegmentRepository, computer SummaryComputer, vehicles vehicleResolver, log *zap.Logger) TelemetryService {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &telemetryService{repo: repo, computer: computer, vehicles: vehicles, log: log}
+	return &telemetryService{repo: repo, segments: segments, computer: computer, vehicles: vehicles, log: log}
 }
 
 // resolveVehicle asks the garage which vehicle this session belongs to,
@@ -395,6 +400,87 @@ func (s *telemetryService) ComputeSummary(ctx context.Context, sessionID uuid.UU
 		return nil, fmt.Errorf("compute summary: %w", err)
 	}
 	return s.GetSummary(ctx, sessionID)
+}
+
+// GetSegments returns the session's lap × segment matrix.
+//
+// A session with no stored segments is not an error: most track configs carry
+// no split lines or corners, and the honest answer is an empty matrix with a
+// zero segment count rather than a 404 the client has to special-case.
+func (s *telemetryService) GetSegments(ctx context.Context, sessionID uuid.UUID) (*model.SessionSegmentsResponse, error) {
+	if s.segments == nil {
+		return nil, fmt.Errorf("get segments: %w", model.ErrNotImplemented)
+	}
+
+	segments, err := s.segments.ListSegmentsBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get segments: %w", err)
+	}
+
+	out := &model.SessionSegmentsResponse{SessionID: sessionID, Segments: segments}
+	if out.Segments == nil {
+		out.Segments = []model.LapSegment{}
+	}
+
+	// The count and provenance live on the summary because they describe the
+	// segmentation, not any one row. A session whose summary has not been
+	// computed yet simply reports neither.
+	if summary, err := s.repo.GetSummaryBySessionID(ctx, sessionID); err == nil {
+		if summary.SegmentCount != nil {
+			out.SegmentCount = *summary.SegmentCount
+		}
+		if summary.SegmentSource != nil {
+			out.SegmentSource = *summary.SegmentSource
+		}
+	} else if !errors.Is(err, model.ErrNotFound) {
+		return nil, fmt.Errorf("get segments summary: %w", err)
+	}
+
+	return out, nil
+}
+
+// GetOpportunities returns the ranked list of where the driver is losing time.
+//
+// The ranking is computed on read rather than stored. It is a pure function of
+// the segments already persisted and costs a sort over a few hundred rows, so
+// storing it would buy nothing and add a second thing to invalidate when a
+// session is recomputed.
+func (s *telemetryService) GetOpportunities(ctx context.Context, sessionID uuid.UUID) (*model.SessionOpportunitiesResponse, error) {
+	if s.segments == nil {
+		return nil, fmt.Errorf("get opportunities: %w", model.ErrNotImplemented)
+	}
+
+	segments, err := s.segments.ListSegmentsBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get opportunities: %w", err)
+	}
+	laps, err := s.repo.ListLapsBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get opportunities laps: %w", err)
+	}
+
+	out := &model.SessionOpportunitiesResponse{
+		SessionID:     sessionID,
+		Opportunities: RankOpportunities(segments, laps, DefaultSegmentComputerParams()),
+	}
+	if out.Opportunities == nil {
+		out.Opportunities = []model.SegmentOpportunity{}
+	}
+
+	if summary, err := s.repo.GetSummaryBySessionID(ctx, sessionID); err == nil {
+		out.TheoreticalBestMS = summary.TheoreticalBestMS
+		out.BestLapMS = summary.BestLapMS
+		if summary.CleanLapCount != nil {
+			out.CleanLapCount = *summary.CleanLapCount
+		}
+		if summary.SegmentSource != nil {
+			out.SegmentSource = *summary.SegmentSource
+		}
+	} else if !errors.Is(err, model.ErrNotFound) {
+		return nil, fmt.Errorf("get opportunities summary: %w", err)
+	}
+
+	return out, nil
 }
 
 // ─── Validation helpers ────────────────────────────────────────────────────────

@@ -337,18 +337,19 @@ func TestUpdateSessionFrameAlignment(t *testing.T) {
 	assert.Nil(t, sess.AccelRotationConfidence)
 }
 
-func TestGetDrivingLineForSession(t *testing.T) {
+func TestGetConfigGeometryForSession(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())
 	ctx := context.Background()
 
 	// A session with no track config at all.
 	sessionID, _, _ := newSessionWithLapsAndSamples(t, db, repo)
-	line, err := repo.GetDrivingLineForSession(ctx, sessionID)
+	geom, err := repo.GetConfigGeometryForSession(ctx, sessionID)
 	require.NoError(t, err, "no config is ordinary, not an error")
-	assert.Nil(t, line)
+	assert.Nil(t, geom)
 
-	// A session against a real config that carries a driving line.
+	// A config carrying a driving line but no splits or corners — the common
+	// case, and the one where each field must be independently nil.
 	userID := newUser(t, db)
 	trackID, configID := newTrackWithConfig(t, db)
 	_, err = db.Exec(
@@ -359,10 +360,28 @@ func TestGetDrivingLineForSession(t *testing.T) {
 	sess, err := repo.CreateSession(ctx, userID, &configID, nil, model.SessionTypeCircuit, model.SessionStatusActive, time.Now().UTC())
 	require.NoError(t, err)
 
-	line, err = repo.GetDrivingLineForSession(ctx, sess.ID)
+	geom, err = repo.GetConfigGeometryForSession(ctx, sess.ID)
 	require.NoError(t, err)
-	require.NotNil(t, line)
-	assert.Contains(t, string(*line), "36.58")
+	require.NotNil(t, geom)
+	require.NotNil(t, geom.DrivingLine)
+	assert.Contains(t, string(*geom.DrivingLine), "36.58")
+	assert.Nil(t, geom.SplitLines)
+	assert.Nil(t, geom.Corners)
+
+	// Splits and corners come back on the same read.
+	_, err = db.Exec(
+		`UPDATE track_configs SET split_lines = $2::jsonb, corners = $3::jsonb WHERE id = $1`,
+		configID,
+		`[[36.585,-121.755,36.586,-121.756]]`,
+		`[[36.588,-121.758]]`)
+	require.NoError(t, err)
+
+	geom, err = repo.GetConfigGeometryForSession(ctx, sess.ID)
+	require.NoError(t, err)
+	require.NotNil(t, geom.SplitLines)
+	require.NotNil(t, geom.Corners)
+	assert.Contains(t, string(*geom.SplitLines), "36.585")
+	assert.Contains(t, string(*geom.Corners), "36.588")
 
 	_ = trackID
 }

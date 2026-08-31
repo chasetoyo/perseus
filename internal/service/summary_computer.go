@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -36,7 +35,12 @@ type summaryRepository interface {
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
 	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
 	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
-	GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error)
+	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
+}
+
+// summarySegmentRepository is the subset of SegmentRepository needed here.
+type summarySegmentRepository interface {
+	ReplaceSegmentsForSession(ctx context.Context, sessionID uuid.UUID, segments []model.LapSegment) error
 }
 
 // summaryRedisClient is the subset of go-redis needed here.
@@ -46,17 +50,23 @@ type summaryRedisClient interface {
 }
 
 type summaryComputer struct {
-	repo summaryRepository
-	rdb  summaryRedisClient
-	log  *zap.Logger
+	repo     summaryRepository
+	segments summarySegmentRepository
+	rdb      summaryRedisClient
+	log      *zap.Logger
 }
 
 // NewSummaryComputer constructs a SummaryComputer.
-func NewSummaryComputer(repo summaryRepository, rdb summaryRedisClient, log *zap.Logger) SummaryComputer {
+//
+// segments may be nil, in which case segment timing is skipped and the summary
+// carries no theoretical best — the same degradation a session with no track
+// geometry gets, and the reason the pipeline treats a missing segment store as
+// ordinary rather than fatal.
+func NewSummaryComputer(repo summaryRepository, segments summarySegmentRepository, rdb summaryRedisClient, log *zap.Logger) SummaryComputer {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &summaryComputer{repo: repo, rdb: rdb, log: log}
+	return &summaryComputer{repo: repo, segments: segments, rdb: rdb, log: log}
 }
 
 func summaryLockKey(sessionID uuid.UUID) string {
@@ -102,10 +112,15 @@ func (c *summaryComputer) DispatchIfAbsent(ctx context.Context, sessionID uuid.U
 // Classification uses the mapped, aligned samples, and scoring consumes only
 // the laps classification kept.
 //
+// Segment timing comes after classification because the time-loss ranking and
+// the theoretical best are defined over clean laps only, and before scoring
+// because the summary reports the theoretical best alongside the scores.
+//
 // Each stage degrades rather than fails: a session with no driving line still
-// gets classified and scored, and one whose frame cannot be fitted is scored on
-// the raw axes with the failure recorded. Never fail the summary — a session
-// with partial analysis is far better than a session with none.
+// gets classified and scored, one with no split lines or corners is scored
+// without segments, and one whose frame cannot be fitted is scored on the raw
+// axes with the failure recorded. Never fail the summary — a session with
+// partial analysis is far better than a session with none.
 func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
 	laps, err := c.repo.ListLapsBySessionID(ctx, sessionID)
 	if err != nil {
@@ -116,15 +131,35 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		return fmt.Errorf("get samples: %w", err)
 	}
 
-	c.alignFrame(ctx, sessionID, samples)
-	c.mapDistances(ctx, sessionID, samples)
-	laps = c.classifyLaps(ctx, sessionID, laps, samples)
+	geom := c.loadGeometry(ctx, sessionID)
 
-	summary := computeSessionSummary(sessionID, laps, samples, DefaultScoringParams())
+	c.alignFrame(ctx, sessionID, samples)
+	mapper := c.mapDistances(ctx, sessionID, samples, geom)
+	laps = c.classifyLaps(ctx, sessionID, laps, samples)
+	plan, segments := c.computeSegments(ctx, sessionID, laps, samples, geom, mapper)
+
+	summary := computeSessionSummary(sessionID, laps, samples, segments, plan,
+		DefaultScoringParams(), DefaultSegmentComputerParams())
 	if err := c.repo.UpsertSummary(ctx, summary); err != nil {
 		return fmt.Errorf("upsert summary: %w", err)
 	}
 	return nil
+}
+
+// loadGeometry fetches the config's geometry once for the stages that need it.
+// A failure is logged and treated as "no geometry", which costs distance
+// mapping and segments but still yields a summary.
+func (c *summaryComputer) loadGeometry(ctx context.Context, sessionID uuid.UUID) model.ConfigGeometry {
+	geom, err := c.repo.GetConfigGeometryForSession(ctx, sessionID)
+	if err != nil {
+		c.log.Warn("load config geometry failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return model.ConfigGeometry{}
+	}
+	if geom == nil {
+		return model.ConfigGeometry{}
+	}
+	return *geom
 }
 
 // alignFrame derives the accelerometer rotation, applies it to samples in
@@ -157,31 +192,64 @@ func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, s
 // mapDistances projects samples onto the config's racing line and persists the
 // arc lengths. A session with no config, no driving line, or a line too short
 // to describe a lap simply keeps null distances.
-func (c *summaryComputer) mapDistances(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) {
-	raw, err := c.repo.GetDrivingLineForSession(ctx, sessionID)
-	if err != nil {
-		c.log.Warn("load driving line failed",
-			zap.String("session_id", sessionID.String()), zap.Error(err))
-		return
-	}
-
-	line := ParseDrivingLine(raw)
+//
+// Returns the mapper so segmentation can reuse it: the same resampled line that
+// places samples along the lap is what places the segment boundaries, and
+// building it twice would be both wasteful and a way for the two to disagree.
+// Returns nil when there is no usable line.
+func (c *summaryComputer) mapDistances(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample, geom model.ConfigGeometry) *DistanceMapper {
+	line := ParseDrivingLine(geom.DrivingLine)
 	mapper := NewDistanceMapper(line, DefaultDistanceMapperParams())
 	if mapper == nil {
 		c.log.Debug("distance mapping skipped: no usable driving line",
 			zap.String("session_id", sessionID.String()))
-		return
+		return nil
 	}
 
 	placed := mapper.MapSession(samples)
 	if err := c.repo.UpdateSampleDistances(ctx, samples); err != nil {
 		c.log.Warn("persist sample distances failed",
 			zap.String("session_id", sessionID.String()), zap.Error(err))
-		return
+		return mapper
 	}
 	c.log.Debug("distance mapping complete",
 		zap.String("session_id", sessionID.String()),
 		zap.Int("placed", placed), zap.Int("total", len(samples)))
+	return mapper
+}
+
+// computeSegments divides the lap and times every lap through it, persisting
+// the result. Returns the plan and the segments so the summary can derive the
+// theoretical best from them without a round trip.
+//
+// A session with no segment geometry returns nothing and still clears any
+// previously stored segments: recomputing against a config that lost its splits
+// must not leave the old segmentation behind claiming to describe this session.
+func (c *summaryComputer) computeSegments(ctx context.Context, sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample, geom model.ConfigGeometry, mapper *DistanceMapper) (*SegmentPlan, []model.LapSegment) {
+	if c.segments == nil {
+		return nil, nil
+	}
+
+	params := DefaultSegmentComputerParams()
+	plan := DeriveSegmentPlan(geom, mapper, params)
+	if plan == nil {
+		c.log.Debug("segmentation skipped: no split lines or corners",
+			zap.String("session_id", sessionID.String()))
+	}
+
+	segments := ComputeSessionSegments(sessionID, laps, GroupSamplesByLap(samples), plan, params)
+	if err := c.segments.ReplaceSegmentsForSession(ctx, sessionID, segments); err != nil {
+		c.log.Warn("persist lap segments failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+	if plan != nil {
+		c.log.Debug("segment timing complete",
+			zap.String("session_id", sessionID.String()),
+			zap.Int("segments_per_lap", plan.Count()),
+			zap.String("source", plan.Source),
+			zap.Int("rows", len(segments)))
+	}
+	return plan, segments
 }
 
 // classifyLaps labels every lap and persists the labels, returning the
@@ -197,7 +265,7 @@ func (c *summaryComputer) classifyLaps(ctx context.Context, sessionID uuid.UUID,
 	return classified
 }
 
-func computeSessionSummary(sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample, p ScoringParams) *model.SessionSummary {
+func computeSessionSummary(sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample, segments []model.LapSegment, plan *SegmentPlan, p ScoringParams, sp SegmentComputerParams) *model.SessionSummary {
 	racingLaps := scorableLaps(laps)
 
 	s := &model.SessionSummary{
@@ -205,6 +273,22 @@ func computeSessionSummary(sessionID uuid.UUID, laps []model.Lap, samples []mode
 		SessionID:    sessionID,
 		ScoreVersion: model.ScoreVersionV15,
 		ScoreReasons: make(model.ScoreReasons),
+	}
+
+	// F4. Reported whenever segments exist, independently of the scores: the
+	// theoretical best is a measurement, not a judgement, and is the single
+	// most motivating number the summary carries.
+	cleanCount := 0
+	for _, l := range laps {
+		if l.IsClean() {
+			cleanCount++
+		}
+	}
+	s.CleanLapCount = &cleanCount
+	s.TheoreticalBestMS = TheoreticalBestMS(segments, laps, plan, sp)
+	if plan.Count() > 0 {
+		count, source := plan.Count(), plan.Source
+		s.SegmentCount, s.SegmentSource = &count, &source
 	}
 
 	if len(racingLaps) > 0 {

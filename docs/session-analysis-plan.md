@@ -9,7 +9,7 @@ replacement for the four session scores, which are currently measuring the wrong
 | **Branch** | `update-sessions` |
 | **Scope** | circuit + free drive |
 | **Excluded** | track leaderboards; hill-climb / drag-specific analysis |
-| **Progress** | Phases 0–1 ✅ shipped · Phases 2–5 not started |
+| **Progress** | Phases 0–2 ✅ shipped · Phases 3–5 not started |
 
 ---
 
@@ -289,7 +289,7 @@ ALTER TABLE laps
 
 Ordered by dependency, not by value. F3 and F4 are the ones that change what the product *is*.
 
-### F3 — Segment timing & time-loss ranking
+### F3 — Segment timing & time-loss ranking ✅
 
 The core feature. Split every lap at `split_lines` — or, for configs without them, at midpoints
 between detected `corners` — and record a row per segment per lap. Then the headline output is a
@@ -326,7 +326,7 @@ CREATE INDEX idx_lap_segments_session ON lap_segments (session_id, segment_index
   `GET /sessions/:id/opportunities` (ranked time loss)
 - **Size** — L · ~4 days
 
-### F4 — Theoretical best lap
+### F4 — Theoretical best lap ✅
 
 Sum of your best time in each segment. Nearly free once F3 exists, and it is the single most
 motivating number the app can show: *"you have a 1:52.3 in you today — you drove 1:54.1."* Every
@@ -627,7 +627,8 @@ than baked into the samples: a better estimator can revisit it without a data mi
 
 - **`incident` is never assigned.** It needs a segment >3σ slow with a speed collapse inside it.
   Such laps currently land as `traffic`, which excludes them from clean-lap analysis just the
-  same — the label is wrong, the exclusion is right. F3 fixes the label.
+  same — the label is wrong, the exclusion is right. F3 fixes the label. *(F3 shipped in Phase 2
+  and this was not done — the segment times it needs now exist. See the Phase 2 record.)*
 - **`traffic` is an outlier lap time, not a segment shape.** On totals alone it cannot separate
   "held up in two corners" from "drove badly everywhere", so it will also catch a genuinely poor
   lap. That trade is deliberate: a wrongly-excluded lap costs one data point, a wrongly-included
@@ -658,12 +659,116 @@ than baked into the samples: a better estimator can revisit it without a data mi
 | `internal/repository/telemetry_repository_test.go` | integration coverage for the four new statements |
 | `docs/swagger.*`, `internal/db/schema.sql` | regenerated |
 
-### Phase 2 — Time-loss attribution
+### Phase 2 — Time-loss attribution (shipped)
 
 F3 segments and F4 theoretical best. This is the phase that changes the product category — the
 first release where the app can tell a driver *where* the time is.
 
-**Ships:** opportunities list, theoretical best · **Size:** ~1 week
+**Ships:** opportunities list, theoretical best · **Size:** ~1 week · **Status:** ✅ complete
+
+#### What shipped
+
+| Piece | Where | Notes |
+|---|---|---|
+| **Segmentation** | `internal/service/segment_computer.go` | `DeriveSegmentPlan` prefers authored `split_lines`, falling back to midpoints between detected `corners` so each segment holds exactly one corner. Boundaries crowded closer than `MinSegmentLengthM` are dropped rather than merged. A config with neither yields no plan. |
+| **Segment timing** | same | `ComputeLapSegments` interpolates each boundary crossing between the two samples that straddle it, so a segment time does not quantise to the device's sample grid. Verified invariant between 10 Hz and 2 Hz recordings of the same lap. |
+| **Time-loss ranking** | same | `RankOpportunities` ranks segments by median-minus-best over clean laps only. Median, not mean, so the gap is time the driver has already proved they can find. |
+| **Theoretical best** | same | `TheoreticalBestMS` sums the best clean-lap time in every segment, and returns null unless *every* segment has one. |
+| **Persistence** | `internal/repository/segment_repository.go` | `ReplaceSegmentsForSession` deletes and re-inserts in one transaction; `ListSegmentsBySessionID` joins `lap_number` and orders as a matrix. |
+| **Endpoints** | `internal/handler/telemetry_handler.go` | `GET /sessions/:id/segments` · `GET /sessions/:id/opportunities` |
+
+Segment times are anchored so that they sum to the lap's recorded duration. This is what makes
+the theoretical best comparable to `best_lap_ms` at all: the last sample of a lap falls up to
+one sample interval short of the finish line, and without the anchor every theoretical best
+would carry a systematic bias against the number it is displayed next to.
+
+The opportunities ranking is computed on read rather than stored. It is a pure function of the
+persisted segments and costs ~20 µs, so storing it would buy nothing and add a second thing to
+invalidate on recompute.
+
+#### Schema
+
+```sql
+CREATE TABLE lap_segments (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  lap_id uuid NOT NULL REFERENCES laps(id) ON DELETE CASCADE,
+  session_id uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  segment_index smallint NOT NULL,
+  entry_offset_ms integer NOT NULL,
+  duration_ms integer NOT NULL,
+  entry_speed_mph double precision, min_speed_mph double precision,
+  exit_speed_mph double precision, max_lat_g double precision,
+  max_brake_g double precision,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (lap_id, segment_index)
+);
+CREATE INDEX idx_lap_segments_session ON lap_segments (session_id, segment_index);
+
+ALTER TABLE session_summaries
+    ADD COLUMN theoretical_best_ms integer,
+    ADD COLUMN clean_lap_count     integer,
+    ADD COLUMN segment_count       smallint,
+    ADD COLUMN segment_source      text;   -- 'split_lines' | 'corners'
+```
+
+`segment_count` and `segment_source` are stored rather than re-derived on read: deriving them
+means resampling the driving line and projecting every boundary onto it, which is a read-path
+cost and a second place for the answer to drift from the segments actually stored.
+
+#### Compute cost — re-measured
+
+The §6 risk row deferred the streaming rework on condition that it be re-measured once F3 added
+passes over the samples. At the same worst case as Phase 1 — 48,000 samples, M3:
+
+| Stage | Cost |
+|---|---|
+| Distance mapping | 311 ms |
+| **Segment timing (new)** | **1.9 ms** |
+| Opportunities ranking (per request) | 0.02 ms |
+
+Segment timing is linear in samples and in segments and is negligible beside distance mapping.
+**The streaming rework is still not needed** and should stay unbuilt.
+
+#### Deliberately deferred
+
+- **The lap classifier was not sharpened.** F2 says `traffic` becomes "slow in one or two
+  segments, normal everywhere else" once segment times exist, and `incident` becomes assignable
+  — both are now unblocked and neither was done. `traffic` is still an outlier lap total and
+  `incident` is still never assigned. This is the most valuable follow-up on this list, and it
+  is a small one now that `lap_segments` is populated.
+- **No fallback for configs without a driving line.** Segmentation needs `distance_m`, so a
+  config with `split_lines` but no `sample_driving_line` gets no segments even though split-line
+  crossings could be detected geometrically from raw GPS. The §6 mitigation — trigger
+  `DeriveGeometry` on session close for configs lacking geometry — closes this more cheaply than
+  a second timing path would.
+- **Segments have no provenance flag of their own.** The open call in §6 recommended a "derived"
+  marker matching `geometry_source`; `segment_source` on the summary carries that at session
+  level, but individual rows do not.
+- **No backfill or invalidation.** Same unassigned gap as Phases 0 and 1: `DispatchIfAbsent`
+  still skips when a summary exists, so a late backfill chunk leaves stale segments. Recompute
+  does replace them correctly when it runs — `ReplaceSegmentsForSession` clears first — but
+  nothing triggers it.
+- **Constants are uncalibrated**, like every other constant here. They live in
+  `SegmentComputerParams`.
+
+#### Files touched
+
+| File | Change |
+|---|---|
+| `internal/db/migrations/20260831000002_phase2_segments.sql` | new — the schema above |
+| `internal/service/segment_computer.go` | new — plan derivation, segment timing, ranking, theoretical best, params |
+| `internal/repository/segment_repository.go` | new — `SegmentRepository` |
+| `internal/service/distance_mapper.go` | `DistanceAt` added for projecting fixed track features |
+| `internal/service/summary_computer.go` | `Compute` gains a segments stage; geometry loaded once and the mapper reused; `GetDrivingLineForSession` → `GetConfigGeometryForSession` |
+| `internal/service/telemetry_service.go` | `GetSegments`, `GetOpportunities` |
+| `internal/handler/telemetry_handler.go` | the two endpoints |
+| `internal/model/model.go` | `LapSegment`, `SegmentOpportunity`, `ConfigGeometry`, the two response types, four summary fields |
+| `internal/repository/telemetry_repository.go` | geometry accessor widened; four new summary columns |
+| `internal/service/segment_computer_test.go` | new — 22 tests |
+| `internal/repository/segment_repository_test.go` | new — integration coverage for the new statements |
+| `internal/service/summary_computer_test.go` | four pipeline tests for the segments stage |
+| `internal/service/analysis_bench_test.go` | the two benchmarks above |
+| `docs/swagger.*`, `internal/db/schema.sql` | regenerated |
 
 ### Phase 3 — Scoring v2
 
@@ -703,7 +808,7 @@ Neither blocks anything and neither is blocked. Slot them wherever there is capa
 |---|---|---|
 | Accelerometer orientation | Blocks Control, corner metrics, and the g-g plot. A mis-rotated frame produces plausible-looking but wrong numbers, which is worse than no numbers. | ✅ Done in Phase 1: `frame_aligner.go`, own tests, rotation stored on the session. Residual risk: the fit is biased where lateral and longitudinal acceleration correlate — see the Phase 1 record. |
 | Configs without geometry | No `split_lines` means no segments; no `sample_driving_line` means no `distance_m`. Most of the 701 seeded configs have neither. | `DeriveGeometry` already builds a driving line and corners from uploaded laps. Trigger derivation on session close for configs lacking geometry, and degrade to lap-level analysis meanwhile — never fail the summary. |
-| Summary compute cost | `GetAllSamplesForSession` loads every sample into memory. A 40-minute session at 20 Hz is ~48,000 rows, and Phase 2 onward passes over them several times. | ✅ Benchmarked in Phase 1: ~315 ms for the full pipeline at that size, against a 5-minute lock TTL. The single-pass/streaming rework is **not** needed yet — re-measure when F3 adds passes. |
+| Summary compute cost | `GetAllSamplesForSession` loads every sample into memory. A 40-minute session at 20 Hz is ~48,000 rows, and Phase 2 onward passes over them several times. | ✅ Re-measured in Phase 2 as that row required: F3's segment pass adds 1.9 ms to a ~315 ms pipeline. The streaming rework is **still not needed**. Re-measure again if F6 or F7 add passes. |
 | Recompute on backfill | `DispatchIfAbsent` skips when a summary already exists. Late-arriving backfill chunks will leave stale segments and scores. | Add explicit invalidation: clear the summary and its `lap_segments` when new samples land for a closed session, then re-dispatch. |
 | Uncalibrated constants | The formulas are shaped correctly but their constants are estimates. Ship them unvalidated and scores clump. | Isolate in `ScoringParams`; validate distributions against real sessions before Phase 3 releases. |
 

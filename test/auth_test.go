@@ -113,8 +113,9 @@ func setupTestEnv(t *testing.T) *testEnv {
 	vehicleHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
-	summaryComputer := service.NewSummaryComputer(telemetryRepo, redisClient, log)
-	telemetryService := service.NewTelemetryService(telemetryRepo, summaryComputer, vehicleService, log)
+	segmentRepo := repository.NewSegmentRepository(database, log)
+	summaryComputer := service.NewSummaryComputer(telemetryRepo, segmentRepo, redisClient, log)
+	telemetryService := service.NewTelemetryService(telemetryRepo, segmentRepo, summaryComputer, vehicleService, log)
 	telemetryHandler := handler.NewTelemetryHandler(telemetryService, summaryComputer, log)
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 

@@ -105,6 +105,26 @@ CREATE TABLE public.devices (
 
 
 --
+-- Name: lap_segments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lap_segments (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    lap_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    segment_index smallint NOT NULL,
+    entry_offset_ms integer NOT NULL,
+    duration_ms integer NOT NULL,
+    entry_speed_mph double precision,
+    min_speed_mph double precision,
+    exit_speed_mph double precision,
+    max_lat_g double precision,
+    max_brake_g double precision,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: laps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -173,8 +193,20 @@ CREATE TABLE public.session_summaries (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     score_version smallint DEFAULT 1 NOT NULL,
-    score_reasons jsonb
+    score_reasons jsonb,
+    theoretical_best_ms integer,
+    clean_lap_count integer,
+    segment_count smallint,
+    segment_source text,
+    CONSTRAINT session_summaries_segment_source_check CHECK (((segment_source IS NULL) OR (segment_source = ANY (ARRAY['split_lines'::text, 'corners'::text]))))
 );
+
+
+--
+-- Name: COLUMN session_summaries.theoretical_best_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.theoretical_best_ms IS 'Sum of the best clean-lap time in each segment. Null when segments are unavailable.';
 
 
 --
@@ -361,6 +393,22 @@ ALTER TABLE ONLY public.devices
 
 
 --
+-- Name: lap_segments lap_segments_lap_id_segment_index_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_segments
+    ADD CONSTRAINT lap_segments_lap_id_segment_index_key UNIQUE (lap_id, segment_index);
+
+
+--
+-- Name: lap_segments lap_segments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_segments
+    ADD CONSTRAINT lap_segments_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: laps laps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -507,6 +555,13 @@ CREATE INDEX idx_devices_user_id ON public.devices USING btree (user_id);
 --
 
 CREATE UNIQUE INDEX idx_devices_user_type ON public.devices USING btree (user_id, device_type);
+
+
+--
+-- Name: idx_lap_segments_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_lap_segments_session ON public.lap_segments USING btree (session_id, segment_index);
 
 
 --
@@ -709,6 +764,22 @@ ALTER TABLE ONLY public.devices
 
 
 --
+-- Name: lap_segments lap_segments_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_segments
+    ADD CONSTRAINT lap_segments_lap_id_fkey FOREIGN KEY (lap_id) REFERENCES public.laps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lap_segments lap_segments_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_segments
+    ADD CONSTRAINT lap_segments_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: laps laps_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -834,4 +905,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260809000001'),
     ('20260829000001'),
     ('20260830000001'),
-    ('20260831000001');
+    ('20260831000001'),
+    ('20260831000002');
