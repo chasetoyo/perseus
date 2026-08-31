@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -25,6 +26,7 @@ type fakeTelemetryRepo struct {
 	upsertedSummary *model.SessionSummary // captured by UpsertSummary
 	summaries       map[uuid.UUID]*model.SessionSummary
 	chunks          map[string]bool // key: sessionID + ":" + chunkIndex
+	classifiedLaps  []model.Lap     // captured by UpdateLapQualities
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -204,6 +206,23 @@ func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSum
 }
 func (f *fakeTelemetryRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
 	return f.samples, nil
+}
+
+// Phase 1 analysis writes. This fake records them so a test can assert on
+// them, but none of the telemetry-service tests exercise the pipeline —
+// summary_computer_test.go owns that.
+func (f *fakeTelemetryRepo) UpdateLapQualities(_ context.Context, laps []model.Lap) error {
+	f.classifiedLaps = laps
+	return nil
+}
+func (f *fakeTelemetryRepo) UpdateSampleDistances(_ context.Context, _ []model.TelemetrySample) error {
+	return nil
+}
+func (f *fakeTelemetryRepo) UpdateSessionFrameAlignment(_ context.Context, _ uuid.UUID, _, _ *float64) error {
+	return nil
+}
+func (f *fakeTelemetryRepo) GetDrivingLineForSession(_ context.Context, _ uuid.UUID) (*json.RawMessage, error) {
+	return nil, nil
 }
 
 // Confirm fakeTelemetryRepo satisfies the interface at compile time.

@@ -115,7 +115,10 @@ CREATE TABLE public.laps (
     started_at timestamp with time zone NOT NULL,
     ended_at timestamp with time zone,
     duration_ms integer,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    quality text DEFAULT 'unclassified'::text NOT NULL,
+    quality_reason text,
+    CONSTRAINT laps_quality_check CHECK ((quality = ANY (ARRAY['unclassified'::text, 'clean'::text, 'out'::text, 'in'::text, 'traffic'::text, 'incident'::text, 'invalid'::text])))
 );
 
 
@@ -192,6 +195,8 @@ CREATE TABLE public.sessions (
     upload_id text,
     vehicle_id uuid,
     session_type text DEFAULT 'circuit'::text NOT NULL,
+    accel_rotation_rad double precision,
+    accel_rotation_confidence double precision,
     CONSTRAINT sessions_session_type_check CHECK ((session_type = ANY (ARRAY['circuit'::text, 'hill_climb'::text, 'free_drive'::text, 'drag'::text]))),
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
 );
@@ -221,7 +226,8 @@ CREATE TABLE public.telemetry_samples (
     obd_update boolean DEFAULT false NOT NULL,
     obd jsonb,
     recorded_at timestamp with time zone NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    distance_m double precision
 );
 
 
@@ -511,10 +517,24 @@ CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
 
 
 --
+-- Name: idx_laps_session_quality; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_laps_session_quality ON public.laps USING btree (session_id, quality);
+
+
+--
 -- Name: idx_profiles_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
+
+
+--
+-- Name: idx_samples_session_lap_dist; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_samples_session_lap_dist ON public.telemetry_samples USING btree (session_id, lap_number, distance_m);
 
 
 --
@@ -813,4 +833,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260802000003'),
     ('20260809000001'),
     ('20260829000001'),
-    ('20260830000001');
+    ('20260830000001'),
+    ('20260831000001');

@@ -475,10 +475,21 @@ type Session struct {
 	StartedAt   time.Time     `db:"started_at"      json:"started_at"`
 	EndedAt     *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
 	UploadID    *string       `db:"upload_id"       json:"upload_id,omitempty"`
-	CreatedAt   time.Time     `db:"created_at"      json:"created_at"`
-	UpdatedAt   time.Time     `db:"updated_at"      json:"updated_at"`
-	Deleted     bool          `db:"deleted"         json:"deleted"`
-	DeletedAt   *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+
+	// AccelRotationRad is the rotation, in radians, that takes the device's
+	// accelerometer frame to the vehicle's: applying it makes accel_x
+	// longitudinal and accel_y lateral. Derived per session by correlating
+	// the accelerometer against GPS-derived acceleration, and stored rather
+	// than applied silently so a low-confidence fit stays auditable.
+	// AccelRotationConfidence is the Pearson correlation of the fit, 0–1.
+	// Both nil when no fit was possible.
+	AccelRotationRad        *float64 `db:"accel_rotation_rad"        json:"accel_rotation_rad,omitempty"`
+	AccelRotationConfidence *float64 `db:"accel_rotation_confidence" json:"accel_rotation_confidence,omitempty"`
+
+	CreatedAt time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at"      json:"updated_at"`
+	Deleted   bool       `db:"deleted"         json:"deleted"`
+	DeletedAt *time.Time `db:"deleted_at"      json:"deleted_at,omitempty"`
 }
 
 // LapBounds is the first and last sample timestamp recorded for one lap.
@@ -486,6 +497,29 @@ type LapBounds struct {
 	StartedAt time.Time
 	EndedAt   time.Time
 }
+
+// LapQuality labels how representative a lap is of the driver's actual pace.
+// Analysis that compares laps to each other — consistency, pace, theoretical
+// best — must look only at LapQualityClean.
+const (
+	// LapQualityUnclassified is a lap the classifier has not seen. It is
+	// deliberately distinct from "clean": not yet judged is not the same as
+	// judged good.
+	LapQualityUnclassified = "unclassified"
+	// LapQualityClean is a representative flying lap.
+	LapQualityClean = "clean"
+	// LapQualityOut is an out-lap — lap 0, or one starting from rest.
+	LapQualityOut = "out"
+	// LapQualityIn is a lap never closed by a finish-line crossing, i.e.
+	// whatever happened between the last crossing and the timer stopping.
+	LapQualityIn = "in"
+	// LapQualityTraffic is a lap lost to something other than the driver.
+	LapQualityTraffic = "traffic"
+	// LapQualityIncident is a spin, an off, or a similar sudden loss.
+	LapQualityIncident = "incident"
+	// LapQualityInvalid is a lap whose telemetry cannot be trusted.
+	LapQualityInvalid = "invalid"
+)
 
 // Lap represents one lap within a session.
 type Lap struct {
@@ -495,30 +529,46 @@ type Lap struct {
 	StartedAt  time.Time  `db:"started_at"  json:"started_at"`
 	EndedAt    *time.Time `db:"ended_at"    json:"ended_at,omitempty"`
 	DurationMS *int       `db:"duration_ms" json:"duration_ms,omitempty"`
-	CreatedAt  time.Time  `db:"created_at"  json:"created_at"`
+
+	// Quality is one of the LapQuality constants; QualityReason is a short
+	// human-readable explanation of how the classifier reached it.
+	Quality       string  `db:"quality"        json:"quality"`
+	QualityReason *string `db:"quality_reason" json:"quality_reason,omitempty"`
+
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
+
+// IsClean reports whether the lap is safe to compare against other laps.
+func (l Lap) IsClean() bool { return l.Quality == LapQualityClean }
 
 // TelemetrySample is one device data point within a session.
 type TelemetrySample struct {
-	ID         uuid.UUID        `db:"id"          json:"id"`
-	SessionID  uuid.UUID        `db:"session_id"  json:"session_id"`
-	LapID      *uuid.UUID       `db:"lap_id"      json:"lap_id,omitempty"`
-	ElapsedS   float64          `db:"elapsed_s"   json:"elapsed_s"`
-	LapNumber  *int             `db:"lap_number"  json:"lap_number,omitempty"`
-	GPSUpdate  bool             `db:"gps_update"  json:"gps_update"`
-	GPSDelayS  float64          `db:"gps_delay_s" json:"gps_delay_s"`
-	AccuracyM  float64          `db:"accuracy_m"  json:"accuracy_m"`
-	Lat        float64          `db:"lat"         json:"lat"`
-	Lng        float64          `db:"lng"         json:"lng"`
-	AltitudeM  float64          `db:"altitude_m"  json:"altitude_m"`
-	SpeedMPH   float64          `db:"speed_mph"   json:"speed_mph"`
-	Heading    float64          `db:"heading"     json:"heading"`
-	AccelX     float64          `db:"accel_x"     json:"accel_x"`
-	AccelY     float64          `db:"accel_y"     json:"accel_y"`
-	AccelZ     float64          `db:"accel_z"     json:"accel_z"`
-	OBDUpdate  bool             `db:"obd_update"  json:"obd_update"`
-	OBD        *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
-	RecordedAt time.Time        `db:"recorded_at" json:"recorded_at"`
+	ID        uuid.UUID        `db:"id"          json:"id"`
+	SessionID uuid.UUID        `db:"session_id"  json:"session_id"`
+	LapID     *uuid.UUID       `db:"lap_id"      json:"lap_id,omitempty"`
+	ElapsedS  float64          `db:"elapsed_s"   json:"elapsed_s"`
+	LapNumber *int             `db:"lap_number"  json:"lap_number,omitempty"`
+	GPSUpdate bool             `db:"gps_update"  json:"gps_update"`
+	GPSDelayS float64          `db:"gps_delay_s" json:"gps_delay_s"`
+	AccuracyM float64          `db:"accuracy_m"  json:"accuracy_m"`
+	Lat       float64          `db:"lat"         json:"lat"`
+	Lng       float64          `db:"lng"         json:"lng"`
+	AltitudeM float64          `db:"altitude_m"  json:"altitude_m"`
+	SpeedMPH  float64          `db:"speed_mph"   json:"speed_mph"`
+	Heading   float64          `db:"heading"     json:"heading"`
+	AccelX    float64          `db:"accel_x"     json:"accel_x"`
+	AccelY    float64          `db:"accel_y"     json:"accel_y"`
+	AccelZ    float64          `db:"accel_z"     json:"accel_z"`
+	OBDUpdate bool             `db:"obd_update"  json:"obd_update"`
+	OBD       *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
+
+	// DistanceM is how far along the config's racing line this sample sits,
+	// in metres from the start line. Nil when the config has no driving line
+	// to project onto. Comparing two laps by time is meaningless once they
+	// diverge; comparing them by distance is what every overlay is made of.
+	DistanceM *float64 `db:"distance_m" json:"distance_m,omitempty"`
+
+	RecordedAt time.Time `db:"recorded_at" json:"recorded_at"`
 }
 
 // Score version identifiers. A row records which scorer produced it so that

@@ -164,3 +164,205 @@ func TestBulkInsertAcceptsZeroElapsed(t *testing.T) {
 	require.Len(t, stored, 1)
 	assert.Zero(t, stored[0].ElapsedS)
 }
+
+// newTrackWithConfig inserts a track and one configuration to hang sessions
+// off, since sessions.track_config_id is a foreign key.
+func newTrackWithConfig(t *testing.T, db *sqlx.DB) (trackID, configID uuid.UUID) {
+	t.Helper()
+	trackID, configID = uuid.New(), uuid.New()
+
+	_, err := db.Exec(`INSERT INTO tracks (id, name) VALUES ($1, $2)`, trackID, "test-"+trackID.String())
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO track_configs (id, track_id, name) VALUES ($1, $2, $3)`,
+		configID, trackID, "full course")
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM tracks WHERE id = $1`, trackID) })
+	return trackID, configID
+}
+
+// ── Phase 1 analysis writes ───────────────────────────────────────────────────
+
+// newSessionWithLapsAndSamples builds a session with two laps and a few
+// samples on each, so the bulk-update statements have real rows to hit.
+func newSessionWithLapsAndSamples(t *testing.T, db *sqlx.DB, repo repository.TelemetryRepository) (uuid.UUID, []model.Lap, []model.TelemetrySample) {
+	t.Helper()
+	ctx := context.Background()
+	userID := newUser(t, db)
+
+	sess, err := repo.CreateSession(ctx, userID, nil, nil, model.SessionTypeCircuit, model.SessionStatusActive, time.Now().UTC())
+	require.NoError(t, err)
+
+	var laps []model.Lap
+	var samples []model.TelemetrySample
+	for lapNumber := 1; lapNumber <= 2; lapNumber++ {
+		lap, err := repo.CreateLap(ctx, sess.ID, lapNumber, time.Now().UTC())
+		require.NoError(t, err)
+		laps = append(laps, *lap)
+
+		for i := 0; i < 3; i++ {
+			ln := lapNumber
+			samples = append(samples, model.TelemetrySample{
+				ID:         uuid.New(),
+				SessionID:  sess.ID,
+				LapID:      &lap.ID,
+				LapNumber:  &ln,
+				ElapsedS:   float64(lapNumber*10 + i),
+				Lat:        36.58,
+				Lng:        -121.75,
+				SpeedMPH:   80,
+				RecordedAt: time.Now().UTC(),
+			})
+		}
+	}
+	require.NoError(t, repo.BulkInsertSamples(ctx, samples))
+	return sess.ID, laps, samples
+}
+
+func TestUpdateLapQualities(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	sessionID, laps, _ := newSessionWithLapsAndSamples(t, db, repo)
+
+	// Fresh laps default to unclassified with no reason.
+	stored, err := repo.ListLapsBySessionID(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	assert.Equal(t, model.LapQualityUnclassified, stored[0].Quality)
+	assert.Nil(t, stored[0].QualityReason)
+
+	reason := "lap 0 is the out-lap"
+	laps[0].Quality, laps[0].QualityReason = model.LapQualityOut, &reason
+	laps[1].Quality, laps[1].QualityReason = model.LapQualityClean, nil
+	require.NoError(t, repo.UpdateLapQualities(ctx, laps))
+
+	stored, err = repo.ListLapsBySessionID(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+
+	assert.Equal(t, model.LapQualityOut, stored[0].Quality)
+	require.NotNil(t, stored[0].QualityReason)
+	assert.Equal(t, reason, *stored[0].QualityReason)
+
+	assert.Equal(t, model.LapQualityClean, stored[1].Quality)
+	assert.Nil(t, stored[1].QualityReason, "a nil reason must round-trip as NULL")
+	assert.True(t, stored[1].IsClean())
+}
+
+func TestUpdateLapQualities_RejectsUnknownQuality(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	_, laps, _ := newSessionWithLapsAndSamples(t, db, repo)
+	laps[0].Quality = "excellent"
+
+	// The CHECK constraint is the backstop for a typo in the service layer.
+	assert.Error(t, repo.UpdateLapQualities(ctx, laps))
+}
+
+func TestUpdateLapQualities_EmptyIsANoOp(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	assert.NoError(t, repo.UpdateLapQualities(context.Background(), nil))
+}
+
+func TestUpdateSampleDistances(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	sessionID, _, samples := newSessionWithLapsAndSamples(t, db, repo)
+
+	// Place every sample but the last, which stands in for one the mapper
+	// could not project onto the line.
+	for i := range samples[:len(samples)-1] {
+		d := float64(i) * 100.5
+		samples[i].DistanceM = &d
+	}
+	require.NoError(t, repo.UpdateSampleDistances(ctx, samples))
+
+	stored, err := repo.GetAllSamplesForSession(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, len(samples))
+
+	byID := make(map[uuid.UUID]*float64, len(stored))
+	for _, s := range stored {
+		byID[s.ID] = s.DistanceM
+	}
+	for i, s := range samples[:len(samples)-1] {
+		require.NotNil(t, byID[s.ID], "sample %d", i)
+		assert.InDelta(t, float64(i)*100.5, *byID[s.ID], 1e-9)
+	}
+	assert.Nil(t, byID[samples[len(samples)-1].ID],
+		"a sample the mapper could not place stays NULL rather than being zeroed")
+}
+
+func TestUpdateSampleDistances_NothingToWrite(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	_, _, samples := newSessionWithLapsAndSamples(t, db, repo)
+	// No sample carries a distance: a config with no driving line.
+	assert.NoError(t, repo.UpdateSampleDistances(ctx, samples))
+	assert.NoError(t, repo.UpdateSampleDistances(ctx, nil))
+}
+
+func TestUpdateSessionFrameAlignment(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	sessionID, _, _ := newSessionWithLapsAndSamples(t, db, repo)
+
+	rotation, confidence := 0.7853981633974483, 0.82
+	require.NoError(t, repo.UpdateSessionFrameAlignment(ctx, sessionID, &rotation, &confidence))
+
+	sess, err := repo.GetSessionByID(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess.AccelRotationRad)
+	assert.InDelta(t, rotation, *sess.AccelRotationRad, 1e-12)
+	require.NotNil(t, sess.AccelRotationConfidence)
+	assert.InDelta(t, confidence, *sess.AccelRotationConfidence, 1e-12)
+
+	// A later recompute that cannot fit the frame must clear the old value
+	// rather than leave a stale rotation standing.
+	require.NoError(t, repo.UpdateSessionFrameAlignment(ctx, sessionID, nil, nil))
+	sess, err = repo.GetSessionByID(ctx, sessionID)
+	require.NoError(t, err)
+	assert.Nil(t, sess.AccelRotationRad)
+	assert.Nil(t, sess.AccelRotationConfidence)
+}
+
+func TestGetDrivingLineForSession(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	// A session with no track config at all.
+	sessionID, _, _ := newSessionWithLapsAndSamples(t, db, repo)
+	line, err := repo.GetDrivingLineForSession(ctx, sessionID)
+	require.NoError(t, err, "no config is ordinary, not an error")
+	assert.Nil(t, line)
+
+	// A session against a real config that carries a driving line.
+	userID := newUser(t, db)
+	trackID, configID := newTrackWithConfig(t, db)
+	_, err = db.Exec(
+		`UPDATE track_configs SET sample_driving_line = $2::jsonb WHERE id = $1`,
+		configID, `{"points":[{"lat":36.58,"lng":-121.75},{"lat":36.59,"lng":-121.76}]}`)
+	require.NoError(t, err)
+
+	sess, err := repo.CreateSession(ctx, userID, &configID, nil, model.SessionTypeCircuit, model.SessionStatusActive, time.Now().UTC())
+	require.NoError(t, err)
+
+	line, err = repo.GetDrivingLineForSession(ctx, sess.ID)
+	require.NoError(t, err)
+	require.NotNil(t, line)
+	assert.Contains(t, string(*line), "36.58")
+
+	_ = trackID
+}

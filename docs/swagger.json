@@ -2409,6 +2409,13 @@
                 "lap_number": {
                     "type": "integer"
                 },
+                "quality": {
+                    "description": "Quality is one of the LapQuality constants; QualityReason is a short\nhuman-readable explanation of how the classifier reached it.",
+                    "type": "string"
+                },
+                "quality_reason": {
+                    "type": "string"
+                },
                 "session_id": {
                     "type": "string"
                 },
@@ -2500,6 +2507,13 @@
         "model.Session": {
             "type": "object",
             "properties": {
+                "accel_rotation_confidence": {
+                    "type": "number"
+                },
+                "accel_rotation_rad": {
+                    "description": "AccelRotationRad is the rotation, in radians, that takes the device's\naccelerometer frame to the vehicle's: applying it makes accel_x\nlongitudinal and accel_y lateral. Derived per session by correlating\nthe accelerometer against GPS-derived acceleration, and stored rather\nthan applied silently so a low-confidence fit stays auditable.\nAccelRotationConfidence is the Pearson correlation of the fit, 0–1.\nBoth nil when no fit was possible.",
+                    "type": "number"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -2661,6 +2675,10 @@
                     "type": "number"
                 },
                 "altitude_m": {
+                    "type": "number"
+                },
+                "distance_m": {
+                    "description": "DistanceM is how far along the config's racing line this sample sits,\nin metres from the start line. Nil when the config has no driving line\nto project onto. Comparing two laps by time is meaningless once they\ndiverge; comparing them by distance is what every overlay is made of.",
                     "type": "number"
                 },
                 "elapsed_s": {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -32,6 +33,10 @@ type summaryRepository interface {
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
+	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
+	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
+	GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error)
 }
 
 // summaryRedisClient is the subset of go-redis needed here.
@@ -89,6 +94,18 @@ func (c *summaryComputer) DispatchIfAbsent(ctx context.Context, sessionID uuid.U
 	return nil
 }
 
+// Compute runs the full analysis pipeline for one session and persists it.
+//
+// The order is a dependency chain, not a preference. Frame alignment must come
+// first because everything derived from acceleration is wrong in a rotated
+// frame. Distance mapping is independent but must precede anything positional.
+// Classification uses the mapped, aligned samples, and scoring consumes only
+// the laps classification kept.
+//
+// Each stage degrades rather than fails: a session with no driving line still
+// gets classified and scored, and one whose frame cannot be fitted is scored on
+// the raw axes with the failure recorded. Never fail the summary — a session
+// with partial analysis is far better than a session with none.
 func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
 	laps, err := c.repo.ListLapsBySessionID(ctx, sessionID)
 	if err != nil {
@@ -99,11 +116,85 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		return fmt.Errorf("get samples: %w", err)
 	}
 
+	c.alignFrame(ctx, sessionID, samples)
+	c.mapDistances(ctx, sessionID, samples)
+	laps = c.classifyLaps(ctx, sessionID, laps, samples)
+
 	summary := computeSessionSummary(sessionID, laps, samples, DefaultScoringParams())
 	if err := c.repo.UpsertSummary(ctx, summary); err != nil {
 		return fmt.Errorf("upsert summary: %w", err)
 	}
 	return nil
+}
+
+// alignFrame derives the accelerometer rotation, applies it to samples in
+// memory, and records it on the session. A failed fit leaves the samples in
+// the device frame and stores nulls, which is the honest record.
+func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) {
+	alignment := AlignFrame(samples, DefaultFrameAlignmentParams())
+
+	var rotation, confidence *float64
+	if alignment.OK {
+		alignment.Apply(samples)
+		rotation, confidence = &alignment.ThetaRad, &alignment.Confidence
+		c.log.Debug("frame alignment applied",
+			zap.String("session_id", sessionID.String()),
+			zap.Float64("rotation_rad", alignment.ThetaRad),
+			zap.Float64("confidence", alignment.Confidence))
+	} else {
+		c.log.Debug("frame alignment skipped",
+			zap.String("session_id", sessionID.String()),
+			zap.String("reason", alignment.Reason),
+			zap.Int("samples", alignment.SampleCount))
+	}
+
+	if err := c.repo.UpdateSessionFrameAlignment(ctx, sessionID, rotation, confidence); err != nil {
+		c.log.Warn("persist frame alignment failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+}
+
+// mapDistances projects samples onto the config's racing line and persists the
+// arc lengths. A session with no config, no driving line, or a line too short
+// to describe a lap simply keeps null distances.
+func (c *summaryComputer) mapDistances(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) {
+	raw, err := c.repo.GetDrivingLineForSession(ctx, sessionID)
+	if err != nil {
+		c.log.Warn("load driving line failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return
+	}
+
+	line := ParseDrivingLine(raw)
+	mapper := NewDistanceMapper(line, DefaultDistanceMapperParams())
+	if mapper == nil {
+		c.log.Debug("distance mapping skipped: no usable driving line",
+			zap.String("session_id", sessionID.String()))
+		return
+	}
+
+	placed := mapper.MapSession(samples)
+	if err := c.repo.UpdateSampleDistances(ctx, samples); err != nil {
+		c.log.Warn("persist sample distances failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return
+	}
+	c.log.Debug("distance mapping complete",
+		zap.String("session_id", sessionID.String()),
+		zap.Int("placed", placed), zap.Int("total", len(samples)))
+}
+
+// classifyLaps labels every lap and persists the labels, returning the
+// classified laps for scoring. On a persistence failure the in-memory labels
+// are still returned: this summary should reflect the classification even if
+// the laps table could not be updated.
+func (c *summaryComputer) classifyLaps(ctx context.Context, sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample) []model.Lap {
+	classified := ClassifyLaps(laps, GroupSamplesByLap(samples), DefaultLapClassifierParams())
+	if err := c.repo.UpdateLapQualities(ctx, classified); err != nil {
+		c.log.Warn("persist lap qualities failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+	return classified
 }
 
 func computeSessionSummary(sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample, p ScoringParams) *model.SessionSummary {
@@ -170,19 +261,21 @@ func recordReason(s *model.SessionSummary, field string, score *float64, reason 
 
 // scorableLaps returns the laps that represent actual driving.
 //
-// Lap 0 is the out-lap — it begins from a standing start in the paddock and
-// says nothing about pace or repeatability. A lap with no EndedAt or
-// DurationMS was never closed by a finish-line crossing; it is whatever
-// happened between the last crossing and the driver stopping the timer.
-//
-// This is the crude version. Traffic, incident, and in-lap detection need
-// per-segment times to separate "slow in one corner" from "slow everywhere",
-// and arrive with lap classification (plan F2).
+// Since Phase 1 this is the classifier's verdict rather than an inline rule:
+// a lap is scorable when ClassifyLaps called it clean. Laps that predate the
+// classifier, or that a persistence failure left unclassified, fall back to
+// the original crude test so an old session still produces a summary rather
+// than an empty one.
 func scorableLaps(laps []model.Lap) []model.Lap {
 	var out []model.Lap
 	for _, l := range laps {
-		if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil && *l.DurationMS > 0 {
+		switch l.Quality {
+		case model.LapQualityClean:
 			out = append(out, l)
+		case model.LapQualityUnclassified, "":
+			if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil && *l.DurationMS > 0 {
+				out = append(out, l)
+			}
 		}
 	}
 	return out

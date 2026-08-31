@@ -3,12 +3,14 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -42,6 +44,12 @@ type TelemetryRepository interface {
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
 
+	// Analysis (Phase 1 foundations)
+	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
+	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
+	GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error)
+
 	// Summary
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
@@ -49,14 +57,15 @@ type TelemetryRepository interface {
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 }
 
-const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id, deleted, deleted_at, created_at, updated_at`
+const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id,
+	accel_rotation_rad, accel_rotation_confidence, deleted, deleted_at, created_at, updated_at`
 
-const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
+const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, created_at`
 
 const sampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
 	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
 	speed_mph, heading, accel_x, accel_y, accel_z,
-	obd_update, obd, recorded_at`
+	obd_update, obd, distance_m, recorded_at`
 
 // telemetryRepository is a sqlx-backed TelemetryRepository implementation.
 type telemetryRepository struct {
@@ -388,6 +397,129 @@ func (r *telemetryRepository) ListLapsBySessionID(ctx context.Context, sessionID
 		return nil, fmt.Errorf("list laps: %w", err)
 	}
 	return laps, nil
+}
+
+// ── Analysis (Phase 1 foundations) ────────────────────────────────────────────
+
+// UpdateLapQualities writes the classifier's verdict for many laps at once.
+//
+// One statement rather than a loop: a long session is dozens of laps, and the
+// round trips add up inside the summary worker's lock window. unnest turns the
+// two arrays into a joinable table.
+func (r *telemetryRepository) UpdateLapQualities(ctx context.Context, laps []model.Lap) error {
+	if len(laps) == 0 {
+		return nil
+	}
+
+	ids := make([]uuid.UUID, 0, len(laps))
+	qualities := make([]string, 0, len(laps))
+	reasons := make([]sql.NullString, 0, len(laps))
+	for _, l := range laps {
+		ids = append(ids, l.ID)
+		qualities = append(qualities, l.Quality)
+		if l.QualityReason != nil {
+			reasons = append(reasons, sql.NullString{String: *l.QualityReason, Valid: true})
+		} else {
+			reasons = append(reasons, sql.NullString{})
+		}
+	}
+
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps AS l
+		SET quality        = v.quality,
+		    quality_reason = v.quality_reason
+		FROM (
+			SELECT unnest($1::uuid[])  AS id,
+			       unnest($2::text[])  AS quality,
+			       unnest($3::text[])  AS quality_reason
+		) AS v
+		WHERE l.id = v.id`,
+		pq.Array(ids), pq.Array(qualities), pq.Array(reasons),
+	)
+	if err != nil {
+		return fmt.Errorf("update lap qualities: %w", err)
+	}
+	return nil
+}
+
+// UpdateSampleDistances writes distance_m for many samples at once. Samples
+// with a nil DistanceM are skipped rather than written as NULL: the mapper
+// leaves them nil precisely when it has nothing to say, and a session may be
+// re-mapped later against better geometry.
+func (r *telemetryRepository) UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error {
+	ids := make([]uuid.UUID, 0, len(samples))
+	distances := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		if s.DistanceM == nil {
+			continue
+		}
+		ids = append(ids, s.ID)
+		distances = append(distances, *s.DistanceM)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	// Chunked: a 40-minute session at 20 Hz is ~48,000 samples, and a single
+	// array parameter that size is worth neither the memory nor the risk of
+	// exceeding the protocol's parameter limits.
+	const chunkSize = 5000
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		_, err := r.db.ExecContext(ctx, `
+			UPDATE telemetry_samples AS t
+			SET distance_m = v.distance_m
+			FROM (
+				SELECT unnest($1::uuid[])             AS id,
+				       unnest($2::double precision[]) AS distance_m
+			) AS v
+			WHERE t.id = v.id`,
+			pq.Array(ids[start:end]), pq.Array(distances[start:end]),
+		)
+		if err != nil {
+			return fmt.Errorf("update sample distances: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpdateSessionFrameAlignment records the derived accelerometer rotation.
+// Nil values clear it, which is the correct record of a session whose frame
+// could not be established.
+func (r *telemetryRepository) UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE sessions
+		SET accel_rotation_rad        = $2,
+		    accel_rotation_confidence = $3,
+		    updated_at                = NOW()
+		WHERE id = $1`,
+		sessionID, rotationRad, confidence,
+	)
+	if err != nil {
+		return fmt.Errorf("update session frame alignment: %w", err)
+	}
+	return nil
+}
+
+// GetDrivingLineForSession returns the sample_driving_line of the config the
+// session was recorded against. Returns nil, nil when the session has no
+// config or the config has no line — both ordinary, and both meaning distance
+// mapping is simply unavailable rather than broken.
+func (r *telemetryRepository) GetDrivingLineForSession(ctx context.Context, sessionID uuid.UUID) (*json.RawMessage, error) {
+	var line *json.RawMessage
+	err := r.db.QueryRowContext(ctx, `
+		SELECT tc.sample_driving_line
+		FROM sessions s
+		JOIN track_configs tc ON tc.id = s.track_config_id
+		WHERE s.id = $1`, sessionID,
+	).Scan(&line)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get driving line for session: %w", err)
+	}
+	return line, nil
 }
 
 // ── Samples ───────────────────────────────────────────────────────────────────

@@ -288,6 +288,13 @@ definitions:
         type: string
       lap_number:
         type: integer
+      quality:
+        description: |-
+          Quality is one of the LapQuality constants; QualityReason is a short
+          human-readable explanation of how the classifier reached it.
+        type: string
+      quality_reason:
+        type: string
       session_id:
         type: string
       started_at:
@@ -348,6 +355,18 @@ definitions:
     type: object
   model.Session:
     properties:
+      accel_rotation_confidence:
+        type: number
+      accel_rotation_rad:
+        description: |-
+          AccelRotationRad is the rotation, in radians, that takes the device's
+          accelerometer frame to the vehicle's: applying it makes accel_x
+          longitudinal and accel_y lateral. Derived per session by correlating
+          the accelerometer against GPS-derived acceleration, and stored rather
+          than applied silently so a low-confidence fit stays auditable.
+          AccelRotationConfidence is the Pearson correlation of the fit, 0–1.
+          Both nil when no fit was possible.
+        type: number
       created_at:
         type: string
       deleted:
@@ -461,6 +480,13 @@ definitions:
       accuracy_m:
         type: number
       altitude_m:
+        type: number
+      distance_m:
+        description: |-
+          DistanceM is how far along the config's racing line this sample sits,
+          in metres from the start line. Nil when the config has no driving line
+          to project onto. Comparing two laps by time is meaningless once they
+          diverge; comparing them by distance is what every overlay is made of.
         type: number
       elapsed_s:
         type: number

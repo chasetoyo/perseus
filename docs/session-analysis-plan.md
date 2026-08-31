@@ -9,7 +9,7 @@ replacement for the four session scores, which are currently measuring the wrong
 | **Branch** | `update-sessions` |
 | **Scope** | circuit + free drive |
 | **Excluded** | track leaderboards; hill-climb / drag-specific analysis |
-| **Progress** | Phase 0 ✅ shipped · Phases 1–5 not started |
+| **Progress** | Phases 0–1 ✅ shipped · Phases 2–5 not started |
 
 ---
 
@@ -227,7 +227,9 @@ without any of it.
 Almost every feature below reduces to a query once these two exist. Both are unglamorous and
 both should be built first.
 
-### F1 — Distance along the lap
+Both shipped in Phase 1 — see [the Phase 1 record](#phase-1--foundations-shipped).
+
+### F1 — Distance along the lap ✅
 
 One column: how many metres along the racing line each sample sits. Project each GPS point onto
 `sample_driving_line` and store the arc length. Comparing two laps by *time* is meaningless once
@@ -253,7 +255,7 @@ CREATE INDEX idx_samples_session_lap_dist
   per session in the summary worker. Configs without a driving line simply leave it null.
 - **Size** — M · ~3 days
 
-### F2 — Lap classification
+### F2 — Lap classification ✅ (crude version)
 
 Label every lap so the rest of the system can ignore the ones that are not representative. This
 single change is what makes Consistency, Pace, Improvement, and theoretical best trustworthy,
@@ -556,13 +558,105 @@ F5 takes the next value. `score_reasons` maps a score's JSON field name to why i
 | `internal/service/summary_computer_test.go` | `5.0`-default assertions replaced with null-and-reason assertions; sample-rate-invariance and gap-skipping tests added |
 | `docs/swagger.*`, `internal/db/schema.sql` | regenerated |
 
-### Phase 1 — Foundations
+### Phase 1 — Foundations (shipped)
 
 F1 distance mapping, F2 lap classification, and accelerometer frame alignment. Nothing
 user-visible ships here, which is exactly why it is worth naming as its own phase rather than
 letting it hide inside a feature.
 
-**Ships:** nothing visible · **Size:** ~1 week
+**Ships:** nothing visible · **Size:** ~1 week · **Status:** ✅ complete
+
+#### What shipped
+
+| Piece | Where | Notes |
+|---|---|---|
+| **Frame alignment** | `internal/service/frame_aligner.go` | `AlignFrame` recovers the mount rotation in closed form — θ = `atan2(Σ a_y·g, Σ a_x·g)` against GPS-derived acceleration — so no search is needed. Rejected below 0.30 correlation, and a rejected fit is the identity rather than a guess. Stored on the session, not folded silently into the samples. |
+| **Distance mapping** | `internal/service/distance_mapper.go` | Nearest-point projection onto the resampled driving line, with a forward-biased search window and a monotonicity guard. Configs with no line leave `distance_m` null. |
+| **Lap classification** | `internal/service/lap_classifier.go` | `out` / `in` / `invalid` / `traffic` / `clean` on lap totals and telemetry quality. |
+| **Pipeline** | `summary_computer.go` | `Compute` runs align → map → classify → score. Every stage degrades rather than fails. |
+
+`scorableLaps` now means "the classifier called it clean", with a fallback to the Phase 0 rule
+for unclassified laps so old sessions still produce a summary.
+
+#### Schema
+
+```sql
+ALTER TABLE telemetry_samples ADD COLUMN distance_m double precision;
+CREATE INDEX idx_samples_session_lap_dist ON telemetry_samples (session_id, lap_number, distance_m);
+
+ALTER TABLE laps
+    ADD COLUMN quality text NOT NULL DEFAULT 'unclassified',
+    ADD COLUMN quality_reason text,
+    ADD CONSTRAINT laps_quality_check CHECK (quality IN (
+        'unclassified','clean','out','in','traffic','incident','invalid'));
+
+ALTER TABLE sessions
+    ADD COLUMN accel_rotation_rad double precision,
+    ADD COLUMN accel_rotation_confidence double precision;
+```
+
+#### Compute cost — measured, not assumed
+
+The §6 risk row asked for a benchmark before this became a production incident.
+`analysis_bench_test.go` sizes to the worst case named there — a 40-minute session at 20 Hz,
+48,000 samples — on an M3:
+
+| Stage | Cost |
+|---|---|
+| Frame alignment | 2.6 ms |
+| Distance mapping | 312 ms |
+| Lap classification | 0.8 ms |
+| **Full pipeline** | **~315 ms** |
+
+Distance mapping dominates and is the only stage whose cost scales with anything but sample
+count, since each sample searches a window of line points. At ~0.3 s against a 5-minute lock TTL
+there is no problem to solve yet; the benchmark exists so that stops being an assumption. **The
+single-pass / streaming rework in §6 is not needed at this size** and should stay unbuilt until a
+measurement says otherwise.
+
+#### Known limitation: frame alignment is biased by correlated axes
+
+The estimator assumes lateral and longitudinal acceleration are uncorrelated across a session.
+Where they are not — consistent trail braking, or an oval where every corner turns the same way —
+the fit absorbs part of that correlation and the angle is off by
+`atan2(Σ a_lat·a_long, Σ a_long²)`. A road course run in both directions largely cancels it; an
+oval does not. This is documented in `AlignFrame` and is the reason the rotation is stored rather
+than baked into the samples: a better estimator can revisit it without a data migration.
+
+#### Deliberately deferred
+
+- **`incident` is never assigned.** It needs a segment >3σ slow with a speed collapse inside it.
+  Such laps currently land as `traffic`, which excludes them from clean-lap analysis just the
+  same — the label is wrong, the exclusion is right. F3 fixes the label.
+- **`traffic` is an outlier lap time, not a segment shape.** On totals alone it cannot separate
+  "held up in two corners" from "drove badly everywhere", so it will also catch a genuinely poor
+  lap. That trade is deliberate: a wrongly-excluded lap costs one data point, a wrongly-included
+  traffic lap corrupts consistency and theoretical best for the whole session.
+- **`ListLapsBySessionID` gained no SQL quality filter.** Every caller already loads all laps and
+  filters in memory, so a filter parameter would add a signature change across six call sites and
+  buy nothing. Worth adding when a caller needs clean laps *without* loading the rest — F8's
+  personal bests is the likely first.
+- **No backfill of existing rows.** Pre-Phase-1 laps stay `unclassified` and old samples keep a
+  null `distance_m` until their session is recomputed. Same unassigned invalidation gap as
+  Phase 0.
+- **Classifier constants are uncalibrated**, like every other constant here. They live in
+  `LapClassifierParams`, `DistanceMapperParams`, and `FrameAlignmentParams`.
+
+#### Files touched
+
+| File | Change |
+|---|---|
+| `internal/db/migrations/20260831000001_phase1_foundations.sql` | new — the schema above |
+| `internal/service/frame_aligner.go` | new — `AlignFrame`, `FrameAlignment`, params |
+| `internal/service/distance_mapper.go` | new — `DistanceMapper`, `ParseDrivingLine`, params |
+| `internal/service/lap_classifier.go` | new — `ClassifyLaps`, `GroupSamplesByLap`, params |
+| `internal/service/summary_computer.go` | `Compute` becomes pipeline orchestration; `scorableLaps` reads the classifier's verdict |
+| `internal/model/model.go` | `LapQuality*` constants, `Lap.Quality`/`QualityReason`/`IsClean`, `TelemetrySample.DistanceM`, `Session.AccelRotation*` |
+| `internal/repository/telemetry_repository.go` | `UpdateLapQualities`, `UpdateSampleDistances`, `UpdateSessionFrameAlignment`, `GetDrivingLineForSession`; new columns in all three column lists |
+| `internal/service/*_test.go` | new tests for all three components, plus pipeline tests |
+| `internal/service/analysis_bench_test.go` | new — the compute-cost benchmarks above |
+| `internal/repository/telemetry_repository_test.go` | integration coverage for the four new statements |
+| `docs/swagger.*`, `internal/db/schema.sql` | regenerated |
 
 ### Phase 2 — Time-loss attribution
 
@@ -607,9 +701,9 @@ Neither blocks anything and neither is blocked. Slot them wherever there is capa
 
 | Item | Risk | Mitigation |
 |---|---|---|
-| Accelerometer orientation | Blocks Control, corner metrics, and the g-g plot. A mis-rotated frame produces plausible-looking but wrong numbers, which is worse than no numbers. | Solve it once in Phase 1, as its own function with its own tests. Store the derived rotation on the session so it is auditable. |
+| Accelerometer orientation | Blocks Control, corner metrics, and the g-g plot. A mis-rotated frame produces plausible-looking but wrong numbers, which is worse than no numbers. | ✅ Done in Phase 1: `frame_aligner.go`, own tests, rotation stored on the session. Residual risk: the fit is biased where lateral and longitudinal acceleration correlate — see the Phase 1 record. |
 | Configs without geometry | No `split_lines` means no segments; no `sample_driving_line` means no `distance_m`. Most of the 701 seeded configs have neither. | `DeriveGeometry` already builds a driving line and corners from uploaded laps. Trigger derivation on session close for configs lacking geometry, and degrade to lap-level analysis meanwhile — never fail the summary. |
-| Summary compute cost | `GetAllSamplesForSession` loads every sample into memory. A 40-minute session at 20 Hz is ~48,000 rows, and Phase 2 onward passes over them several times. | Single pass computing all channels together, or stream by lap. Worth a benchmark in Phase 1 before it becomes a production incident. |
+| Summary compute cost | `GetAllSamplesForSession` loads every sample into memory. A 40-minute session at 20 Hz is ~48,000 rows, and Phase 2 onward passes over them several times. | ✅ Benchmarked in Phase 1: ~315 ms for the full pipeline at that size, against a 5-minute lock TTL. The single-pass/streaming rework is **not** needed yet — re-measure when F3 adds passes. |
 | Recompute on backfill | `DispatchIfAbsent` skips when a summary already exists. Late-arriving backfill chunks will leave stale segments and scores. | Add explicit invalidation: clear the summary and its `lap_segments` when new samples land for a closed session, then re-dispatch. |
 | Uncalibrated constants | The formulas are shaped correctly but their constants are estimates. Ship them unvalidated and scores clump. | Isolate in `ScoringParams`; validate distributions against real sessions before Phase 3 releases. |
 
