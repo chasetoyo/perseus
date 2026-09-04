@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/google/uuid"
+
 	"perseus/internal/model"
 )
 
@@ -36,6 +38,35 @@ type LapClassifierParams struct {
 	// rules mean anything. Below it, no lap is called traffic: with three
 	// laps the quartiles are the laps.
 	MinLapsForOutlierRules int
+
+	// ── Segment-aware refinement ──────────────────────────────────────────
+
+	// IncidentSigmaMultiple is how many robust standard deviations slow a
+	// single segment must be to be an incident candidate.
+	IncidentSigmaMultiple float64
+
+	// IncidentSpeedCollapseRatio is the fraction of a segment's typical
+	// minimum speed below which the car is taken to have stopped driving
+	// through it — spun, gone off, or come to a halt. Slowness alone is
+	// traffic; slowness with a speed collapse is an incident.
+	IncidentSpeedCollapseRatio float64
+
+	// TrafficSegmentSigmaMultiple is how many robust standard deviations slow
+	// a segment must be to count as abnormal for the traffic rule. Looser
+	// than the incident threshold: being held up costs a chunk of a corner,
+	// not a catastrophe.
+	TrafficSegmentSigmaMultiple float64
+
+	// MaxAbnormalSegmentsForTraffic is how many segments may be abnormal
+	// before a slow lap is attributed to the driver rather than to traffic.
+	// This is the whole point of the segment-aware rule: a lap that is slow in
+	// one or two places was held up, a lap that is slow everywhere was driven
+	// badly, and only the first should be excluded from the driver's record.
+	MaxAbnormalSegmentsForTraffic int
+
+	// MinLapsPerSegmentForRefinement is the fewest laps a segment needs to be
+	// timed on before its spread can judge any lap.
+	MinLapsPerSegmentForRefinement int
 }
 
 // DefaultLapClassifierParams is the Phase 1 parameter set.
@@ -47,6 +78,12 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		MinCoverageHz:          1.0,
 		TrafficIQRMultiple:     1.5,
 		MinLapsForOutlierRules: 5,
+
+		IncidentSigmaMultiple:          3.0,
+		IncidentSpeedCollapseRatio:     0.6,
+		TrafficSegmentSigmaMultiple:    2.0,
+		MaxAbnormalSegmentsForTraffic:  2,
+		MinLapsPerSegmentForRefinement: 5,
 	}
 }
 
@@ -178,6 +215,175 @@ func startsFromRest(samples []model.TelemetrySample, p LapClassifierParams) bool
 		}
 	}
 	return true
+}
+
+// RefineLapQualities re-judges traffic and incident now that segment times
+// exist, which is the sharpening ClassifyLaps was always waiting for.
+//
+// On lap totals alone the classifier cannot tell being held up from driving
+// badly: both produce a slow lap. Segment times can. A lap slow in one or two
+// places and normal everywhere else was traffic; a lap slow everywhere was the
+// driver, and excluding it would quietly delete their worst laps from their own
+// consistency score. A single segment far slower than usual *with the car's
+// speed collapsing inside it* was neither — that is a spin or an off, and it
+// gets the label the plan reserved for it.
+//
+// Two rules change, both narrowly:
+//
+//   - incident becomes assignable at all. It was never assigned before, and
+//     such laps landed as traffic — the right exclusion under the wrong name.
+//   - traffic reverts to clean when too many segments are abnormal.
+//
+// Nothing else is revisited. out, in and invalid describe the lap's structure
+// and telemetry rather than its pace, and segment times say nothing about any
+// of them.
+//
+// Laps whose segments are missing or too few to compare keep the verdict
+// ClassifyLaps gave them: an unsegmentable config must not silently reclassify
+// a session it cannot see into.
+func RefineLapQualities(laps []model.Lap, segments []model.LapSegment, p LapClassifierParams) []model.Lap {
+	out := make([]model.Lap, len(laps))
+	copy(out, laps)
+	if len(segments) == 0 {
+		return out
+	}
+
+	stats := segmentStats(out, segments, p)
+	if len(stats) == 0 {
+		return out
+	}
+
+	byLap := map[uuid.UUID][]model.LapSegment{}
+	for _, s := range segments {
+		byLap[s.LapID] = append(byLap[s.LapID], s)
+	}
+
+	for i := range out {
+		lap := &out[i]
+		if lap.Quality != model.LapQualityClean && lap.Quality != model.LapQualityTraffic {
+			continue
+		}
+		lapSegments := byLap[lap.ID]
+		if len(lapSegments) == 0 {
+			continue
+		}
+
+		abnormal, incident := 0, -1
+		for _, seg := range lapSegments {
+			st, ok := stats[seg.SegmentIndex]
+			if !ok {
+				continue
+			}
+			deviation := (float64(seg.DurationMS) - st.medianMS) / st.sigmaMS
+			if deviation < p.TrafficSegmentSigmaMultiple {
+				continue
+			}
+			abnormal++
+			if incident < 0 && deviation >= p.IncidentSigmaMultiple && collapsed(seg, st, p) {
+				incident = seg.SegmentIndex
+			}
+		}
+
+		switch {
+		case incident >= 0:
+			setQuality(lap, model.LapQualityIncident,
+				fmt.Sprintf("segment %d slow with a speed collapse", incident))
+		case lap.Quality == model.LapQualityTraffic && abnormal > p.MaxAbnormalSegmentsForTraffic:
+			// Slow in too many places to blame anyone else. Costing the driver
+			// this lap would be deleting their genuinely poor laps from their
+			// own consistency score, which is the opposite of measuring it.
+			setQuality(lap, model.LapQualityClean,
+				fmt.Sprintf("slow across %d segments, not traffic", abnormal))
+		case lap.Quality == model.LapQualityTraffic:
+			setQuality(lap, model.LapQualityTraffic,
+				fmt.Sprintf("slow in %d of %d segments", abnormal, len(lapSegments)))
+		}
+	}
+	return out
+}
+
+// segmentStat is one segment's typical time and spread across the session.
+type segmentStat struct {
+	medianMS     float64
+	sigmaMS      float64
+	medianMinMPH float64
+	hasSpeed     bool
+}
+
+// segmentStats builds the per-segment baseline every refinement rule compares
+// against.
+//
+// Built from laps ClassifyLaps already called clean, so that out-laps and
+// in-laps — reliably the slowest of a session — cannot inflate the baseline and
+// hide a genuinely abnormal segment inside it. Sigma is a scaled median
+// absolute deviation rather than a standard deviation, because the incidents
+// this is meant to find are exactly the outliers a standard deviation would
+// absorb into itself.
+//
+// Segments with no measurable spread are omitted: with every lap identical,
+// any deviation is infinitely many sigma and every lap would be an incident.
+func segmentStats(laps []model.Lap, segments []model.LapSegment, p LapClassifierParams) map[int]segmentStat {
+	clean := map[uuid.UUID]struct{}{}
+	for _, l := range laps {
+		if l.Quality == model.LapQualityClean {
+			clean[l.ID] = struct{}{}
+		}
+	}
+
+	durations := map[int][]float64{}
+	minSpeeds := map[int][]float64{}
+	for _, s := range segments {
+		if _, ok := clean[s.LapID]; !ok {
+			continue
+		}
+		durations[s.SegmentIndex] = append(durations[s.SegmentIndex], float64(s.DurationMS))
+		if s.MinSpeedMPH != nil {
+			minSpeeds[s.SegmentIndex] = append(minSpeeds[s.SegmentIndex], *s.MinSpeedMPH)
+		}
+	}
+
+	out := map[int]segmentStat{}
+	for index, values := range durations {
+		if len(values) < p.MinLapsPerSegmentForRefinement {
+			continue
+		}
+		m := medianOf(values)
+		deviations := make([]float64, len(values))
+		for i, v := range values {
+			deviations[i] = math.Abs(v - m)
+		}
+		sigma := 1.4826 * medianOf(deviations)
+		if sigma <= 0 {
+			continue
+		}
+
+		stat := segmentStat{medianMS: m, sigmaMS: sigma}
+		if speeds := minSpeeds[index]; len(speeds) >= p.MinLapsPerSegmentForRefinement {
+			stat.medianMinMPH = medianOf(speeds)
+			stat.hasSpeed = stat.medianMinMPH > 0
+		}
+		out[index] = stat
+	}
+	return out
+}
+
+// collapsed reports whether the car's speed fell far below its usual minimum
+// through this segment — the difference between queueing behind a slower car
+// and having stopped driving through the corner at all.
+//
+// Without a speed baseline the answer is no. Calling every very slow segment an
+// incident would relabel a lap spent behind a much slower car as a spin, and
+// the two want different things said to the driver.
+func collapsed(seg model.LapSegment, st segmentStat, p LapClassifierParams) bool {
+	if !st.hasSpeed || seg.MinSpeedMPH == nil {
+		return false
+	}
+	return *seg.MinSpeedMPH < st.medianMinMPH*p.IncidentSpeedCollapseRatio
+}
+
+func setQuality(lap *model.Lap, quality, reason string) {
+	lap.Quality = quality
+	lap.QualityReason = &reason
 }
 
 // GroupSamplesByLap buckets samples by lap number, preserving order.

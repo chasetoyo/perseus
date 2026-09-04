@@ -71,8 +71,20 @@ func main() {
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
 	vehicleSvc := service.NewVehicleService(repository.NewVehicleRepository(database, logger), logger)
 	segmentRepo := repository.NewSegmentRepository(database, logger)
-	summaryComputer := service.NewSummaryComputer(telemetryRepo, segmentRepo, redisClient, logger)
-	telemetrySvc := service.NewTelemetryService(telemetryRepo, segmentRepo, summaryComputer, vehicleSvc, logger)
+	cornerRepo := repository.NewCornerRepository(database, logger)
+	progressRepo := repository.NewProgressRepository(database, logger)
+	progressSvc := service.NewProgressService(progressRepo, vehicleSvc, logger)
+	summaryComputer := service.NewSummaryComputer(
+		telemetryRepo, segmentRepo, cornerRepo, progressSvc, redisClient, logger)
+	telemetrySvc := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo:     telemetryRepo,
+		Segments: segmentRepo,
+		Corners:  cornerRepo,
+		Computer: summaryComputer,
+		Vehicles: vehicleSvc,
+		Progress: progressSvc,
+		Log:      logger,
+	})
 	sessionMgr := session.NewSessionManager(telemetryRepo, trackRepo, redisClient, summaryComputer, vehicleSvc, logger)
 
 	// Start background sweeper

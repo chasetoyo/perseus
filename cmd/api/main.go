@@ -185,13 +185,39 @@ func main() {
 	deviceHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 	vehicleHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
-	// Telemetry stack
+	// Telemetry and analysis stack
 	telemetryRepo := repository.NewTelemetryRepository(database, logger)
 	segmentRepo := repository.NewSegmentRepository(database, logger)
-	summaryComputer := service.NewSummaryComputer(telemetryRepo, segmentRepo, redisClient, logger)
-	telemetryService := service.NewTelemetryService(telemetryRepo, segmentRepo, summaryComputer, vehicleService, logger)
-	telemetryHandler := handler.NewTelemetryHandler(telemetryService, summaryComputer, logger)
+	cornerRepo := repository.NewCornerRepository(database, logger)
+	progressRepo := repository.NewProgressRepository(database, logger)
+
+	progressService := service.NewProgressService(progressRepo, vehicleService, logger)
+	summaryComputer := service.NewSummaryComputer(
+		telemetryRepo, segmentRepo, cornerRepo, progressService, redisClient, logger)
+	deltaService := service.NewDeltaService(telemetryRepo, progressRepo, logger)
+	analysisService := service.NewAnalysisService(telemetryRepo, logger)
+
+	telemetryService := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo:     telemetryRepo,
+		Segments: segmentRepo,
+		Corners:  cornerRepo,
+		Computer: summaryComputer,
+		Vehicles: vehicleService,
+		Progress: progressService,
+		Log:      logger,
+	})
+
+	telemetryHandler := handler.NewTelemetryHandler(handler.TelemetryHandlerDeps{
+		Service:  telemetryService,
+		Computer: summaryComputer,
+		Delta:    deltaService,
+		Analysis: analysisService,
+		Log:      logger,
+	})
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
+	progressHandler := handler.NewProgressHandler(progressService, logger)
+	progressHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,

@@ -170,6 +170,27 @@ func (a FrameAlignment) Rotate(s model.TelemetrySample) (longitudinal, lateral f
 	return s.AccelX*cos + s.AccelY*sin, -s.AccelX*sin + s.AccelY*cos
 }
 
+// AlignmentFromSession rebuilds the rotation the summary pipeline derived and
+// stored, so a read path can put samples into the vehicle frame without
+// re-fitting from scratch.
+//
+// This is the reason the rotation is stored on the session rather than baked
+// into the samples: the raw device frame stays on disk and is recoverable, a
+// better estimator can revisit it without a data migration, and every reader
+// applies the same rotation the scores were computed under. A session with no
+// stored fit yields an alignment that is not OK, which Rotate and Apply treat
+// as the identity — the samples come back exactly as recorded.
+func AlignmentFromSession(sess *model.Session) FrameAlignment {
+	if sess == nil || sess.AccelRotationRad == nil {
+		return FrameAlignment{OK: false, Reason: FrameReasonLowCorrelation}
+	}
+	a := FrameAlignment{ThetaRad: *sess.AccelRotationRad, OK: true}
+	if sess.AccelRotationConfidence != nil {
+		a.Confidence = *sess.AccelRotationConfidence
+	}
+	return a
+}
+
 // Apply rewrites a slice of samples into the vehicle frame in place. A
 // no-op when the alignment was rejected.
 func (a FrameAlignment) Apply(samples []model.TelemetrySample) {

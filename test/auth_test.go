@@ -114,10 +114,31 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	telemetryRepo := repository.NewTelemetryRepository(database, log)
 	segmentRepo := repository.NewSegmentRepository(database, log)
-	summaryComputer := service.NewSummaryComputer(telemetryRepo, segmentRepo, redisClient, log)
-	telemetryService := service.NewTelemetryService(telemetryRepo, segmentRepo, summaryComputer, vehicleService, log)
-	telemetryHandler := handler.NewTelemetryHandler(telemetryService, summaryComputer, log)
+	cornerRepo := repository.NewCornerRepository(database, log)
+	progressRepo := repository.NewProgressRepository(database, log)
+	progressService := service.NewProgressService(progressRepo, vehicleService, log)
+	summaryComputer := service.NewSummaryComputer(
+		telemetryRepo, segmentRepo, cornerRepo, progressService, redisClient, log)
+	telemetryService := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo:     telemetryRepo,
+		Segments: segmentRepo,
+		Corners:  cornerRepo,
+		Computer: summaryComputer,
+		Vehicles: vehicleService,
+		Progress: progressService,
+		Log:      log,
+	})
+	telemetryHandler := handler.NewTelemetryHandler(handler.TelemetryHandlerDeps{
+		Service:  telemetryService,
+		Computer: summaryComputer,
+		Delta:    service.NewDeltaService(telemetryRepo, progressRepo, log),
+		Analysis: service.NewAnalysisService(telemetryRepo, log),
+		Log:      log,
+	})
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+
+	progressHandler := handler.NewProgressHandler(progressService, log)
+	progressHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
 	return &testEnv{
 		router:     router,

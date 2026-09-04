@@ -35,6 +35,12 @@ type fakeSummaryRepo struct {
 	frameRotation   *float64
 	frameConfidence *float64
 	storedSegments  []model.LapSegment
+	storedCorners   []model.LapCorner
+
+	// session is what GetSessionByID returns. Nil means the lookup fails,
+	// which the pipeline must survive: a session it cannot read still gets a
+	// summary, just without a Pace reference or a personal best.
+	session *model.Session
 
 	upsertCh     chan struct{}
 	upsertedOnce sync.Once
@@ -45,6 +51,22 @@ func newFakeSummaryRepo() *fakeSummaryRepo {
 		summaries: make(map[uuid.UUID]*model.SessionSummary),
 		upsertCh:  make(chan struct{}),
 	}
+}
+
+func (f *fakeSummaryRepo) GetSessionByID(_ context.Context, id uuid.UUID) (*model.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.session != nil {
+		return f.session, nil
+	}
+	return &model.Session{ID: id, UserID: uuid.New(), StartedAt: time.Now()}, nil
+}
+
+func (f *fakeSummaryRepo) ReplaceCornersForSession(_ context.Context, _ uuid.UUID, corners []model.LapCorner) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.storedCorners = corners
+	return nil
 }
 
 func (f *fakeSummaryRepo) GetSummaryBySessionID(_ context.Context, id uuid.UUID) (*model.SessionSummary, error) {
@@ -193,8 +215,13 @@ func telemetryAt(sessionID uuid.UUID, lapNum int, elapsedS, speedMPH, accelY flo
 // samples, at a real rate, with usable GPS accuracy and a speed that never
 // suggests a standing start. The classifier judges coverage, so a fixture that
 // wants a clean lap has to look like one.
+// The rate matters as well as the count: v2's confidence is a geometric mean
+// over lap count, GPS accuracy and effective sample rate, and a fixture
+// recorded at the rate below which a session is untrustworthy would have every
+// overall score withheld for reasons that have nothing to do with what the
+// test is checking. 10 Hz is what a phone actually records at.
 func flyingLapSamples(sessionID uuid.UUID, lapNum, durationMS int, startElapsedS, topSpeedMPH float64) []model.TelemetrySample {
-	const hz = 2.0
+	const hz = 10.0
 	count := int(float64(durationMS) / 1000.0 * hz)
 	out := make([]model.TelemetrySample, 0, count)
 	for i := 0; i < count; i++ {
@@ -233,7 +260,7 @@ func TestDispatchIfAbsent_SummaryAlreadyExists_NoOp(t *testing.T) {
 	existing := &model.SessionSummary{ID: uuid.New(), SessionID: sessionID}
 	repo.summaries[sessionID] = existing
 
-	computer := service.NewSummaryComputer(repo, repo, rdb, nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, rdb, nil)
 	err := computer.DispatchIfAbsent(context.Background(), sessionID)
 	require.NoError(t, err)
 	assert.False(t, rdb.hasLock("summary:lock:"+sessionID.String()), "lock should not be acquired when summary exists")
@@ -246,7 +273,7 @@ func TestDispatchIfAbsent_LockAlreadyHeld_NoOp(t *testing.T) {
 	rdb := newFakeSummaryRedis()
 	rdb.locks["summary:lock:"+sessionID.String()] = true
 
-	computer := service.NewSummaryComputer(repo, repo, rdb, nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, rdb, nil)
 	err := computer.DispatchIfAbsent(context.Background(), sessionID)
 	require.NoError(t, err)
 
@@ -265,7 +292,7 @@ func TestDispatchIfAbsent_AcquiresLock_ComputesAndReleasesLock(t *testing.T) {
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 1, 80.0, 0.1)}
 	rdb := newFakeSummaryRedis()
 
-	computer := service.NewSummaryComputer(repo, repo, rdb, nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, rdb, nil)
 	err := computer.DispatchIfAbsent(context.Background(), sessionID)
 	require.NoError(t, err)
 
@@ -301,7 +328,7 @@ func TestCompute_NormalSession_CorrectStats(t *testing.T) {
 	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 2, d2, 90, 105.0)...)
 	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 3, d3, 182, 108.0)...)
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	err := computer.Compute(context.Background(), sessionID)
 	require.NoError(t, err)
 
@@ -330,7 +357,66 @@ func TestCompute_NormalSession_CorrectStats(t *testing.T) {
 	assert.GreaterOrEqual(t, *s.ScoreOverall, 0.0)
 	assert.LessOrEqual(t, *s.ScoreOverall, 10.0)
 	assert.NotNil(t, s.ComputedAt)
-	assert.Equal(t, model.ScoreVersionV15, s.ScoreVersion)
+	assert.Equal(t, model.ScoreVersionV2, s.ScoreVersion)
+
+	require.NotNil(t, s.ScoreConfidence)
+	assert.Greater(t, *s.ScoreConfidence, 0.0,
+		"three clean laps of 10 Hz data with good GPS should carry some confidence")
+}
+
+func TestCompute_TotalDistance_SumsGroundCovered(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+	repo.laps = []model.Lap{closedLap(sessionID, 1, 10000)}
+
+	// Eleven fixes a tenth of a second apart, each 0.0001 degrees of latitude
+	// north of the last — about 11.1 m per step at the equator.
+	for i := 0; i <= 10; i++ {
+		s := telemetryAt(sessionID, 1, float64(i)/10, 60.0, 0.0)
+		s.Lat = float64(i) * 0.0001
+		repo.samples = append(repo.samples, s)
+	}
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s.TotalDistanceM)
+	assert.InDelta(t, 111.2, *s.TotalDistanceM, 1.0)
+}
+
+// A free drive has no laps at all, which is its defining shape rather than a
+// defect. The three lap-based scores must be null with a reason that says so,
+// and the summary must still carry the measurements that describe the drive.
+func TestCompute_FreeDrive_NoLaps_ReportsDistanceAndReasons(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+
+	for i := 0; i <= 200; i++ {
+		s := telemetryAt(sessionID, 0, float64(i)/10, 55.0, 0.2*math.Sin(float64(i)/6))
+		s.Lat = float64(i) * 0.0001
+		s.AccuracyM = 4.0
+		repo.samples = append(repo.samples, s)
+	}
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	assert.Nil(t, s.BestLapMS)
+	assert.Nil(t, s.ScorePace)
+	assert.Nil(t, s.ScoreConsistency)
+	assert.Nil(t, s.ScoreImprovement)
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_pace"])
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_consistency"])
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_improvement"])
+
+	require.NotNil(t, s.TotalDistanceM)
+	assert.Greater(t, *s.TotalDistanceM, 0.0)
+	require.NotNil(t, s.TopSpeedMPH)
+	assert.InDelta(t, 55.0, *s.TopSpeedMPH, 0.001)
 }
 
 // ── Compute — the Phase 1 pipeline ────────────────────────────────────────────
@@ -345,7 +431,7 @@ func TestCompute_PersistsLapClassification(t *testing.T) {
 		openLap(sessionID, 2), // in-lap
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	repo.mu.Lock()
@@ -381,7 +467,7 @@ func TestCompute_ScoresOnlyCleanLaps(t *testing.T) {
 		repo.samples = append(repo.samples, flyingLapSamples(sessionID, lapNum, d, float64(i*95), 100)...)
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -398,7 +484,7 @@ func TestCompute_PersistsFrameAlignment(t *testing.T) {
 	repo.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
 	repo.samples = mountedSession(math.Pi/4, 600, 0.5)
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	repo.mu.Lock()
@@ -419,7 +505,7 @@ func TestCompute_NoDrivingLine_LeavesDistancesNull(t *testing.T) {
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 1, 80, 0.1)}
 	repo.drivingLine = nil // config has no geometry
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID),
 		"a config without geometry must never fail the summary")
 
@@ -483,7 +569,7 @@ func TestCompute_WithSplitLines_ProducesSegmentsAndTheoreticalBest(t *testing.T)
 		repo.laps = append(repo.laps, l)
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	repo.mu.Lock()
@@ -523,7 +609,7 @@ func TestCompute_NoSegmentGeometry_StillSummarises(t *testing.T) {
 		repo.laps = append(repo.laps, l)
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID),
 		"a config without splits must never fail the summary")
 
@@ -550,7 +636,7 @@ func TestCompute_ClearsStaleSegments(t *testing.T) {
 	repo.laps = []model.Lap{closedLap(sessionID, 1, 90_000)}
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 1, 80, 0.1)}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	repo.mu.Lock()
@@ -566,7 +652,7 @@ func TestCompute_WithoutSegmentStore_StillSummarises(t *testing.T) {
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 1, 80, 0.1)}
 
 	// nil segment store — the degradation a deployment without the table gets.
-	computer := service.NewSummaryComputer(repo, nil, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, nil, nil, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	repo.mu.Lock()
@@ -587,7 +673,7 @@ func TestCompute_Performance_AlwaysNullWithReason(t *testing.T) {
 		telemetryAt(sessionID, 1, 0.1, 85.0, 0.0),
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -603,7 +689,7 @@ func TestCompute_OneLap_ConsistencyIsNullNotNeutral(t *testing.T) {
 	repo.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 1, 80.0, 0.0)}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -616,15 +702,29 @@ func TestCompute_NoScorableInputs_AllScoresNull(t *testing.T) {
 	sessionID := uuid.New()
 	repo := newFakeSummaryRepo()
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
 	assert.Nil(t, s.ScoreConsistency)
+	assert.Nil(t, s.ScorePace)
+	assert.Nil(t, s.ScoreControl)
+	assert.Nil(t, s.ScoreImprovement)
 	assert.Nil(t, s.ScoreHandling)
 	assert.Nil(t, s.ScorePerformance)
 	assert.Nil(t, s.ScoreOverall, "overall with no inputs is null, never a middle value")
-	assert.Equal(t, model.ReasonNoSubscores, s.ScoreReasons["score_overall"])
+
+	// Confidence gates the overall before the sub-scores are even consulted,
+	// so its reason is the one recorded. It is the more specific of the two:
+	// "we cannot trust anything about this session" says more than "nothing
+	// was computed".
+	assert.Equal(t, model.ReasonLowConfidence, s.ScoreReasons["score_overall"])
+
+	// A session with no laps at all is a free drive, not a circuit session
+	// that went wrong, and the reasons have to let the app tell them apart.
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_pace"])
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_consistency"])
+	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_improvement"])
 }
 
 func TestCompute_UnclosedFinalLap_ExcludedFromStatsAndScores(t *testing.T) {
@@ -635,37 +735,66 @@ func TestCompute_UnclosedFinalLap_ExcludedFromStatsAndScores(t *testing.T) {
 		openLap(sessionID, 0), // out-lap
 		closedLap(sessionID, 1, 90000),
 		closedLap(sessionID, 2, 90000),
-		openLap(sessionID, 3), // driver stopped the timer mid-lap
+		closedLap(sessionID, 3, 90000),
+		openLap(sessionID, 4), // driver stopped the timer mid-lap
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
 	require.NotNil(t, s.LapCount)
-	assert.Equal(t, 2, *s.LapCount, "out-lap and unclosed final lap are not scorable laps")
+	assert.Equal(t, 3, *s.LapCount, "out-lap and unclosed final lap are not scorable laps")
 	require.NotNil(t, s.ScoreConsistency)
-	assert.InDelta(t, 10.0, *s.ScoreConsistency, 0.001)
+	assert.InDelta(t, 10.0, *s.ScoreConsistency, 0.001,
+		"identical laps have no spread at all, whatever statistic measures it")
 }
 
 func TestCompute_OverallRenormalisesOverNonNullSubscores(t *testing.T) {
 	t.Parallel()
 	sessionID := uuid.New()
 	repo := newFakeSummaryRepo()
-	// Identical laps → consistency 10. No samples → handling null. Performance
-	// is always null in v1.5, so consistency is the only surviving sub-score
-	// and overall must equal it rather than being dragged toward a default.
-	repo.laps = []model.Lap{
-		closedLap(sessionID, 1, 90000),
-		closedLap(sessionID, 2, 90000),
+
+	// A first-ever visit to a track: no reference, so Pace is null. Its 0.35
+	// weight must be redistributed across the sub-scores that survived rather
+	// than treated as a zero, which is the difference between showing three
+	// scores and showing a wrong fourth.
+	const laps = 6
+	for i := 1; i <= laps; i++ {
+		duration := 90000 + i*200
+		repo.laps = append(repo.laps, closedLap(sessionID, i, duration))
+		repo.samples = append(repo.samples,
+			flyingLapSamples(sessionID, i, duration, float64((i-1)*91), 108.0)...)
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
+	require.Nil(t, s.ScorePace, "no prior session at this configuration, so no benchmark")
+	assert.Equal(t, model.ReasonNoReference, s.ScoreReasons["score_pace"])
+
+	p := service.DefaultAnalysisParams().Scoring
+	var weighted, total float64
+	for _, part := range []struct {
+		score  *float64
+		weight float64
+	}{
+		{s.ScoreConsistency, p.WeightConsistency},
+		{s.ScoreControl, p.WeightControl},
+		{s.ScoreImprovement, p.WeightImprovement},
+	} {
+		if part.score == nil {
+			continue
+		}
+		weighted += *part.score * part.weight
+		total += part.weight
+	}
+	require.Greater(t, total, 0.0, "at least one sub-score must survive for this to test anything")
+
 	require.NotNil(t, s.ScoreOverall)
-	assert.InDelta(t, 10.0, *s.ScoreOverall, 0.001)
+	assert.InDelta(t, weighted/total, *s.ScoreOverall, 0.001,
+		"the overall is the mean over surviving weights, not over all four")
 }
 
 // ── Compute — handling is sample-rate invariant ───────────────────────────────
@@ -679,7 +808,7 @@ func TestCompute_HandlingScore_IndependentOfSampleRate(t *testing.T) {
 		repo.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
 		repo.samples = lateralSweep(sessionID, hz, 4.0, 1.0)
 
-		computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+		computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 		require.NoError(t, computer.Compute(context.Background(), sessionID))
 		s := repo.summaries[sessionID]
 		require.NotNil(t, s.ScoreHandling)
@@ -704,7 +833,7 @@ func TestCompute_HandlingScore_IgnoresPairsAcrossSampleGaps(t *testing.T) {
 		telemetryAt(sessionID, 1, 30.1, 60.0, 1.0),
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -720,7 +849,7 @@ func TestCompute_NoRacingLaps_StatsAreNil(t *testing.T) {
 	repo.laps = []model.Lap{{ID: uuid.New(), SessionID: sessionID, LapNumber: 0, StartedAt: time.Now()}}
 	repo.samples = []model.TelemetrySample{speedSample(sessionID, 0, 20.0, 0.0)}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -737,7 +866,7 @@ func TestCompute_NoSamples_TopStatsAreNil(t *testing.T) {
 	repo := newFakeSummaryRepo()
 	repo.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -757,7 +886,7 @@ func TestCompute_ConsistencyScore_ZeroVariance_Returns10(t *testing.T) {
 		closedLap(sessionID, 3, 90000),
 	}
 
-	computer := service.NewSummaryComputer(repo, repo, newFakeSummaryRedis(), nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
@@ -785,7 +914,7 @@ func TestDispatchIfAbsent_ComputeFails_LockReleased(t *testing.T) {
 
 	// failingUpsertRepo.UpsertSummary always errors, so Compute will fail.
 	// The lock should still be released via defer.
-	computer := service.NewSummaryComputer(repo, repo, rdb, nil)
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, rdb, nil)
 	err := computer.DispatchIfAbsent(context.Background(), sessionID)
 	require.NoError(t, err)
 

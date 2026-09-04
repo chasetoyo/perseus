@@ -671,6 +671,23 @@ const (
 	// ScoreVersionV15 is the v1.5 scorer: no fabricated defaults, jerk
 	// normalised by elapsed time, no absolute speed reference.
 	ScoreVersionV15 = 2
+	// ScoreVersionV2 is the v2 scorer: Pace against the driver's own
+	// benchmark, Consistency on rMAD, Control on the friction circle,
+	// Improvement on a robust trend, and confidence as a first-class output.
+	ScoreVersionV2 = 3
+)
+
+// Rungs of the Pace reference ladder, recorded on the summary so a client can
+// say what the score was measured against rather than showing a bare number.
+const (
+	// PaceReferencePersonalBestVehicle is the driver's own best clean lap at
+	// this track configuration in this same vehicle. The only comparison with
+	// no assumptions in it at all.
+	PaceReferencePersonalBestVehicle = "personal_best_vehicle"
+	// PaceReferencePersonalBestScaled is their best at this configuration in a
+	// different vehicle, adjusted for the power-to-weight difference between
+	// the two. An estimate, and labelled as one.
+	PaceReferencePersonalBestScaled = "personal_best_scaled"
 )
 
 // Reasons a sub-score could not be computed. Stored in
@@ -687,6 +704,18 @@ const (
 	// ReasonNoSubscores means every sub-score was null, so the weighted
 	// overall has no inputs.
 	ReasonNoSubscores = "no_subscores"
+	// ReasonNoLaps means the session recorded no laps at all, which is the
+	// defining shape of a free drive rather than a defect. Pace, Consistency
+	// and Improvement are all undefined without laps; Control is not.
+	ReasonNoLaps = "no_laps"
+	// ReasonLowConfidence means sub-scores were computed but the inputs
+	// underneath them — too few clean laps, poor GPS, a slow sample rate —
+	// cannot support an overall figure. Reporting one anyway would dress up a
+	// guess as a measurement.
+	ReasonLowConfidence = "low_confidence"
+	// ReasonNoGripEnvelope means the accelerometer data does not describe a
+	// usable friction circle: too few samples, or every one of them at rest.
+	ReasonNoGripEnvelope = "no_grip_envelope"
 )
 
 // ScoreReasons explains, per sub-score, why it is null. Keys are the score's
@@ -746,11 +775,48 @@ type SessionSummary struct {
 	TopAccelG        *float64         `db:"top_accel_g"       json:"top_accel_g,omitempty"`
 	SectorTimesMS    *json.RawMessage `db:"sector_times_ms"   json:"sector_times_ms,omitempty" swaggertype:"object"`
 	ScoreConsistency *float64         `db:"score_consistency" json:"score_consistency,omitempty"`
-	ScoreHandling    *float64         `db:"score_handling"    json:"score_handling,omitempty"`
-	ScorePerformance *float64         `db:"score_performance" json:"score_performance,omitempty"`
 	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
 	ScoreVersion     int              `db:"score_version"     json:"score_version"`
 	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
+
+	// ScoreHandling and ScorePerformance are the deprecated v1.5 fields.
+	// ScoreControl and ScorePace supersede them and are what a client should
+	// read; both old fields keep being written for one release so the app can
+	// migrate without a flag day, and are dropped once it has.
+	//
+	// Deprecated: read ScoreControl instead.
+	ScoreHandling *float64 `db:"score_handling"    json:"score_handling,omitempty"`
+	// Deprecated: read ScorePace instead.
+	ScorePerformance *float64 `db:"score_performance" json:"score_performance,omitempty"`
+
+	// ScorePace measures the session's best clean lap against the driver's own
+	// benchmark at this configuration; ScoreControl how much of the available
+	// grip was used and how smoothly; ScoreImprovement whether the driver got
+	// faster across the session. All null when their inputs are missing, with
+	// the reason in ScoreReasons.
+	ScorePace        *float64 `db:"score_pace"        json:"score_pace,omitempty"`
+	ScoreControl     *float64 `db:"score_control"     json:"score_control,omitempty"`
+	ScoreImprovement *float64 `db:"score_improvement" json:"score_improvement,omitempty"`
+
+	// ScoreConfidence is 0–1 and says how much the rest of the scores should
+	// be trusted, from clean lap count, GPS accuracy and sample rate. Below
+	// the floor ScoreOverall is null however many sub-scores survived.
+	ScoreConfidence *float64 `db:"score_confidence" json:"score_confidence,omitempty"`
+
+	// PaceReferenceMS is the lap time Pace was measured against and
+	// PaceReferenceSource which rung of the ladder produced it. Carried so the
+	// app can say "2.1s off your Laguna PB in the Miata" rather than showing a
+	// bare score.
+	PaceReferenceMS     *int    `db:"pace_reference_ms"     json:"pace_reference_ms,omitempty"`
+	PaceReferenceSource *string `db:"pace_reference_source" json:"pace_reference_source,omitempty"`
+
+	// TotalDistanceM is ground covered, summed over consecutive GPS fixes.
+	// The headline number for a free drive, which has no lap times to report.
+	TotalDistanceM *float64 `db:"total_distance_m" json:"total_distance_m,omitempty"`
+
+	// CornerCount is how many corners the config offered this session, or null
+	// when it carried none.
+	CornerCount *int `db:"corner_count" json:"corner_count,omitempty"`
 
 	// TheoreticalBestMS is the sum of the driver's best time in each segment
 	// — the lap they demonstrably had in them. Null when the config has no

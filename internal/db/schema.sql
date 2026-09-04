@@ -105,6 +105,34 @@ CREATE TABLE public.devices (
 
 
 --
+-- Name: lap_corners; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lap_corners (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    lap_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    corner_index smallint NOT NULL,
+    apex_distance_m double precision,
+    min_speed_mph double precision,
+    entry_speed_mph double precision,
+    exit_speed_mph double precision,
+    brake_point_m double precision,
+    max_brake_g double precision,
+    max_lat_g double precision,
+    exit_accel_time_ms integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: COLUMN lap_corners.brake_point_m; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lap_corners.brake_point_m IS 'Metres before the apex where sustained braking began; larger is earlier. Requires accelerometer frame alignment.';
+
+
+--
 -- Name: lap_segments; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -140,6 +168,32 @@ CREATE TABLE public.laps (
     quality_reason text,
     CONSTRAINT laps_quality_check CHECK ((quality = ANY (ARRAY['unclassified'::text, 'clean'::text, 'out'::text, 'in'::text, 'traffic'::text, 'incident'::text, 'invalid'::text])))
 );
+
+
+--
+-- Name: personal_bests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.personal_bests (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    user_id uuid NOT NULL,
+    track_config_id uuid NOT NULL,
+    vehicle_id uuid,
+    lap_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    duration_ms integer NOT NULL,
+    achieved_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT personal_bests_duration_ms_check CHECK ((duration_ms > 0))
+);
+
+
+--
+-- Name: TABLE personal_bests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.personal_bests IS 'Best clean lap per driver per track configuration per vehicle. Recomputed, not cascaded, when a session is deleted.';
 
 
 --
@@ -198,6 +252,16 @@ CREATE TABLE public.session_summaries (
     clean_lap_count integer,
     segment_count smallint,
     segment_source text,
+    score_pace double precision,
+    score_control double precision,
+    score_improvement double precision,
+    score_confidence double precision,
+    pace_reference_ms integer,
+    pace_reference_source text,
+    total_distance_m double precision,
+    corner_count smallint,
+    CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
+    CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
     CONSTRAINT session_summaries_segment_source_check CHECK (((segment_source IS NULL) OR (segment_source = ANY (ARRAY['split_lines'::text, 'corners'::text]))))
 );
 
@@ -207,6 +271,20 @@ CREATE TABLE public.session_summaries (
 --
 
 COMMENT ON COLUMN public.session_summaries.theoretical_best_ms IS 'Sum of the best clean-lap time in each segment. Null when segments are unavailable.';
+
+
+--
+-- Name: COLUMN session_summaries.score_confidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.score_confidence IS 'Geometric mean of clean-lap-count, GPS-accuracy and sample-rate confidence, 0-1. score_overall is null below the floor.';
+
+
+--
+-- Name: COLUMN session_summaries.pace_reference_source; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.pace_reference_source IS 'Which rung of the Pace reference ladder produced pace_reference_ms.';
 
 
 --
@@ -393,6 +471,22 @@ ALTER TABLE ONLY public.devices
 
 
 --
+-- Name: lap_corners lap_corners_lap_id_corner_index_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_corners
+    ADD CONSTRAINT lap_corners_lap_id_corner_index_key UNIQUE (lap_id, corner_index);
+
+
+--
+-- Name: lap_corners lap_corners_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_corners
+    ADD CONSTRAINT lap_corners_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: lap_segments lap_segments_lap_id_segment_index_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -422,6 +516,22 @@ ALTER TABLE ONLY public.laps
 
 ALTER TABLE ONLY public.laps
     ADD CONSTRAINT laps_session_id_lap_number_key UNIQUE (session_id, lap_number);
+
+
+--
+-- Name: personal_bests personal_bests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: personal_bests personal_bests_user_id_track_config_id_vehicle_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_user_id_track_config_id_vehicle_id_key UNIQUE NULLS NOT DISTINCT (user_id, track_config_id, vehicle_id);
 
 
 --
@@ -558,6 +668,13 @@ CREATE UNIQUE INDEX idx_devices_user_type ON public.devices USING btree (user_id
 
 
 --
+-- Name: idx_lap_corners_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_lap_corners_session ON public.lap_corners USING btree (session_id, corner_index);
+
+
+--
 -- Name: idx_lap_segments_session; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -576,6 +693,27 @@ CREATE INDEX idx_laps_session_id ON public.laps USING btree (session_id);
 --
 
 CREATE INDEX idx_laps_session_quality ON public.laps USING btree (session_id, quality);
+
+
+--
+-- Name: idx_personal_bests_config; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_personal_bests_config ON public.personal_bests USING btree (user_id, track_config_id);
+
+
+--
+-- Name: idx_personal_bests_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_personal_bests_session ON public.personal_bests USING btree (session_id);
+
+
+--
+-- Name: idx_personal_bests_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_personal_bests_user ON public.personal_bests USING btree (user_id, achieved_at DESC);
 
 
 --
@@ -764,6 +902,22 @@ ALTER TABLE ONLY public.devices
 
 
 --
+-- Name: lap_corners lap_corners_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_corners
+    ADD CONSTRAINT lap_corners_lap_id_fkey FOREIGN KEY (lap_id) REFERENCES public.laps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lap_corners lap_corners_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lap_corners
+    ADD CONSTRAINT lap_corners_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: lap_segments lap_segments_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -785,6 +939,46 @@ ALTER TABLE ONLY public.lap_segments
 
 ALTER TABLE ONLY public.laps
     ADD CONSTRAINT laps_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: personal_bests personal_bests_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_lap_id_fkey FOREIGN KEY (lap_id) REFERENCES public.laps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: personal_bests personal_bests_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: personal_bests personal_bests_track_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_track_config_id_fkey FOREIGN KEY (track_config_id) REFERENCES public.track_configs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: personal_bests personal_bests_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: personal_bests personal_bests_vehicle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.personal_bests
+    ADD CONSTRAINT personal_bests_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE CASCADE;
 
 
 --
@@ -906,4 +1100,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260829000001'),
     ('20260830000001'),
     ('20260831000001'),
-    ('20260831000002');
+    ('20260831000002'),
+    ('20260901000001'),
+    ('20260901000002'),
+    ('20260901000003');

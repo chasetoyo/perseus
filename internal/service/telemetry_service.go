@@ -26,7 +26,15 @@ type TelemetryService interface {
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	GetSegments(ctx context.Context, sessionID uuid.UUID) (*model.SessionSegmentsResponse, error)
 	GetOpportunities(ctx context.Context, sessionID uuid.UUID) (*model.SessionOpportunitiesResponse, error)
+	GetCorners(ctx context.Context, sessionID uuid.UUID) (*model.SessionCornersResponse, error)
 	DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error
+}
+
+// progressRecorder is the slice of ProgressService this package needs: a
+// deleted session may have held a personal best, and that best has to be
+// re-derived from the laps that remain.
+type progressRecorder interface {
+	HandleSessionDeleted(ctx context.Context, sessionID uuid.UUID) error
 }
 
 // vehicleResolver is the slice of VehicleService this package needs to decide
@@ -39,21 +47,51 @@ type vehicleResolver interface {
 type telemetryService struct {
 	repo     repository.TelemetryRepository
 	segments repository.SegmentRepository
+	corners  repository.CornerRepository
 	computer SummaryComputer
 	vehicles vehicleResolver
+	progress progressRecorder
 	log      *zap.Logger
 }
 
+// TelemetryServiceDeps are the collaborators a TelemetryService is built from.
+//
+// A struct rather than seven positional arguments: every one of them is
+// optional in the sense that the service degrades rather than fails without it,
+// so the list only grows, and a positional call site had already become a
+// puzzle to read at the one place it appears.
+type TelemetryServiceDeps struct {
+	// Repo is the only required field.
+	Repo repository.TelemetryRepository
+	// Segments nil makes the segment and opportunity endpoints report
+	// ErrNotImplemented; Corners nil does the same for corner metrics.
+	Segments repository.SegmentRepository
+	Corners  repository.CornerRepository
+	// Computer nil makes ComputeSummary report ErrNotImplemented.
+	Computer SummaryComputer
+	// Vehicles nil records every session without a vehicle.
+	Vehicles vehicleResolver
+	// Progress nil skips recomputing personal bests when a session is
+	// deleted, which leaves a best pointing at a deleted session.
+	Progress progressRecorder
+	Log      *zap.Logger
+}
+
 // NewTelemetryService constructs a TelemetryService.
-// computer may be nil — ComputeSummary returns ErrNotImplemented when nil.
-// segments may be nil, in which case the segment endpoints return
-// ErrNotImplemented.
-// vehicles may be nil, in which case sessions are recorded without a vehicle.
-func NewTelemetryService(repo repository.TelemetryRepository, segments repository.SegmentRepository, computer SummaryComputer, vehicles vehicleResolver, log *zap.Logger) TelemetryService {
+func NewTelemetryService(deps TelemetryServiceDeps) TelemetryService {
+	log := deps.Log
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &telemetryService{repo: repo, segments: segments, computer: computer, vehicles: vehicles, log: log}
+	return &telemetryService{
+		repo:     deps.Repo,
+		segments: deps.Segments,
+		corners:  deps.Corners,
+		computer: deps.Computer,
+		vehicles: deps.Vehicles,
+		progress: deps.Progress,
+		log:      log,
+	}
 }
 
 // resolveVehicle asks the garage which vehicle this session belongs to,
@@ -372,13 +410,35 @@ func (s *telemetryService) GetSessionByID(ctx context.Context, sessionID, userID
 	return sess, nil
 }
 
+// DeleteSession soft-deletes a session and re-derives any personal best it
+// held.
+//
+// Recompute rather than cascade, as the plan requires. Cascading would silently
+// erase a driver's personal best at a track because they tidied up one session,
+// leaving them with no benchmark where they still hold the second-quickest lap
+// they ever drove there — and, through the Pace reference ladder, changing the
+// score of every session that follows.
+//
+// The recompute runs after the delete and its failure does not fail the
+// request: the session is gone, which is what the driver asked for, and a stale
+// best is a smaller wrong than a delete that reports failure after succeeding.
 func (s *telemetryService) DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error {
 	// First ensure the session exists and is owned by the user.
 	_, err := s.GetSessionByID(ctx, sessionID, userID)
 	if err != nil {
 		return err
 	}
-	return s.repo.DeleteSession(ctx, sessionID)
+	if err := s.repo.DeleteSession(ctx, sessionID); err != nil {
+		return err
+	}
+
+	if s.progress != nil {
+		if err := s.progress.HandleSessionDeleted(ctx, sessionID); err != nil {
+			s.log.Error("recompute personal bests after delete failed",
+				zap.String("session_id", sessionID.String()), zap.Error(err))
+		}
+	}
+	return nil
 }
 
 func (s *telemetryService) GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
@@ -478,6 +538,56 @@ func (s *telemetryService) GetOpportunities(ctx context.Context, sessionID uuid.
 		}
 	} else if !errors.Is(err, model.ErrNotFound) {
 		return nil, fmt.Errorf("get opportunities summary: %w", err)
+	}
+
+	return out, nil
+}
+
+// GetCorners returns the session's lap × corner matrix and the per-corner
+// ranking that makes it actionable.
+//
+// Like the segment matrix, an empty result is not an error: most track configs
+// carry no corners, and the honest answer is an empty matrix with a zero corner
+// count rather than a 404 the client has to special-case.
+//
+// The ranking is computed on read for the same reason the opportunities ranking
+// is: it is a pure function of the rows already persisted, so storing it would
+// buy nothing and add a second thing to invalidate on recompute.
+func (s *telemetryService) GetCorners(ctx context.Context, sessionID uuid.UUID) (*model.SessionCornersResponse, error) {
+	if s.corners == nil {
+		return nil, fmt.Errorf("get corners: %w", model.ErrNotImplemented)
+	}
+
+	corners, err := s.corners.ListCornersBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get corners: %w", err)
+	}
+	laps, err := s.repo.ListLapsBySessionID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get corners laps: %w", err)
+	}
+
+	out := &model.SessionCornersResponse{
+		SessionID: sessionID,
+		Corners:   corners,
+		Summaries: RankCorners(corners, laps, DefaultCornerComputerParams()),
+	}
+	if out.Corners == nil {
+		out.Corners = []model.LapCorner{}
+	}
+	if out.Summaries == nil {
+		out.Summaries = []model.CornerSummary{}
+	}
+
+	// The count lives on the summary because it describes the configuration,
+	// not any one row. A session whose summary has not been computed yet
+	// simply reports zero.
+	if summary, err := s.repo.GetSummaryBySessionID(ctx, sessionID); err == nil {
+		if summary.CornerCount != nil {
+			out.CornerCount = *summary.CornerCount
+		}
+	} else if !errors.Is(err, model.ErrNotFound) {
+		return nil, fmt.Errorf("get corners summary: %w", err)
 	}
 
 	return out, nil

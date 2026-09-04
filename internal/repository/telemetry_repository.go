@@ -38,10 +38,15 @@ type TelemetryRepository interface {
 	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
 	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
+	GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error)
 
 	// Samples
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+	// GetSamplesForLap returns every sample of one lap, unpaginated. The
+	// comparison endpoints need a whole lap at once; ListSamples caps at a
+	// page and a long lap at 20 Hz exceeds it.
+	GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error)
 
 	// Analysis (Phase 1 foundations)
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
@@ -398,6 +403,23 @@ func (r *telemetryRepository) ListLapsBySessionID(ctx context.Context, sessionID
 	return laps, nil
 }
 
+// GetLapByID fetches one lap by its own id, without needing the session it
+// belongs to. The delta endpoint's personal-best reference is a lap in some
+// earlier session the caller has never named.
+func (r *telemetryRepository) GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error) {
+	var l model.Lap
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+lapColumns+` FROM laps WHERE id = $1`, lapID,
+	).StructScan(&l)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get lap by id: %w", err)
+	}
+	return &l, nil
+}
+
 // ── Analysis (Phase 1 foundations) ────────────────────────────────────────────
 
 // UpdateLapQualities writes the classifier's verdict for many laps at once.
@@ -599,6 +621,24 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 	return samples, total, nil
 }
 
+// GetSamplesForLap returns one lap's samples in recording order.
+//
+// Unpaginated on purpose. Every consumer — the delta trace, a lap overlay —
+// needs the whole lap or none of it, and a two-minute lap at 20 Hz is 2,400
+// rows, past ListSamples's page cap and small enough that paging it would only
+// force the caller to reassemble what the database already had in order.
+func (r *telemetryRepository) GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error) {
+	var samples []model.TelemetrySample
+	err := r.db.SelectContext(ctx, &samples,
+		`SELECT `+sampleColumns+` FROM telemetry_samples WHERE lap_id = $1 ORDER BY elapsed_s ASC`,
+		lapID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get samples for lap: %w", err)
+	}
+	return samples, nil
+}
+
 // ── Summary ───────────────────────────────────────────────────────────────────
 
 func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
@@ -608,7 +648,10 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
 		       score_consistency, score_handling, score_performance, score_overall,
 		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
-		       segment_count, segment_source, computed_at
+		       segment_count, segment_source,
+		       score_pace, score_control, score_improvement, score_confidence,
+		       pace_reference_ms, pace_reference_source, total_distance_m,
+		       corner_count, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -627,8 +670,12 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			lap_count, total_time_ms, top_accel_g, sector_times_ms,
 			score_consistency, score_handling, score_performance, score_overall,
 			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
-			segment_count, segment_source, computed_at, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NOW(),NOW())
+			segment_count, segment_source,
+			score_pace, score_control, score_improvement, score_confidence,
+			pace_reference_ms, pace_reference_source, total_distance_m,
+			corner_count, computed_at, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -647,13 +694,24 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			clean_lap_count     = EXCLUDED.clean_lap_count,
 			segment_count       = EXCLUDED.segment_count,
 			segment_source      = EXCLUDED.segment_source,
+			score_pace            = EXCLUDED.score_pace,
+			score_control         = EXCLUDED.score_control,
+			score_improvement     = EXCLUDED.score_improvement,
+			score_confidence      = EXCLUDED.score_confidence,
+			pace_reference_ms     = EXCLUDED.pace_reference_ms,
+			pace_reference_source = EXCLUDED.pace_reference_source,
+			total_distance_m      = EXCLUDED.total_distance_m,
+			corner_count          = EXCLUDED.corner_count,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
 		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
 		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
 		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
-		s.SegmentCount, s.SegmentSource, s.ComputedAt,
+		s.SegmentCount, s.SegmentSource,
+		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,
+		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
+		s.CornerCount, s.ComputedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)
