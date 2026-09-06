@@ -494,9 +494,10 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	control, controlReason, _ := scoring.Control(in.samples, p)
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)
 
-	// The deprecated v1.5 fields, still written for one release so the app can
-	// migrate to Pace and Control without a flag day. Performance never had an
-	// honest reference and stays null; Pace is the number that replaces it.
+	// The last deprecated v1.5 field, still written for one release so the app
+	// can migrate to Control without a flag day. Its counterpart Performance is
+	// gone: it never had an honest reference and had been a literal null since
+	// Phase 0, so it was dropped ahead of this one rather than kept in step.
 	handling, handlingReason := scoring.Handling(in.samples, p)
 
 	s.ScorePace = pace

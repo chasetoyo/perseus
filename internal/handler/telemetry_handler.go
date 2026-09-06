@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -637,10 +638,25 @@ func (h *TelemetryHandler) sessionAndUser(c *gin.Context) (uuid.UUID, uuid.UUID,
 	return uuid.MustParse(sessionIDStr), userID, true
 }
 
+// badRequestMessage unwraps the context a service attached to model.ErrBadRequest
+// so the client can tell "this config has no racing line" from "these laps share
+// no common distance range". Services phrase these for a human, and none of them
+// carry internal detail. An error with no context of its own falls back to the
+// sentinel's own text.
+func badRequestMessage(err error) string {
+	sentinel := model.ErrBadRequest.Error()
+	msg := strings.TrimSuffix(err.Error(), ": "+sentinel)
+	msg = strings.TrimPrefix(msg, sentinel+": ")
+	if msg == "" || msg == sentinel {
+		return sentinel
+	}
+	return msg
+}
+
 func (h *TelemetryHandler) respondTelemetryError(c *gin.Context, err error, logMsg string) {
 	switch {
 	case errors.Is(err, model.ErrBadRequest):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": badRequestMessage(err)})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	case errors.Is(err, model.ErrNotImplemented):
