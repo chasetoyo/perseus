@@ -111,6 +111,11 @@ pace  = 5 + 5 * tanh( (ratio - 1) / 0.04 )
 Storing `pace_reference_ms` and `pace_reference_source` on the summary matters: the app can
 then say *"2.1s off your Laguna PB in the Miata"* rather than showing a bare 6.2.
 
+Rung 2 needs an exponent this spec does not name. The shipped scaling is
+`T_scaled = T_ref * (ptw_ref / ptw_cur) ^ 0.35`, well below linear because a lap is mostly
+grip-limited corners rather than power-limited straights. It is the least defensible constant in
+the model and §6 carries an open call on whether rung 2 should exist at all.
+
 #### Consistency
 
 Median absolute deviation instead of standard deviation, so a single surviving outlier moves
@@ -127,7 +132,13 @@ consistency = 10 * 0.5 ^ (rMAD / 0.012)
 ```
 
 The session-level number is the headline. The *useful* output is per-segment consistency, which
-names the corner you cannot repeat — that arrives with [F3](#f3--segment-timing--time-loss-ranking).
+names the corner you cannot repeat — that arrives with F3.
+
+❌ **Per-segment consistency was never built.** F3 shipped a ranking of median-minus-best per
+segment, which names the corner where the most time is available — a different and also useful
+question. Nothing reports the *spread* of a driver's times through one segment, so "the corner you
+cannot repeat" is still unanswerable. It is a small addition now: the rows are in `lap_segments`
+and `relativeMAD` already exists in `scoring/stats.go`.
 
 #### Control
 
@@ -156,6 +167,21 @@ control = 0.60 * (10 * roundness) + 0.40 * smooth
 > before frame alignment: derive the longitudinal axis per session by rotating the accelerometer
 > frame until it best correlates with `d(speed_mph)/dt` from GPS, then apply that rotation to
 > every sample. Roughly a day of work, and it also improves `top_accel_g`.
+>
+> ✅ Satisfied in Phase 1. `AlignFrame` recovers the angle in closed form rather than by search,
+> and the rotation is stored on the session rather than baked into the samples — so the read
+> paths that draw this plot apply the same rotation the score was computed under, via
+> `AlignmentFromSession`.
+
+Two details the shipped implementation settles that this spec leaves open:
+
+- **`|a_i - a_(i-1)|` is the magnitude of the change in the acceleration *vector*, not the change
+  in its magnitude.** Turning the wheel at constant total load is still a rate of change the car
+  and the tyres have to absorb, and reading it as zero would let a driver saw at the wheel for
+  free.
+- **Samples below 5 mph are excluded** (`ControlMinSpeedMPH`). A car sitting in the paddock
+  contributes thousands of near-zero readings that say nothing about grip usage and drag every
+  sector's percentile toward zero.
 
 #### Improvement
 
@@ -170,6 +196,12 @@ improvement = 5 + 5 * tanh( gain_pct / 2.0 )
 
 # flat session = 5.0; 2% faster across the session ~= 8.8
 ```
+
+The shipped version fits against **lap numbers rather than clean-lap indices**, and uses the span
+of those numbers where the spec writes `(n - 1)`. The difference shows up whenever a lap is
+excluded: compressing laps 1, 2, 3, 5, 6 onto indices 0–4 pretends the traffic lap never happened
+and quietly steepens the trend, where the span credits the driver with the improvement they made
+over the ground they actually covered.
 
 ### Confidence and the null policy
 
@@ -219,10 +251,13 @@ without any of it.
 > Put the constants in one exported `ScoringParams` struct so recalibration is a value change,
 > not a code change, and so `score_version` can pin which set produced a row.
 >
-> The `ScoringParams` struct exists as of Phase 0, in
-> `internal/service/scoring_params.go`, holding the v1.5 constants. v2 extends it rather than
-> introducing a second home for tunables. The distribution check itself has **not** been run —
-> it is still a Phase 3 prerequisite.
+> ✅ Done in Phase 3, though not quite as written. The constants live in `scoring.Params`
+> (`internal/service/scoring/params.go`) and `internal/service/scoring_params.go` was **deleted**
+> rather than extended — keeping it would have left exactly the second home this note warns
+> against, with v1.5's constants in one file and v2's in another. The distribution check is
+> `scoring/calibration_test.go` and runs in CI; it was run against synthetic sweeps rather than
+> against `scripts/seed_telemetry.py`, which is a weaker check than this note asked for and is
+> recorded as such in §6. See the [Phase 3 calibration record](#calibration--run-not-assumed).
 
 ---
 
@@ -259,7 +294,7 @@ CREATE INDEX idx_samples_session_lap_dist
   per session in the summary worker. Configs without a driving line simply leave it null.
 - **Size** — M · ~3 days
 
-### F2 — Lap classification ✅ (crude version)
+### F2 — Lap classification ✅ (crude in Phase 1, sharpened in Phase 3)
 
 Label every lap so the rest of the system can ignore the ones that are not representative. This
 single change is what makes Consistency, Pace, Improvement, and theoretical best trustworthy,
@@ -269,6 +304,11 @@ The traffic rule is the interesting one, and it is why classification is *better
 timing exists: a lap that is slow in one or two segments and normal everywhere else was traffic;
 a lap that is slow everywhere was the driver. Ship a crude version on lap totals first, then
 sharpen it once F3 lands.
+
+Both halves are done. `ClassifyLaps` is the crude pass from Phase 1; `RefineLapQualities` is the
+segment-aware second pass added in Phase 3, which is where `incident` became assignable and where
+`traffic` stopped catching laps the driver simply drove badly. See
+[F2 sharpening, finally done](#f2-sharpening-finally-done).
 
 ```sql
 ALTER TABLE laps
@@ -280,8 +320,8 @@ ALTER TABLE laps
 
 - **Depends on** — nothing for v1; sharpened by F3
 - **New code** — `internal/service/lap_classifier.go`
-- **Touches** — `telemetry_repository.go` (`ListLapsBySessionID` gains a quality filter),
-  `summary_computer.go`
+- **Touches** — `summary_computer.go`. `ListLapsBySessionID` never gained the quality filter this
+  line originally predicted; see the Phase 5 record for why no caller wanted one.
 - **Rules** — `out`: lap 0, or a lap starting from stationary · `in`: final lap not closed by a
   finish-line crossing · `incident`: a segment >3σ slow with a speed collapse · `traffic`: total
   >1.5×IQR slow but ≤2 segments abnormal · `invalid`: GPS accuracy or coverage below threshold
@@ -631,16 +671,18 @@ than baked into the samples: a better estimator can revisit it without a data mi
 
 - **`incident` is never assigned.** It needs a segment >3σ slow with a speed collapse inside it.
   Such laps currently land as `traffic`, which excludes them from clean-lap analysis just the
-  same — the label is wrong, the exclusion is right. F3 fixes the label. *(F3 shipped in Phase 2
-  and this was not done — the segment times it needs now exist. See the Phase 2 record.)*
+  same — the label is wrong, the exclusion is right. F3 fixes the label. ✅ *Resolved in Phase 3
+  by `RefineLapQualities`, two phases later than this bullet expected.*
 - **`traffic` is an outlier lap time, not a segment shape.** On totals alone it cannot separate
   "held up in two corners" from "drove badly everywhere", so it will also catch a genuinely poor
   lap. That trade is deliberate: a wrongly-excluded lap costs one data point, a wrongly-included
-  traffic lap corrupts consistency and theoretical best for the whole session.
+  traffic lap corrupts consistency and theoretical best for the whole session. ✅ *Resolved in
+  Phase 3: the trade no longer has to be made, because segment times can tell the two apart.*
 - **`ListLapsBySessionID` gained no SQL quality filter.** Every caller already loads all laps and
   filters in memory, so a filter parameter would add a signature change across six call sites and
   buy nothing. Worth adding when a caller needs clean laps *without* loading the rest — F8's
-  personal bests is the likely first.
+  personal bests is the likely first. *(Still true. F8 shipped without needing one: its two
+  queries filter on `quality` in their own SQL rather than through this method.)*
 - **No backfill of existing rows.** Pre-Phase-1 laps stay `unclassified` and old samples keep a
   null `distance_m` until their session is recomputed. Same unassigned invalidation gap as
   Phase 0.
@@ -739,19 +781,24 @@ Segment timing is linear in samples and in segments and is negligible beside dis
   segments, normal everywhere else" once segment times exist, and `incident` becomes assignable
   — both are now unblocked and neither was done. `traffic` is still an outlier lap total and
   `incident` is still never assigned. This is the most valuable follow-up on this list, and it
-  is a small one now that `lap_segments` is populated.
+  is a small one now that `lap_segments` is populated. ✅ *Done in Phase 3, where it stopped
+  being optional: "F5 on clean inputs" is only as good as the lap set underneath.*
 - **No fallback for configs without a driving line.** Segmentation needs `distance_m`, so a
   config with `split_lines` but no `sample_driving_line` gets no segments even though split-line
   crossings could be detected geometrically from raw GPS. The §6 mitigation — trigger
   `DeriveGeometry` on session close for configs lacking geometry — closes this more cheaply than
-  a second timing path would.
+  a second timing path would. *(Still open, and Phase 4 widened it: corner metrics need
+  `distance_m` too, so a config with authored corners and no racing line gets neither segments
+  nor corners.)*
 - **Segments have no provenance flag of their own.** The open call in §6 recommended a "derived"
   marker matching `geometry_source`; `segment_source` on the summary carries that at session
-  level, but individual rows do not.
+  level, but individual rows do not. *(Still open. `lap_corners` has the same gap and no
+  session-level equivalent at all.)*
 - **No backfill or invalidation.** Same unassigned gap as Phases 0 and 1: `DispatchIfAbsent`
   still skips when a summary exists, so a late backfill chunk leaves stale segments. Recompute
   does replace them correctly when it runs — `ReplaceSegmentsForSession` clears first — but
-  nothing triggers it.
+  nothing triggers it. *(Still open through Phase 5, and now the largest item in this plan — it
+  covers corners, scores and personal bests as well. See §6.)*
 - **Constants are uncalibrated**, like every other constant here. They live in
   `SegmentComputerParams`.
 
@@ -861,6 +908,39 @@ are the place to fix it if that matters.
 Confidence separates rather than blanket-passing: over a grid of lap counts, GPS accuracies and
 sample rates, 55 combinations fall below the floor and 41 above.
 
+#### What the app will notice
+
+Three changes are visible at the API boundary and none of them is a bug. Worth stating plainly
+because each will look like one to a client that has not been told.
+
+**Sessions that used to carry an overall score now carry `null`.** The confidence floor is a
+real gate: a session below roughly 2 Hz effective sample rate, or above 15 m p75 GPS accuracy, or
+with fewer than three clean laps, gets `score_overall: null` with
+`score_reasons.score_overall = "low_confidence"` however many sub-scores were computed. That is
+the intended behaviour — a headline number a driver reads as a verdict needs inputs that can
+carry it — but it means slow or sparse recordings that previously showed a number now show none.
+The sub-scores are still reported; only the combined figure is withheld. This is not theoretical:
+it was caught by an existing integration fixture that sampled once every thirty seconds, which
+under v2 correctly produces no overall. The fixture was changed to look like a real recording
+rather than the assertion weakened.
+
+**`score_version` is now `3`, and two fields are on notice.** `score_handling` and
+`score_performance` are still written but marked `Deprecated:` on `model.SessionSummary`; read
+`score_control` and `score_pace` instead. The old pair is dropped one release after the app stops
+reading them.
+
+**Consistency needs one more lap than it did.** `MinLapsForConsistency` went from 2 to 3, so a
+two-lap session that used to report a consistency score now reports `null` with
+`insufficient_laps`. Two laps have a spread but not a distribution.
+
+`score_reasons` gained three values a client should handle: `no_laps` (a free drive, distinct
+from `insufficient_laps`), `low_confidence`, and `no_grip_envelope`.
+
+Go callers get two constructor changes: `NewTelemetryService` and `NewTelemetryHandler` now take
+`TelemetryServiceDeps` and `TelemetryHandlerDeps` rather than positional arguments, and
+`NewSummaryComputer` gained corner and progress collaborators. Every new dependency is nilable and
+degrades to skipping that stage, which is what makes them safe to add.
+
 #### Deliberately deferred
 
 - **The constants are still not fitted to real sessions.** The distributions above are measured
@@ -952,6 +1032,37 @@ four corners; a corner is a corner. Where segmentation happens to be corner-deri
 one-to-one, but making that coincidence structural would mean a config with authored split lines
 could never carry corner metrics at all. `session_summaries.corner_count` records how many
 corners the config offered, for the same reason `segment_count` is stored rather than re-derived.
+
+#### Compute cost — re-measured again
+
+The §6 risk row deferred the streaming rework on condition that it be re-measured if F6 or F7
+added passes over the samples. Both did, so here is the whole pipeline at the same worst case
+Phases 1 and 2 used — 48,000 samples, M3 — with the Phase 3–5 additions in bold:
+
+| Stage | Cost |
+|---|---|
+| Frame alignment | 2.6 ms |
+| Distance mapping | 312 ms |
+| Lap classification | 0.8 ms |
+| Segment timing | 1.9 ms |
+| **Corner metrics (F6)** | **4.9 ms** |
+| **Control scoring (F5)** | **15.1 ms** |
+| **Full pipeline** | **~337 ms** |
+
+Control is the only sub-score whose cost scales with sample count rather than lap count — one bin
+per sample for the grip envelope, one finite difference per pair for smoothness — and at 15 ms it
+is still an order of magnitude below distance mapping, which continues to dominate everything.
+
+The read paths are per-request rather than per-session, and all three are free at this size:
+
+| Read path | Cost per request |
+|---|---|
+| Delta trace, 750-point grid (F7) | 0.09 ms |
+| Corner ranking (F6) | 0.025 ms |
+| Opportunities ranking (F3) | 0.018 ms |
+
+**The streaming rework is still not needed** and should stay unbuilt. Nothing since Phase 1 has
+moved the number that matters; if anything ever does, it will be distance mapping.
 
 #### Deliberately deferred
 
@@ -1078,11 +1189,13 @@ Neither blocks anything and neither is blocked. Slot them wherever there is capa
 
 | Item | Risk | Mitigation |
 |---|---|---|
-| Accelerometer orientation | Blocks Control, corner metrics, and the g-g plot. A mis-rotated frame produces plausible-looking but wrong numbers, which is worse than no numbers. | ✅ Done in Phase 1: `frame_aligner.go`, own tests, rotation stored on the session. Residual risk: the fit is biased where lateral and longitudinal acceleration correlate — see the Phase 1 record. |
-| Configs without geometry | No `split_lines` means no segments; no `sample_driving_line` means no `distance_m`. Most of the 701 seeded configs have neither. | `DeriveGeometry` already builds a driving line and corners from uploaded laps. Trigger derivation on session close for configs lacking geometry, and degrade to lap-level analysis meanwhile — never fail the summary. |
+| Accelerometer orientation | Blocks Control, corner metrics, and the g-g plot. A mis-rotated frame produces plausible-looking but wrong numbers, which is worse than no numbers. | ✅ Done in Phase 1: `frame_aligner.go`, own tests, rotation stored on the session. Phases 3–5 grew what depends on it — Control, brake points, exit acceleration, the g-g plot and the `lat_g` heatmap all read the rotated axes, and `AlignmentFromSession` lets the read paths apply the same rotation the scores were computed under. A rejected fit degrades everywhere rather than failing: apex speeds and lap times need no accelerometer, and the g-g response reports `aligned: false` so the client can say so. Residual risk unchanged: the fit is biased where lateral and longitudinal acceleration correlate — see the Phase 1 record. |
+| Configs without geometry | No `split_lines` means no segments; no `sample_driving_line` means no `distance_m`. Most of the 701 seeded configs have neither. | ❌ Still open, and the blast radius is now much larger than when this row was written: without `distance_m` a session gets no segments, no theoretical best, no corner metrics and **no delta trace at all** — the last returns 400 rather than degrading, because there is no honest axis to compare two laps on. The mitigation is unchanged and still unbuilt: `DeriveGeometry` already builds a driving line and corners from uploaded laps, so trigger derivation on session close for configs lacking geometry. Everything except the delta trace degrades rather than failing meanwhile. |
 | Summary compute cost | `GetAllSamplesForSession` loads every sample into memory. A 40-minute session at 20 Hz is ~48,000 rows, and every phase since has passed over them again. | ✅ Re-measured through Phase 5, as this row required. At 48,000 samples on an M3: distance mapping 312 ms, Control 15.1 ms, corner metrics 4.9 ms, segment timing 1.9 ms, frame alignment 2.6 ms, classification 0.8 ms — ~337 ms in total, still dominated by distance mapping. The read paths are per-request and negligible: delta trace 0.09 ms, corner ranking 0.025 ms, opportunities 0.018 ms. The streaming rework is **still not needed** and should stay unbuilt. |
 | Recompute on backfill | `DispatchIfAbsent` skips when a summary already exists. Late-arriving backfill chunks leave stale segments, corners, scores and personal bests. | ❌ Still open, and now the largest unaddressed item in this plan — it has accumulated across all six phases. Add explicit invalidation: clear the summary, `lap_segments` and `lap_corners` when new samples land for a closed session, then re-dispatch. Recompute does replace all three correctly when it runs, and re-resolves the Pace reference without benchmarking the session against itself; nothing triggers it. |
 | Uncalibrated constants | The formulas are shaped correctly but their constants are estimates. Ship them unvalidated and scores clump. | ⚠️ Partly closed. Every constant is isolated in `scoring.Params` and the six stage params are bundled in `AnalysisParams`, and `scoring/calibration_test.go` proves each sub-score discriminates across the range of driving it is meant to — see the Phase 3 record for the measured distributions and the one finding it turned up about Control's compressed range. What has **not** happened is fitting the thresholds to a corpus of real sessions: the sweeps are synthetic, so they show the formulas separate drivers, not that the cut points sit where a driver would put them. |
+| Confidence floor in the field | `score_overall` is withheld below 0.30 confidence. The floor is set from reasoning about what a score can carry, not from a distribution of real recordings — so nobody yet knows what share of genuine sessions fall below it. Set too high, most drivers see no headline score and the feature reads as broken. | Instrument it: log `score_confidence` and its three inputs on every summary, and check the real distribution before deciding the floor is right. It is one value in `scoring.Params`, so moving it is a value change. Sub-scores are reported either way, which limits the damage to the headline number. |
+| Control's compressed range | Control cannot reach the ends of the 0–10 scale the way the other three do — measured at roughly 4.6–9.7 — because taking p95 within each 22.5° sector biases every sector toward its highest-magnitude edge. A client rendering all four on one axis is showing one of them on a shorter ruler. | Known and documented rather than fixed; the calibration test asserts the narrower spread deliberately. Fix by narrowing the sectors, taking a lower within-sector percentile, or rescaling the grip term — all `scoring.Params` changes, all needing a `score_version` bump. |
 
 ### Decisions still open
 
@@ -1096,4 +1209,16 @@ Neither blocks anything and neither is blocked. Slot them wherever there is capa
   are a different thing from a public leaderboard and would close that gap — worth revisiting
   once there is enough data for it to matter.
 - **Promoting OBD columns.** Whether `rpm`, `throttle_pct`, and `brake_pct` become real columns.
-  Recommend yes once the frame shape stabilises.
+  Recommend yes once the frame shape stabilises. F6's `exit_accel_time_ms` is the first consumer
+  waiting on it: a real throttle channel replaces the accelerometer proxy outright.
+- **When to drop `score_handling` and `score_performance`.** They are written by the v2 path and
+  marked deprecated, on the stated plan of one release. Nobody has named which release, and a
+  deprecated column that nothing drops is just a column. Pick the version, tell the app, drop
+  them — the scorer already computes `score_handling` only to fill it.
+- **Whether the Pace ladder should scale across vehicles at all.** Rung 2 adjusts a benchmark from
+  another car by power-to-weight with an exponent of 0.35, and that exponent is the least
+  defensible constant in the model — it is a guess about how lap time responds to power, on a
+  quantity that is mostly grip-limited. The alternative is to drop rung 2 and let a driver's first
+  session in a new car have no Pace score, which is honest but loses the score exactly when a
+  driver is most curious. Recorded as `personal_best_scaled` so the app can caveat it; worth
+  revisiting once there is data to fit the exponent to.
