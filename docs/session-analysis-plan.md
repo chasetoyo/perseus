@@ -950,7 +950,10 @@ degrades to skipping that stage, which is what makes them safe to add.
   leaderboards, so a first-ever visit to a track has no Pace score at all. The §6 open call
   stands.
 - **`score_handling` and `score_performance` are still written.** They are dropped one release
-  after the app stops reading them, not before.
+  after the app stops reading them, not before. ✅ *`score_performance` was dropped in
+  `20260906000001_drop_score_performance.sql` without waiting: it had held a literal null since
+  Phase 0, so no client could have been reading a value off it. `score_handling` still carries a
+  real value and keeps its release.*
 - **No backfill.** Rows written by earlier scorers keep their `score_version` and their old
   values. Same unassigned invalidation gap as Phases 0–2.
 
@@ -1211,10 +1214,15 @@ Neither blocks anything and neither is blocked. Slot them wherever there is capa
 - **Promoting OBD columns.** Whether `rpm`, `throttle_pct`, and `brake_pct` become real columns.
   Recommend yes once the frame shape stabilises. F6's `exit_accel_time_ms` is the first consumer
   waiting on it: a real throttle channel replaces the accelerometer proxy outright.
-- **When to drop `score_handling` and `score_performance`.** They are written by the v2 path and
-  marked deprecated, on the stated plan of one release. Nobody has named which release, and a
-  deprecated column that nothing drops is just a column. Pick the version, tell the app, drop
-  them — the scorer already computes `score_handling` only to fill it.
+- **When to drop `score_handling`.** Written by the v2 path and marked deprecated, on the stated
+  plan of one release. Nobody has named which release, and a deprecated column that nothing drops
+  is just a column. Pick the version, tell the app, drop it — the scorer already computes
+  `score_handling` only to fill it. *Its counterpart `score_performance` is resolved and gone: the
+  pair was never symmetric, since `score_handling` carries a real computed value where
+  `score_performance` had been a hardcoded nil since Phase 0, so there was nothing for a client to
+  migrate off and no reason to make it wait. Dropped in
+  `20260906000001_drop_score_performance.sql`, with no `score_version` bump — removing a field
+  that held no value changes no computed number.*
 - **Whether the Pace ladder should scale across vehicles at all.** Rung 2 adjusts a benchmark from
   another car by power-to-weight with an exponent of 0.35, and that exponent is the least
   defensible constant in the model — it is a guess about how lap time responds to power, on a

@@ -663,23 +663,33 @@ func TestCompute_WithoutSegmentStore_StillSummarises(t *testing.T) {
 
 // ── Compute — the null policy ─────────────────────────────────────────────────
 
-func TestCompute_Performance_AlwaysNullWithReason(t *testing.T) {
+// Pace is what replaced the deleted Performance score, and it inherits the
+// property that mattered: with no benchmark it is null with a stated reason
+// rather than a number. Performance itself is gone — the 85 mph constant
+// measured track length rather than driving, and the field held a literal null
+// from Phase 0 until it was dropped.
+func TestCompute_Pace_NoReference_IsNullWithReason(t *testing.T) {
 	t.Parallel()
 	sessionID := uuid.New()
 	repo := newFakeSummaryRepo()
-	repo.laps = []model.Lap{closedLap(sessionID, 1, 90000), closedLap(sessionID, 2, 90000)}
-	repo.samples = []model.TelemetrySample{
-		telemetryAt(sessionID, 1, 0.0, 85.0, 0.0),
-		telemetryAt(sessionID, 1, 0.1, 85.0, 0.0),
+	// Real flying laps, so the session has a best clean lap and Pace reaches
+	// the reference check rather than stopping at "too few laps".
+	for i := 1; i <= 3; i++ {
+		repo.laps = append(repo.laps, closedLap(sessionID, i, 90000))
+		repo.samples = append(repo.samples,
+			flyingLapSamples(sessionID, i, 90000, float64((i-1)*91), 108.0)...)
 	}
 
+	// Nil progress service: no rung of the ladder can hit, which is the honest
+	// state of a driver's first-ever visit to a track.
 	computer := service.NewSummaryComputer(repo, repo, repo, nil, newFakeSummaryRedis(), nil)
 	require.NoError(t, computer.Compute(context.Background(), sessionID))
 
 	s := repo.summaries[sessionID]
-	assert.Nil(t, s.ScorePerformance,
-		"no honest reference exists in v1.5 — the 85 mph constant measured track length, not driving")
-	assert.Equal(t, model.ReasonNoReference, s.ScoreReasons["score_performance"])
+	assert.Nil(t, s.ScorePace, "no benchmark exists → Pace is null, never a middle value")
+	assert.Equal(t, model.ReasonNoReference, s.ScoreReasons["score_pace"])
+	assert.Nil(t, s.PaceReferenceMS)
+	assert.Nil(t, s.PaceReferenceSource)
 }
 
 func TestCompute_OneLap_ConsistencyIsNullNotNeutral(t *testing.T) {
@@ -711,7 +721,6 @@ func TestCompute_NoScorableInputs_AllScoresNull(t *testing.T) {
 	assert.Nil(t, s.ScoreControl)
 	assert.Nil(t, s.ScoreImprovement)
 	assert.Nil(t, s.ScoreHandling)
-	assert.Nil(t, s.ScorePerformance)
 	assert.Nil(t, s.ScoreOverall, "overall with no inputs is null, never a middle value")
 
 	// Confidence gates the overall before the sub-scores are even consulted,
@@ -857,7 +866,6 @@ func TestCompute_NoRacingLaps_StatsAreNil(t *testing.T) {
 	assert.Nil(t, s.LapCount, "no racing laps → LapCount nil")
 	assert.Nil(t, s.ScoreConsistency, "no racing laps → consistency null, not neutral")
 	assert.Equal(t, model.ReasonInsufficientLaps, s.ScoreReasons["score_consistency"])
-	assert.Nil(t, s.ScorePerformance, "no racing-lap samples → performance null, not neutral")
 }
 
 func TestCompute_NoSamples_TopStatsAreNil(t *testing.T) {

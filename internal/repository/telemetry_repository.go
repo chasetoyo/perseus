@@ -646,7 +646,7 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 	err := r.db.QueryRowxContext(ctx, `
 		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
-		       score_consistency, score_handling, score_performance, score_overall,
+		       score_consistency, score_handling, score_overall,
 		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 		       segment_count, segment_source,
 		       score_pace, score_control, score_improvement, score_confidence,
@@ -668,14 +668,14 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		INSERT INTO session_summaries (
 			id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 			lap_count, total_time_ms, top_accel_g, sector_times_ms,
-			score_consistency, score_handling, score_performance, score_overall,
+			score_consistency, score_handling, score_overall,
 			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 			segment_count, segment_source,
 			score_pace, score_control, score_improvement, score_confidence,
 			pace_reference_ms, pace_reference_source, total_distance_m,
 			corner_count, computed_at, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,$28,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -686,7 +686,6 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			sector_times_ms   = EXCLUDED.sector_times_ms,
 			score_consistency = EXCLUDED.score_consistency,
 			score_handling    = EXCLUDED.score_handling,
-			score_performance = EXCLUDED.score_performance,
 			score_overall     = EXCLUDED.score_overall,
 			score_version     = EXCLUDED.score_version,
 			score_reasons     = EXCLUDED.score_reasons,
@@ -706,7 +705,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
 		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
-		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
+		s.ScoreConsistency, s.ScoreHandling, s.ScoreOverall,
 		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
 		s.SegmentCount, s.SegmentSource,
 		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,

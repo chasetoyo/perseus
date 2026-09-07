@@ -505,7 +505,6 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	s.ScoreControl = control
 	s.ScoreImprovement = improvement
 	s.ScoreHandling = handling
-	s.ScorePerformance = nil
 
 	if in.reference != nil {
 		s.PaceReferenceMS = &in.reference.DurationMS
@@ -517,7 +516,6 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	recordReason(s, "score_control", control, controlReason)
 	recordReason(s, "score_improvement", improvement, overrideLapReason(improvementReason, lapReason))
 	recordReason(s, "score_handling", handling, handlingReason)
-	recordReason(s, "score_performance", nil, model.ReasonNoReference)
 
 	confidence := scoring.Confidence(scoring.ConfidenceInputs{
 		CleanLaps:       len(clean),

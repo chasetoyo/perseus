@@ -90,6 +90,7 @@ func main() {
 		dates    = flag.String("dates", "", "comma-separated session dates as MM-DD-YYYY (optionally 'MM-DD-YYYY HH:MM'); default backdates from now")
 		sessions = flag.Int("sessions", 1, "how many sessions to upload; defaults to the number of --dates given")
 		laps     = flag.Int("laps", 6, "racing laps per session, plus an out-lap")
+		sessType = flag.String("session-type", string(model.SessionTypeCircuit), "session type: circuit, hill_climb, free_drive or drag")
 		withOBD  = flag.Bool("obd", true, "include engine channels on the samples")
 		seed     = flag.Int64("seed", 0, "random seed; 0 picks one from the clock")
 		dryRun   = flag.Bool("dry-run", false, "build everything and print, but upload nothing")
@@ -105,6 +106,15 @@ func main() {
 		os.Exit(2)
 	}
 	*apiURL = strings.TrimRight(*apiURL, "/")
+
+	// The backfill endpoint requires a session type and will not infer one
+	// from --config, so reject a bad value here rather than at the far end of
+	// a sign-in and a few thousand generated samples.
+	sessionType := model.SessionType(*sessType)
+	if !sessionType.IsValid() {
+		fmt.Fprintf(os.Stderr, "--session-type: %q is not one of circuit, hill_climb, free_drive, drag\n", *sessType)
+		os.Exit(2)
+	}
 
 	if *seed == 0 {
 		*seed = time.Now().UnixNano()
@@ -162,7 +172,7 @@ func main() {
 		if *dryRun {
 			continue
 		}
-		if err := upload(ctx, client, *apiURL, token, shape.configID, start, payload); err != nil {
+		if err := upload(ctx, client, *apiURL, token, shape.configID, sessionType, start, payload); err != nil {
 			fmt.Fprintf(os.Stderr, "  upload failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -524,6 +534,7 @@ func upload(
 	client *http.Client,
 	apiURL, token string,
 	configID uuid.UUID,
+	sessionType model.SessionType,
 	start time.Time,
 	samples []model.IngestSampleInput,
 ) error {
@@ -539,6 +550,7 @@ func upload(
 		index := chunk
 
 		payload := model.BackfillSessionInput{
+			SessionType:   sessionType,
 			TrackConfigID: &configID,
 			StartedAt:     start,
 			EndedAt:       ended,

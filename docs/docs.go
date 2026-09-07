@@ -3627,7 +3627,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "score_handling": {
-                    "description": "ScoreHandling and ScorePerformance are the deprecated v1.5 fields.\nScoreControl and ScorePace supersede them and are what a client should\nread; both old fields keep being written for one release so the app can\nmigrate without a flag day, and are dropped once it has.\n\nDeprecated: read ScoreControl instead.",
+                    "description": "ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes\nit and is what a client should read; it keeps being written for one\nrelease so the app can migrate without a flag day, and is dropped once it\nhas. Its counterpart ScorePerformance is already gone — it had held a\nliteral null since Phase 0, so there was nothing for a client to migrate\noff, and ScorePace is its honest replacement.\n\nDeprecated: read ScoreControl instead.",
                     "type": "number"
                 },
                 "score_improvement": {
@@ -3638,10 +3638,6 @@ const docTemplate = `{
                 },
                 "score_pace": {
                     "description": "ScorePace measures the session's best clean lap against the driver's own\nbenchmark at this configuration; ScoreControl how much of the available\ngrip was used and how smoothly; ScoreImprovement whether the driver got\nfaster across the session. All null when their inputs are missing, with\nthe reason in ScoreReasons.",
-                    "type": "number"
-                },
-                "score_performance": {
-                    "description": "Deprecated: read ScorePace instead.",
                     "type": "number"
                 },
                 "score_reasons": {

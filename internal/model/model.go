@@ -779,15 +779,15 @@ type SessionSummary struct {
 	ScoreVersion     int              `db:"score_version"     json:"score_version"`
 	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
 
-	// ScoreHandling and ScorePerformance are the deprecated v1.5 fields.
-	// ScoreControl and ScorePace supersede them and are what a client should
-	// read; both old fields keep being written for one release so the app can
-	// migrate without a flag day, and are dropped once it has.
+	// ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes
+	// it and is what a client should read; it keeps being written for one
+	// release so the app can migrate without a flag day, and is dropped once it
+	// has. Its counterpart ScorePerformance is already gone — it had held a
+	// literal null since Phase 0, so there was nothing for a client to migrate
+	// off, and ScorePace is its honest replacement.
 	//
 	// Deprecated: read ScoreControl instead.
 	ScoreHandling *float64 `db:"score_handling"    json:"score_handling,omitempty"`
-	// Deprecated: read ScorePace instead.
-	ScorePerformance *float64 `db:"score_performance" json:"score_performance,omitempty"`
 
 	// ScorePace measures the session's best clean lap against the driver's own
 	// benchmark at this configuration; ScoreControl how much of the available

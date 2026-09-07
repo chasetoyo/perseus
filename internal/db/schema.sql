@@ -241,7 +241,6 @@ CREATE TABLE public.session_summaries (
     sector_times_ms jsonb,
     score_consistency double precision,
     score_handling double precision,
-    score_performance double precision,
     score_overall double precision,
     computed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1103,4 +1102,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260831000002'),
     ('20260901000001'),
     ('20260901000002'),
-    ('20260901000003');
+    ('20260901000003'),
+    ('20260906000001');

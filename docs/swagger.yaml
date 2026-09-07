@@ -857,10 +857,12 @@ definitions:
         type: number
       score_handling:
         description: |-
-          ScoreHandling and ScorePerformance are the deprecated v1.5 fields.
-          ScoreControl and ScorePace supersede them and are what a client should
-          read; both old fields keep being written for one release so the app can
-          migrate without a flag day, and are dropped once it has.
+          ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes
+          it and is what a client should read; it keeps being written for one
+          release so the app can migrate without a flag day, and is dropped once it
+          has. Its counterpart ScorePerformance is already gone — it had held a
+          literal null since Phase 0, so there was nothing for a client to migrate
+          off, and ScorePace is its honest replacement.
 
           Deprecated: read ScoreControl instead.
         type: number
@@ -875,9 +877,6 @@ definitions:
           grip was used and how smoothly; ScoreImprovement whether the driver got
           faster across the session. All null when their inputs are missing, with
           the reason in ScoreReasons.
-        type: number
-      score_performance:
-        description: 'Deprecated: read ScorePace instead.'
         type: number
       score_reasons:
         type: object
