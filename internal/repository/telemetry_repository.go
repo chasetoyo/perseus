@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -17,14 +18,14 @@ import (
 // TelemetryRepository describes persistence operations for telemetry data.
 type TelemetryRepository interface {
 	// Sessions
-	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
 	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error)
 	FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error)
 	FindSessionByUploadID(ctx context.Context, userID uuid.UUID, uploadID string) (*model.Session, error)
-	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error)
+	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error)
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
 
 	// Backfill chunks
@@ -37,10 +38,21 @@ type TelemetryRepository interface {
 	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
 	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
+	GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error)
 
 	// Samples
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+	// GetSamplesForLap returns every sample of one lap, unpaginated. The
+	// comparison endpoints need a whole lap at once; ListSamples caps at a
+	// page and a long lap at 20 Hz exceeds it.
+	GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error)
+
+	// Analysis (Phase 1 foundations)
+	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
+	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
+	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
 
 	// Summary
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
@@ -49,14 +61,15 @@ type TelemetryRepository interface {
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 }
 
-const sessionColumns = `id, user_id, track_config_id, vehicle_id, status, started_at, ended_at, upload_id, deleted, deleted_at, created_at, updated_at`
+const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id,
+	accel_rotation_rad, accel_rotation_confidence, deleted, deleted_at, created_at, updated_at`
 
-const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, created_at`
+const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, created_at`
 
 const sampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
 	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
 	speed_mph, heading, accel_x, accel_y, accel_z,
-	obd_update, obd, recorded_at`
+	obd_update, obd, distance_m, recorded_at`
 
 // telemetryRepository is a sqlx-backed TelemetryRepository implementation.
 type telemetryRepository struct {
@@ -71,13 +84,13 @@ func NewTelemetryRepository(db *sqlx.DB, log *zap.Logger) TelemetryRepository {
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
-func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, status, started_at, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING `+sessionColumns,
-		userID, trackConfigID, vehicleID, string(status), startedAt,
+		userID, trackConfigID, vehicleID, string(sessionType), string(status), startedAt,
 	).StructScan(&s)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
@@ -88,13 +101,13 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 // CreateBackfillSession creates a historical session tagged with the client's
 // upload id. Separate from CreateSession because only backfill has an upload to
 // identify — live sessions are matched by user and recency instead.
-func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, status, started_at, upload_id, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
 		RETURNING `+sessionColumns,
-		userID, trackConfigID, vehicleID, string(model.SessionStatusHistorical), startedAt, uploadID,
+		userID, trackConfigID, vehicleID, string(sessionType), string(model.SessionStatusHistorical), startedAt, uploadID,
 	).StructScan(&s)
 	if err != nil {
 		return nil, fmt.Errorf("create backfill session: %w", err)
@@ -214,8 +227,12 @@ func (r *telemetryRepository) ListSessionsByUserID(ctx context.Context, userID u
 	args := []interface{}{userID}
 
 	if params.Status != "" {
-		whereClause += ` AND status = $2`
 		args = append(args, string(params.Status))
+		whereClause += fmt.Sprintf(` AND status = $%d`, len(args))
+	}
+	if params.SessionType != "" {
+		args = append(args, string(params.SessionType))
+		whereClause += fmt.Sprintf(` AND session_type = $%d`, len(args))
 	}
 
 	var total int
@@ -386,6 +403,151 @@ func (r *telemetryRepository) ListLapsBySessionID(ctx context.Context, sessionID
 	return laps, nil
 }
 
+// GetLapByID fetches one lap by its own id, without needing the session it
+// belongs to. The delta endpoint's personal-best reference is a lap in some
+// earlier session the caller has never named.
+func (r *telemetryRepository) GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error) {
+	var l model.Lap
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+lapColumns+` FROM laps WHERE id = $1`, lapID,
+	).StructScan(&l)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get lap by id: %w", err)
+	}
+	return &l, nil
+}
+
+// ── Analysis (Phase 1 foundations) ────────────────────────────────────────────
+
+// UpdateLapQualities writes the classifier's verdict for many laps at once.
+//
+// One statement rather than a loop: a long session is dozens of laps, and the
+// round trips add up inside the summary worker's lock window. unnest turns the
+// two arrays into a joinable table.
+func (r *telemetryRepository) UpdateLapQualities(ctx context.Context, laps []model.Lap) error {
+	if len(laps) == 0 {
+		return nil
+	}
+
+	ids := make([]uuid.UUID, 0, len(laps))
+	qualities := make([]string, 0, len(laps))
+	reasons := make([]sql.NullString, 0, len(laps))
+	for _, l := range laps {
+		ids = append(ids, l.ID)
+		qualities = append(qualities, l.Quality)
+		if l.QualityReason != nil {
+			reasons = append(reasons, sql.NullString{String: *l.QualityReason, Valid: true})
+		} else {
+			reasons = append(reasons, sql.NullString{})
+		}
+	}
+
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps AS l
+		SET quality        = v.quality,
+		    quality_reason = v.quality_reason
+		FROM (
+			SELECT unnest($1::uuid[])  AS id,
+			       unnest($2::text[])  AS quality,
+			       unnest($3::text[])  AS quality_reason
+		) AS v
+		WHERE l.id = v.id`,
+		pq.Array(ids), pq.Array(qualities), pq.Array(reasons),
+	)
+	if err != nil {
+		return fmt.Errorf("update lap qualities: %w", err)
+	}
+	return nil
+}
+
+// UpdateSampleDistances writes distance_m for many samples at once. Samples
+// with a nil DistanceM are skipped rather than written as NULL: the mapper
+// leaves them nil precisely when it has nothing to say, and a session may be
+// re-mapped later against better geometry.
+func (r *telemetryRepository) UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error {
+	ids := make([]uuid.UUID, 0, len(samples))
+	distances := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		if s.DistanceM == nil {
+			continue
+		}
+		ids = append(ids, s.ID)
+		distances = append(distances, *s.DistanceM)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	// Chunked: a 40-minute session at 20 Hz is ~48,000 samples, and a single
+	// array parameter that size is worth neither the memory nor the risk of
+	// exceeding the protocol's parameter limits.
+	const chunkSize = 5000
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		_, err := r.db.ExecContext(ctx, `
+			UPDATE telemetry_samples AS t
+			SET distance_m = v.distance_m
+			FROM (
+				SELECT unnest($1::uuid[])             AS id,
+				       unnest($2::double precision[]) AS distance_m
+			) AS v
+			WHERE t.id = v.id`,
+			pq.Array(ids[start:end]), pq.Array(distances[start:end]),
+		)
+		if err != nil {
+			return fmt.Errorf("update sample distances: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpdateSessionFrameAlignment records the derived accelerometer rotation.
+// Nil values clear it, which is the correct record of a session whose frame
+// could not be established.
+func (r *telemetryRepository) UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE sessions
+		SET accel_rotation_rad        = $2,
+		    accel_rotation_confidence = $3,
+		    updated_at                = NOW()
+		WHERE id = $1`,
+		sessionID, rotationRad, confidence,
+	)
+	if err != nil {
+		return fmt.Errorf("update session frame alignment: %w", err)
+	}
+	return nil
+}
+
+// GetConfigGeometryForSession returns the geometry of the config the session
+// was recorded against: the driving line distance mapping projects onto, and
+// the split lines and corners segmentation is derived from.
+//
+// One query for all three because the summary pipeline needs them together and
+// they come from the same row. Returns nil, nil when the session has no config
+// at all; individual fields are nil when the config simply lacks that geometry.
+// Both are ordinary — most seeded configs have none of it — and mean the
+// dependent analysis is unavailable rather than broken.
+func (r *telemetryRepository) GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error) {
+	var geom model.ConfigGeometry
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT tc.sample_driving_line, tc.split_lines, tc.corners
+		FROM sessions s
+		JOIN track_configs tc ON tc.id = s.track_config_id
+		WHERE s.id = $1`, sessionID,
+	).StructScan(&geom)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get config geometry for session: %w", err)
+	}
+	return &geom, nil
+}
+
 // ── Samples ───────────────────────────────────────────────────────────────────
 
 func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error {
@@ -459,6 +621,24 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 	return samples, total, nil
 }
 
+// GetSamplesForLap returns one lap's samples in recording order.
+//
+// Unpaginated on purpose. Every consumer — the delta trace, a lap overlay —
+// needs the whole lap or none of it, and a two-minute lap at 20 Hz is 2,400
+// rows, past ListSamples's page cap and small enough that paging it would only
+// force the caller to reassemble what the database already had in order.
+func (r *telemetryRepository) GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error) {
+	var samples []model.TelemetrySample
+	err := r.db.SelectContext(ctx, &samples,
+		`SELECT `+sampleColumns+` FROM telemetry_samples WHERE lap_id = $1 ORDER BY elapsed_s ASC`,
+		lapID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get samples for lap: %w", err)
+	}
+	return samples, nil
+}
+
 // ── Summary ───────────────────────────────────────────────────────────────────
 
 func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
@@ -466,8 +646,12 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 	err := r.db.QueryRowxContext(ctx, `
 		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
-		       score_consistency, score_handling, score_performance, score_overall,
-		       computed_at
+		       score_consistency, score_handling, score_overall,
+		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+		       segment_count, segment_source,
+		       score_pace, score_control, score_improvement, score_confidence,
+		       pace_reference_ms, pace_reference_source, total_distance_m,
+		       corner_count, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -484,9 +668,14 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		INSERT INTO session_summaries (
 			id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 			lap_count, total_time_ms, top_accel_g, sector_times_ms,
-			score_consistency, score_handling, score_performance, score_overall,
-			computed_at, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW())
+			score_consistency, score_handling, score_overall,
+			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+			segment_count, segment_source,
+			score_pace, score_control, score_improvement, score_confidence,
+			pace_reference_ms, pace_reference_source, total_distance_m,
+			corner_count, computed_at, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+		          $20,$21,$22,$23,$24,$25,$26,$27,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -497,14 +686,31 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			sector_times_ms   = EXCLUDED.sector_times_ms,
 			score_consistency = EXCLUDED.score_consistency,
 			score_handling    = EXCLUDED.score_handling,
-			score_performance = EXCLUDED.score_performance,
 			score_overall     = EXCLUDED.score_overall,
+			score_version     = EXCLUDED.score_version,
+			score_reasons     = EXCLUDED.score_reasons,
+			theoretical_best_ms = EXCLUDED.theoretical_best_ms,
+			clean_lap_count     = EXCLUDED.clean_lap_count,
+			segment_count       = EXCLUDED.segment_count,
+			segment_source      = EXCLUDED.segment_source,
+			score_pace            = EXCLUDED.score_pace,
+			score_control         = EXCLUDED.score_control,
+			score_improvement     = EXCLUDED.score_improvement,
+			score_confidence      = EXCLUDED.score_confidence,
+			pace_reference_ms     = EXCLUDED.pace_reference_ms,
+			pace_reference_source = EXCLUDED.pace_reference_source,
+			total_distance_m      = EXCLUDED.total_distance_m,
+			corner_count          = EXCLUDED.corner_count,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
 		s.LapCount, s.TotalTimeMS, s.TopAccelG, s.SectorTimesMS,
-		s.ScoreConsistency, s.ScoreHandling, s.ScorePerformance, s.ScoreOverall,
-		s.ComputedAt,
+		s.ScoreConsistency, s.ScoreHandling, s.ScoreOverall,
+		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
+		s.SegmentCount, s.SegmentSource,
+		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,
+		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
+		s.CornerCount, s.ComputedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)

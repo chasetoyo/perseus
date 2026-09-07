@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -13,17 +14,38 @@ import (
 	"perseus/internal/service"
 )
 
-// TelemetryHandler serves REST endpoints for sessions, laps, and samples.
+// TelemetryHandler serves REST endpoints for sessions, laps, samples, and the
+// analysis derived from them.
 type TelemetryHandler struct {
 	service  service.TelemetryService
 	computer service.SummaryComputer
+	delta    service.DeltaService
+	analysis service.AnalysisService
 	log      *zap.Logger
 }
 
+// TelemetryHandlerDeps are the collaborators a TelemetryHandler is built from.
+type TelemetryHandlerDeps struct {
+	// Service is the only required field.
+	Service service.TelemetryService
+	// Computer nil skips summary dispatch on a missing summary.
+	Computer service.SummaryComputer
+	// Delta and Analysis nil make their endpoints report 501, which is what a
+	// deployment that has not wired them should say rather than 500.
+	Delta    service.DeltaService
+	Analysis service.AnalysisService
+	Log      *zap.Logger
+}
+
 // NewTelemetryHandler constructs a TelemetryHandler.
-// computer may be nil — summary dispatch is skipped when nil.
-func NewTelemetryHandler(svc service.TelemetryService, computer service.SummaryComputer, log *zap.Logger) *TelemetryHandler {
-	return &TelemetryHandler{service: svc, computer: computer, log: log}
+func NewTelemetryHandler(deps TelemetryHandlerDeps) *TelemetryHandler {
+	return &TelemetryHandler{
+		service:  deps.Service,
+		computer: deps.Computer,
+		delta:    deps.Delta,
+		analysis: deps.Analysis,
+		log:      deps.Log,
+	}
 }
 
 // RegisterRoutes wires telemetry routes into the router group.
@@ -40,6 +62,301 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
 	router.GET("/sessions/:sessionID/samples", chain(h.listSamples)...)
 	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
+	router.GET("/sessions/:sessionID/segments", chain(h.getSegments)...)
+	router.GET("/sessions/:sessionID/opportunities", chain(h.getOpportunities)...)
+	router.GET("/sessions/:sessionID/corners", chain(h.getCorners)...)
+	router.GET("/sessions/:sessionID/delta", chain(h.getDelta)...)
+	router.GET("/sessions/:sessionID/analysis/gg", chain(h.getGG)...)
+	router.GET("/sessions/:sessionID/analysis/trace", chain(h.getTrace)...)
+}
+
+// GetCorners godoc
+// @Summary      Corner metrics for a session
+// @Description  Per corner, per lap: minimum apex speed, entry and exit speed,
+// @Description  where the driver actually apexed, the brake point as a distance
+// @Description  before the apex, and time on the power out of it.
+// @Description
+// @Description  summaries ranks the corners by how much apex speed the driver is
+// @Description  leaving — their best there against their median, over clean laps
+// @Description  only. Minimum corner speed is the most predictive single input to
+// @Description  lap time and the most directly coachable: "your apex speed in T3 is
+// @Description  4 mph below your best lap of the day" is an instruction, where a
+// @Description  sector time is only a diagnosis.
+// @Description
+// @Description  Brake points and exit acceleration read the longitudinal axis and
+// @Description  are only meaningful once the accelerometer frame has been aligned;
+// @Description  apex speeds need no accelerometer at all.
+// @Description
+// @Description  A config with no corners yields an empty matrix and a corner_count
+// @Description  of 0 rather than an error.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionCornersResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/corners [get]
+func (h *TelemetryHandler) getCorners(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for corners")
+		return
+	}
+
+	corners, err := h.service.GetCorners(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get corners")
+		return
+	}
+	c.JSON(http.StatusOK, corners)
+}
+
+// GetDelta godoc
+// @Summary      Lap-versus-reference delta trace
+// @Description  Cumulative time gained or lost against a reference lap, sampled on
+// @Description  a shared distance grid. Negative delta_ms means faster than the
+// @Description  reference.
+// @Description
+// @Description  Distance, not time, is the x-axis: two laps compared by elapsed
+// @Description  time stop describing the same corner the moment they diverge, so
+// @Description  every array in the response is indexed by distance_m and index i is
+// @Description  the same place on the track in both laps.
+// @Description
+// @Description  lap defaults to the session's last clean lap — the driving that just
+// @Description  happened — and reference to session_best. Set reference to
+// @Description  personal_best to compare against the driver's record at this
+// @Description  configuration, which may live in an earlier session, or to a lap
+// @Description  number to name one outright.
+// @Description
+// @Description  Requires the track configuration to carry a racing line: without one
+// @Description  the samples have no distance and the laps cannot be aligned.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true   "Session ID"
+// @Param        lap        query     int     false  "Lap number to examine"
+// @Param        reference  query     string  false  "session_best (default), personal_best, or a lap number"
+// @Param        points     query     int     false  "Grid size (50-2000, default 750)"
+// @Success      200        {object}  model.DeltaResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Failure      501        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/delta [get]
+func (h *TelemetryHandler) getDelta(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for delta")
+		return
+	}
+	if h.delta == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+		return
+	}
+
+	var params model.DeltaQueryParams
+	if err := c.ShouldBindQuery(&params); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+
+	delta, err := h.delta.GetDelta(c.Request.Context(), sessionID, params)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get delta")
+		return
+	}
+	c.JSON(http.StatusOK, delta)
+}
+
+// GetGG godoc
+// @Summary      g-g diagram for a session
+// @Description  The friction circle the driver actually used: a per-direction
+// @Description  envelope plus a downsampled scatter to draw beneath it.
+// @Description
+// @Description  This is the visual explanation of the Control score — the envelope
+// @Description  returned here is computed by the same function the score reads, so
+// @Description  the picture and the number cannot disagree. An X-shaped plot with
+// @Description  empty diagonals is the classic finding: the driver brakes hard and
+// @Description  corners hard but never both at once.
+// @Description
+// @Description  aligned reports whether the accelerometer frame was rotated into the
+// @Description  vehicle's. When false the axes are the device's own and the plot is
+// @Description  a rotated blob; say so rather than let a driver read a mounting
+// @Description  angle as a driving flaw.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.GGResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Failure      501        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/analysis/gg [get]
+func (h *TelemetryHandler) getGG(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for gg")
+		return
+	}
+	if h.analysis == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+		return
+	}
+
+	gg, err := h.analysis.GetGG(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get gg")
+		return
+	}
+	c.JSON(http.StatusOK, gg)
+}
+
+// GetTrace godoc
+// @Summary      Track heatmap trace
+// @Description  A downsampled GPS trace coloured by one channel, for drawing the
+// @Description  session on a map. min and max are returned so the client can build a
+// @Description  colour scale without a second pass over the points.
+// @Description
+// @Description  channel is speed (default) or lat_g; lat_g needs the accelerometer
+// @Description  frame to have been aligned to mean anything. Pass lap to restrict the
+// @Description  trace to one lap.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true   "Session ID"
+// @Param        channel    query     string  false  "speed (default) or lat_g"
+// @Param        lap        query     int     false  "Lap number filter"
+// @Param        points     query     int     false  "Point budget (50-2000, default 600)"
+// @Success      200        {object}  model.TraceResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Failure      501        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/analysis/trace [get]
+func (h *TelemetryHandler) getTrace(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for trace")
+		return
+	}
+	if h.analysis == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+		return
+	}
+
+	var params model.TraceQueryParams
+	if err := c.ShouldBindQuery(&params); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+
+	trace, err := h.analysis.GetTrace(c.Request.Context(), sessionID, params)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get trace")
+		return
+	}
+	c.JSON(http.StatusOK, trace)
+}
+
+// GetSegments godoc
+// @Summary      Segment times for a session
+// @Description  Returns the lap x segment matrix: one row per segment per lap,
+// @Description  with the time through it and what the car did inside it.
+// @Description
+// @Description  The lap is divided at the config's split lines, or — for configs
+// @Description  without them — at the midpoints between detected corners, so each
+// @Description  segment holds one corner. segment_source says which was used.
+// @Description
+// @Description  A config with neither yields an empty matrix and a segment_count
+// @Description  of 0 rather than an error: most track configs carry no geometry,
+// @Description  and lap-level analysis still works for them.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionSegmentsResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/segments [get]
+func (h *TelemetryHandler) getSegments(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for segments")
+		return
+	}
+
+	segments, err := h.service.GetSegments(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get segments")
+		return
+	}
+	c.JSON(http.StatusOK, segments)
+}
+
+// GetOpportunities godoc
+// @Summary      Ranked time loss for a session
+// @Description  Where the driver is losing the most time, largest gap first.
+// @Description
+// @Description  For each segment the response gives the driver's best clean-lap
+// @Description  time there, their median, and the difference — time they have
+// @Description  already proved they can find, since both numbers are their own.
+// @Description
+// @Description  theoretical_best_ms is the sum of the best time in every segment:
+// @Description  the lap they had in them today. Compare it to best_lap_ms.
+// @Description
+// @Description  Returns an empty ranking when the session has too few clean laps
+// @Description  to distinguish a mistake from an ordinary lap, or when the config
+// @Description  carries no geometry to segment on.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      200        {object}  model.SessionOpportunitiesResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      401        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/opportunities [get]
+func (h *TelemetryHandler) getOpportunities(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for opportunities")
+		return
+	}
+
+	opportunities, err := h.service.GetOpportunities(c.Request.Context(), sessionID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get opportunities")
+		return
+	}
+	c.JSON(http.StatusOK, opportunities)
 }
 
 // Backfill godoc
@@ -321,10 +638,25 @@ func (h *TelemetryHandler) sessionAndUser(c *gin.Context) (uuid.UUID, uuid.UUID,
 	return uuid.MustParse(sessionIDStr), userID, true
 }
 
+// badRequestMessage unwraps the context a service attached to model.ErrBadRequest
+// so the client can tell "this config has no racing line" from "these laps share
+// no common distance range". Services phrase these for a human, and none of them
+// carry internal detail. An error with no context of its own falls back to the
+// sentinel's own text.
+func badRequestMessage(err error) string {
+	sentinel := model.ErrBadRequest.Error()
+	msg := strings.TrimSuffix(err.Error(), ": "+sentinel)
+	msg = strings.TrimPrefix(msg, sentinel+": ")
+	if msg == "" || msg == sentinel {
+		return sentinel
+	}
+	return msg
+}
+
 func (h *TelemetryHandler) respondTelemetryError(c *gin.Context, err error, logMsg string) {
 	switch {
 	case errors.Is(err, model.ErrBadRequest):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": badRequestMessage(err)})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	case errors.Is(err, model.ErrNotImplemented):

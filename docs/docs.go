@@ -361,6 +361,101 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/me/bests": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The driver's quickest clean lap at every track configuration and\nvehicle they have recorded one for, newest first, with track,\nconfiguration and vehicle names joined in.\n\nClean laps only: a best set on a lap shortened by traffic or a\ntiming glitch becomes a benchmark the driver can never legitimately\nbeat, and one every future session at that configuration is scored\nagainst through the Pace reference.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Progress"
+                ],
+                "summary": "Personal bests",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.PersonalBestListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/progress": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "One point per session at a configuration: that session's quickest\nclean lap, oldest first. This is the \"1.2s faster at Laguna than in\nMay\" view.\n\nSessions with no clean lap are absent rather than zero — a session\nspent entirely in traffic is not evidence about pace, and plotting it\nwould show a regression the driver did not have.\n\nOmit vehicle_id to include every vehicle. Pass it to restrict the\nhistory to one car, which is the only comparison that is strictly\nlike-for-like; pass it empty to select sessions recorded without a\nvehicle at all.\n\nimprovement_ms compares the first session to the last — positive\nmeans faster now — and is null for a single session, where there is\nno progression to report.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Progress"
+                ],
+                "summary": "Progression at a track configuration",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Track configuration ID",
+                        "name": "track_config_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Vehicle ID; empty selects sessions with no vehicle",
+                        "name": "vehicle_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.ProgressResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/profile": {
             "put": {
                 "security": [
@@ -829,6 +924,292 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sessions/{sessionID}/analysis/gg": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The friction circle the driver actually used: a per-direction\nenvelope plus a downsampled scatter to draw beneath it.\n\nThis is the visual explanation of the Control score — the envelope\nreturned here is computed by the same function the score reads, so\nthe picture and the number cannot disagree. An X-shaped plot with\nempty diagonals is the classic finding: the driver brakes hard and\ncorners hard but never both at once.\n\naligned reports whether the accelerometer frame was rotated into the\nvehicle's. When false the axes are the device's own and the plot is\na rotated blob; say so rather than let a driver read a mounting\nangle as a driving flaw.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "g-g diagram for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.GGResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/analysis/trace": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default) or lat_g; lat_g needs the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Track heatmap trace",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "speed (default) or lat_g",
+                        "name": "channel",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Lap number filter",
+                        "name": "lap",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Point budget (50-2000, default 600)",
+                        "name": "points",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TraceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/corners": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Per corner, per lap: minimum apex speed, entry and exit speed,\nwhere the driver actually apexed, the brake point as a distance\nbefore the apex, and time on the power out of it.\n\nsummaries ranks the corners by how much apex speed the driver is\nleaving — their best there against their median, over clean laps\nonly. Minimum corner speed is the most predictive single input to\nlap time and the most directly coachable: \"your apex speed in T3 is\n4 mph below your best lap of the day\" is an instruction, where a\nsector time is only a diagnosis.\n\nBrake points and exit acceleration read the longitudinal axis and\nare only meaningful once the accelerometer frame has been aligned;\napex speeds need no accelerometer at all.\n\nA config with no corners yields an empty matrix and a corner_count\nof 0 rather than an error.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Corner metrics for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionCornersResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/delta": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Cumulative time gained or lost against a reference lap, sampled on\na shared distance grid. Negative delta_ms means faster than the\nreference.\n\nDistance, not time, is the x-axis: two laps compared by elapsed\ntime stop describing the same corner the moment they diverge, so\nevery array in the response is indexed by distance_m and index i is\nthe same place on the track in both laps.\n\nlap defaults to the session's last clean lap — the driving that just\nhappened — and reference to session_best. Set reference to\npersonal_best to compare against the driver's record at this\nconfiguration, which may live in an earlier session, or to a lap\nnumber to name one outright.\n\nRequires the track configuration to carry a racing line: without one\nthe samples have no distance and the laps cannot be aligned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Lap-versus-reference delta trace",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Lap number to examine",
+                        "name": "lap",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "session_best (default), personal_best, or a lap number",
+                        "name": "reference",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Grid size (50-2000, default 750)",
+                        "name": "points",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.DeltaResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{sessionID}/laps": {
             "get": {
                 "security": [
@@ -864,6 +1245,64 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/opportunities": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Where the driver is losing the most time, largest gap first.\n\nFor each segment the response gives the driver's best clean-lap\ntime there, their median, and the difference — time they have\nalready proved they can find, since both numbers are their own.\n\ntheoretical_best_ms is the sum of the best time in every segment:\nthe lap they had in them today. Compare it to best_lap_ms.\n\nReturns an empty ranking when the session has too few clean laps\nto distinguish a mistake from an ordinary lap, or when the config\ncarries no geometry to segment on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Ranked time loss for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionOpportunitiesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
@@ -934,6 +1373,64 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sessions/{sessionID}/segments": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns the lap x segment matrix: one row per segment per lap,\nwith the time through it and what the car did inside it.\n\nThe lap is divided at the config's split lines, or — for configs\nwithout them — at the midpoints between detected corners, so each\nsegment holds one corner. segment_source says which was used.\n\nA config with neither yields an empty matrix and a segment_count\nof 0 rather than an error: most track configs carry no geometry,\nand lap-level analysis still works for them.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Segment times for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "sessionID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionSegmentsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
@@ -2039,6 +2536,7 @@ const docTemplate = `{
             "required": [
                 "ended_at",
                 "samples",
+                "session_type",
                 "started_at"
             ],
             "properties": {
@@ -2060,6 +2558,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/model.IngestSampleInput"
                     }
                 },
+                "session_type": {
+                    "description": "SessionType is chosen by the driver before the session starts, not\ninferred from TrackConfigID — a hill climb or drag run may carry no\ntrack config at all, and a free drive can still name one. Resolved only\non the path that creates the session, same as TrackConfigID and\nVehicleID below: a later chunk of an upload already under way must not\nre-decide what kind of session it was.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.SessionType"
+                        }
+                    ]
+                },
                 "started_at": {
                     "type": "string"
                 },
@@ -2074,6 +2580,42 @@ const docTemplate = `{
                     "description": "VehicleID names the car this session was run in. Omit it and the\ndriver's default vehicle is used; send null to record a session\nagainst no vehicle at all. See OptionalUUID for why the difference\nhas to survive decoding.",
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "model.CornerSummary": {
+            "type": "object",
+            "properties": {
+                "best_brake_point_m": {
+                    "type": "number"
+                },
+                "best_lap_id": {
+                    "type": "string"
+                },
+                "best_lap_number": {
+                    "type": "integer"
+                },
+                "best_min_speed_mph": {
+                    "description": "BestMinSpeedMPH is the highest minimum speed the driver carried through\nthis corner on a clean lap, and BestLapID and BestLapNumber the lap that\ndid it. MedianMinSpeedMPH is what they do most laps.",
+                    "type": "number"
+                },
+                "corner_index": {
+                    "type": "integer"
+                },
+                "deficit_mph": {
+                    "description": "DeficitMPH is BestMinSpeedMPH - MedianMinSpeedMPH: the speed the driver\nhas already proved they can carry here and usually does not.",
+                    "type": "number"
+                },
+                "lap_count": {
+                    "description": "LapCount is how many clean laps this corner was measured on.",
+                    "type": "integer"
+                },
+                "median_brake_point_m": {
+                    "description": "MedianBrakePointM and BestBrakePointM are the typical and best-lap brake\npoints, in metres before the apex. Null when braking was not detected on\nenough laps to compare.",
+                    "type": "number"
+                },
+                "median_min_speed_mph": {
+                    "type": "number"
                 }
             }
         },
@@ -2278,6 +2820,94 @@ const docTemplate = `{
                 }
             }
         },
+        "model.DeltaReference": {
+            "type": "object",
+            "properties": {
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source is one of the DeltaSource constants.",
+                    "type": "string"
+                }
+            }
+        },
+        "model.DeltaResponse": {
+            "type": "object",
+            "properties": {
+                "delta_ms": {
+                    "description": "DeltaMS is cumulative time gained or lost against the reference at each\npoint. Negative means faster than the reference.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "distance_m": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "duration_ms": {
+                    "description": "DurationMS is the lap being examined; compare it to Reference.DurationMS.",
+                    "type": "integer"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "path": {
+                    "description": "Path is the examined lap's ground track at each grid point, so the client\ncan draw both driving lines on the map.",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "number",
+                            "format": "float64"
+                        }
+                    }
+                },
+                "reference": {
+                    "$ref": "#/definitions/model.DeltaReference"
+                },
+                "reference_path": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "number",
+                            "format": "float64"
+                        }
+                    }
+                },
+                "reference_speed_mph": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "speed_mph": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
         "model.Device": {
             "type": "object",
             "properties": {
@@ -2321,6 +2951,72 @@ const docTemplate = `{
             "properties": {
                 "error": {
                     "type": "string"
+                }
+            }
+        },
+        "model.GGPoint": {
+            "type": "object",
+            "properties": {
+                "lat_g": {
+                    "type": "number"
+                },
+                "long_g": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.GGResponse": {
+            "type": "object",
+            "properties": {
+                "aligned": {
+                    "description": "Aligned reports whether the accelerometer frame was successfully rotated\ninto the vehicle's. False means the axes are the device's own and the\nplot is a rotated blob — the client should say so rather than let a\ndriver read a mounting angle as a driving flaw.",
+                    "type": "boolean"
+                },
+                "peak_g": {
+                    "description": "PeakG is the 95th-percentile total acceleration, the scale the envelope\nshould be drawn against. Roundness is the same 0–1 figure Control uses:\n1.0 is a fully exploited friction circle, low values an X-shaped plot\nwhere the driver brakes and turns but never both.",
+                    "type": "number"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.GGPoint"
+                    }
+                },
+                "rotation_confidence": {
+                    "type": "number"
+                },
+                "rotation_rad": {
+                    "description": "RotationRad is the applied rotation and RotationConfidence its fit\nquality, both null when alignment failed.",
+                    "type": "number"
+                },
+                "roundness": {
+                    "type": "number"
+                },
+                "sectors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.GGSector"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.GGSector": {
+            "type": "object",
+            "properties": {
+                "angle_rad": {
+                    "description": "AngleRad is the sector's centre, measured from pure acceleration\n(positive longitudinal) toward pure right-hand cornering.",
+                    "type": "number"
+                },
+                "envelope_g": {
+                    "description": "EnvelopeG is the 95th-percentile magnitude reached in this direction.\nZero means the driver never loaded the car this way — which, between\nbraking and cornering, is exactly the coaching moment.",
+                    "type": "number"
+                },
+                "sample_count": {
+                    "description": "SampleCount is how many samples fell in this sector.",
+                    "type": "integer"
                 }
             }
         },
@@ -2402,10 +3098,113 @@ const docTemplate = `{
                 "lap_number": {
                     "type": "integer"
                 },
+                "quality": {
+                    "description": "Quality is one of the LapQuality constants; QualityReason is a short\nhuman-readable explanation of how the classifier reached it.",
+                    "type": "string"
+                },
+                "quality_reason": {
+                    "type": "string"
+                },
                 "session_id": {
                     "type": "string"
                 },
                 "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.LapCorner": {
+            "type": "object",
+            "properties": {
+                "apex_distance_m": {
+                    "description": "ApexDistanceM is where the driver actually reached minimum speed, in\nmetres along the racing line — not where the config says the apex is.\nThe gap between the two is itself coaching.",
+                    "type": "number"
+                },
+                "brake_point_m": {
+                    "description": "BrakePointM is metres before the apex at which sustained braking began;\nlarger means an earlier brake point. Null when no braking was detected,\nwhich is the honest answer for a flat-out kink.",
+                    "type": "number"
+                },
+                "corner_index": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "entry_speed_mph": {
+                    "type": "number"
+                },
+                "exit_accel_time_ms": {
+                    "description": "ExitAccelTimeMS is time from the apex to the end of the corner spent\naccelerating. A proxy for time at full throttle until OBD supplies a\nreal throttle channel.",
+                    "type": "integer"
+                },
+                "exit_speed_mph": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "description": "LapNumber is joined from laps for read endpoints; it is not stored on\nthis table. Zero when the row was not read through a joining query.",
+                    "type": "integer"
+                },
+                "max_brake_g": {
+                    "type": "number"
+                },
+                "max_lat_g": {
+                    "type": "number"
+                },
+                "min_speed_mph": {
+                    "type": "number"
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.LapSegment": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "entry_offset_ms": {
+                    "type": "integer"
+                },
+                "entry_speed_mph": {
+                    "type": "number"
+                },
+                "exit_speed_mph": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "description": "LapNumber is joined from laps for read endpoints; it is not stored on\nthis table. Zero when the row was not read through a joining query.",
+                    "type": "integer"
+                },
+                "max_brake_g": {
+                    "type": "number"
+                },
+                "max_lat_g": {
+                    "type": "number"
+                },
+                "min_speed_mph": {
+                    "type": "number"
+                },
+                "segment_index": {
+                    "type": "integer"
+                },
+                "session_id": {
                     "type": "string"
                 }
             }
@@ -2423,6 +3222,68 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "model.PersonalBestDetail": {
+            "type": "object",
+            "properties": {
+                "achieved_at": {
+                    "type": "string"
+                },
+                "config_name": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "track_config_id": {
+                    "type": "string"
+                },
+                "track_id": {
+                    "type": "string"
+                },
+                "track_name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                },
+                "vehicle_id": {
+                    "description": "VehicleID nil means the lap was recorded without a vehicle. That is a\ncategory of its own rather than missing data — a lap in an unknown car\nis not comparable to one in a known car — and the unique constraint\ntreats it as a distinct value so a driver holds at most one such best.",
+                    "type": "string"
+                },
+                "vehicle_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PersonalBestListResponse": {
+            "type": "object",
+            "properties": {
+                "bests": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PersonalBestDetail"
+                    }
                 }
             }
         },
@@ -2467,6 +3328,50 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ProgressPoint": {
+            "type": "object",
+            "properties": {
+                "best_lap_ms": {
+                    "type": "integer"
+                },
+                "clean_lap_count": {
+                    "type": "integer"
+                },
+                "lap_id": {
+                    "type": "string"
+                },
+                "session_date": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ProgressResponse": {
+            "type": "object",
+            "properties": {
+                "improvement_ms": {
+                    "type": "integer"
+                },
+                "personal_best_ms": {
+                    "description": "PersonalBestMS is the quickest of the points below, and\nImprovementMS how much quicker the last session is than the first —\npositive means faster now. Both null when there is only one session,\nwhere \"improvement\" has no meaning.",
+                    "type": "integer"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ProgressPoint"
+                    }
+                },
+                "track_config_id": {
+                    "type": "string"
+                },
+                "vehicle_id": {
+                    "type": "string"
+                }
+            }
+        },
         "model.SampleListResponse": {
             "type": "object",
             "properties": {
@@ -2490,9 +3395,45 @@ const docTemplate = `{
                 }
             }
         },
+        "model.SegmentOpportunity": {
+            "type": "object",
+            "properties": {
+                "best_lap_id": {
+                    "type": "string"
+                },
+                "best_lap_number": {
+                    "type": "integer"
+                },
+                "best_ms": {
+                    "description": "BestMS is the quickest clean-lap time through this segment, and\nBestLapID and BestLapNumber identify the lap that set it.",
+                    "type": "integer"
+                },
+                "lap_count": {
+                    "description": "LapCount is how many clean laps this segment was timed on. A ranking\nbuilt on two laps deserves less trust than one built on twelve.",
+                    "type": "integer"
+                },
+                "loss_ms": {
+                    "description": "LossMS is MedianMS - BestMS: the time available in this segment.",
+                    "type": "integer"
+                },
+                "median_ms": {
+                    "type": "integer"
+                },
+                "segment_index": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.Session": {
             "type": "object",
             "properties": {
+                "accel_rotation_confidence": {
+                    "type": "number"
+                },
+                "accel_rotation_rad": {
+                    "description": "AccelRotationRad is the rotation, in radians, that takes the device's\naccelerometer frame to the vehicle's: applying it makes accel_x\nlongitudinal and accel_y lateral. Derived per session by correlating\nthe accelerometer against GPS-derived acceleration, and stored rather\nthan applied silently so a low-confidence fit stays auditable.\nAccelRotationConfidence is the Pearson correlation of the fit, 0–1.\nBoth nil when no fit was possible.",
+                    "type": "number"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -2507,6 +3448,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "session_type": {
+                    "$ref": "#/definitions/model.SessionType"
                 },
                 "started_at": {
                     "type": "string"
@@ -2532,6 +3476,31 @@ const docTemplate = `{
                 }
             }
         },
+        "model.SessionCornersResponse": {
+            "type": "object",
+            "properties": {
+                "corner_count": {
+                    "description": "CornerCount is how many corners the config offered. Zero when it carries\nnone, which is the common case and not an error.",
+                    "type": "integer"
+                },
+                "corners": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LapCorner"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "summaries": {
+                    "description": "Summaries is ordered by DeficitMPH descending: the corner where the\ndriver is leaving the most speed comes first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.CornerSummary"
+                    }
+                }
+            }
+        },
         "model.SessionListResponse": {
             "type": "object",
             "properties": {
@@ -2549,6 +3518,54 @@ const docTemplate = `{
                 },
                 "total_count": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.SessionOpportunitiesResponse": {
+            "type": "object",
+            "properties": {
+                "best_lap_ms": {
+                    "type": "integer"
+                },
+                "clean_lap_count": {
+                    "description": "CleanLapCount is how many laps the ranking was computed over, and\nTheoreticalBestMS the sum of the best segment times across them.",
+                    "type": "integer"
+                },
+                "opportunities": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.SegmentOpportunity"
+                    }
+                },
+                "segment_source": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "theoretical_best_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.SessionSegmentsResponse": {
+            "type": "object",
+            "properties": {
+                "segment_count": {
+                    "description": "SegmentCount is the number of segments the lap was divided into;\nSegmentSource is one of the SegmentSource constants. Empty and zero\nwhen the config carried no geometry to segment on.",
+                    "type": "integer"
+                },
+                "segment_source": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LapSegment"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
                 }
             }
         },
@@ -2576,8 +3593,15 @@ const docTemplate = `{
                 "best_lap_ms": {
                     "type": "integer"
                 },
+                "clean_lap_count": {
+                    "type": "integer"
+                },
                 "computed_at": {
                     "type": "string"
+                },
+                "corner_count": {
+                    "description": "CornerCount is how many corners the config offered this session, or null\nwhen it carried none.",
+                    "type": "integer"
                 },
                 "id": {
                     "type": "string"
@@ -2585,23 +3609,59 @@ const docTemplate = `{
                 "lap_count": {
                     "type": "integer"
                 },
+                "pace_reference_ms": {
+                    "description": "PaceReferenceMS is the lap time Pace was measured against and\nPaceReferenceSource which rung of the ladder produced it. Carried so the\napp can say \"2.1s off your Laguna PB in the Miata\" rather than showing a\nbare score.",
+                    "type": "integer"
+                },
+                "pace_reference_source": {
+                    "type": "string"
+                },
+                "score_confidence": {
+                    "description": "ScoreConfidence is 0–1 and says how much the rest of the scores should\nbe trusted, from clean lap count, GPS accuracy and sample rate. Below\nthe floor ScoreOverall is null however many sub-scores survived.",
+                    "type": "number"
+                },
                 "score_consistency": {
                     "type": "number"
                 },
+                "score_control": {
+                    "type": "number"
+                },
                 "score_handling": {
+                    "description": "ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes\nit and is what a client should read; it keeps being written for one\nrelease so the app can migrate without a flag day, and is dropped once it\nhas. Its counterpart ScorePerformance is already gone — it had held a\nliteral null since Phase 0, so there was nothing for a client to migrate\noff, and ScorePace is its honest replacement.\n\nDeprecated: read ScoreControl instead.",
+                    "type": "number"
+                },
+                "score_improvement": {
                     "type": "number"
                 },
                 "score_overall": {
                     "type": "number"
                 },
-                "score_performance": {
+                "score_pace": {
+                    "description": "ScorePace measures the session's best clean lap against the driver's own\nbenchmark at this configuration; ScoreControl how much of the available\ngrip was used and how smoothly; ScoreImprovement whether the driver got\nfaster across the session. All null when their inputs are missing, with\nthe reason in ScoreReasons.",
                     "type": "number"
+                },
+                "score_reasons": {
+                    "type": "object"
+                },
+                "score_version": {
+                    "type": "integer"
                 },
                 "sector_times_ms": {
                     "type": "object"
                 },
+                "segment_count": {
+                    "description": "SegmentCount is how many segments the lap was divided into and\nSegmentSource one of the SegmentSource constants. Both null when the\nconfig carried no geometry to segment on, which is the common case.",
+                    "type": "integer"
+                },
+                "segment_source": {
+                    "type": "string"
+                },
                 "session_id": {
                     "type": "string"
+                },
+                "theoretical_best_ms": {
+                    "description": "TheoreticalBestMS is the sum of the driver's best time in each segment\n— the lap they demonstrably had in them. Null when the config has no\nsegment geometry, or when no segment was timed on a clean lap.\nCleanLapCount is how many clean laps the session produced.",
+                    "type": "integer"
                 },
                 "top_accel_g": {
                     "type": "number"
@@ -2609,10 +3669,29 @@ const docTemplate = `{
                 "top_speed_mph": {
                     "type": "number"
                 },
+                "total_distance_m": {
+                    "description": "TotalDistanceM is ground covered, summed over consecutive GPS fixes.\nThe headline number for a free drive, which has no lap times to report.",
+                    "type": "number"
+                },
                 "total_time_ms": {
                     "type": "integer"
                 }
             }
+        },
+        "model.SessionType": {
+            "type": "string",
+            "enum": [
+                "circuit",
+                "hill_climb",
+                "free_drive",
+                "drag"
+            ],
+            "x-enum-varnames": [
+                "SessionTypeCircuit",
+                "SessionTypeHillClimb",
+                "SessionTypeFreeDrive",
+                "SessionTypeDrag"
+            ]
         },
         "model.TelemetrySample": {
             "type": "object",
@@ -2630,6 +3709,10 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "altitude_m": {
+                    "type": "number"
+                },
+                "distance_m": {
+                    "description": "DistanceM is how far along the config's racing line this sample sits,\nin metres from the start line. Nil when the config has no driving line\nto project onto. Comparing two laps by time is meaningless once they\ndiverge; comparing them by distance is what every overlay is made of.",
                     "type": "number"
                 },
                 "elapsed_s": {
@@ -2673,6 +3756,56 @@ const docTemplate = `{
                 },
                 "speed_mph": {
                     "type": "number"
+                }
+            }
+        },
+        "model.TracePoint": {
+            "type": "object",
+            "properties": {
+                "distance_m": {
+                    "type": "number"
+                },
+                "elapsed_s": {
+                    "type": "number"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lng": {
+                    "type": "number"
+                },
+                "value": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.TraceResponse": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string"
+                },
+                "lap_number": {
+                    "description": "LapNumber is set when the trace was filtered to one lap.",
+                    "type": "integer"
+                },
+                "max": {
+                    "type": "number"
+                },
+                "min": {
+                    "type": "number"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.TracePoint"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
                 }
             }
         },

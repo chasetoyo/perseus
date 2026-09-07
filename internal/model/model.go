@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -436,6 +437,31 @@ const (
 	SessionStatusHistorical SessionStatus = "historical"
 )
 
+// SessionType categorizes the kind of driving a session records. The driver
+// chooses it up front, before the session starts — it is not inferred from
+// whether a track config is attached, because hill_climb and drag are
+// point-to-point disciplines that may never reference the track catalogue at
+// all, and free_drive is defined by carrying no lap-timing expectations even
+// when it happens to have a track_config_id.
+type SessionType string
+
+const (
+	SessionTypeCircuit   SessionType = "circuit"
+	SessionTypeHillClimb SessionType = "hill_climb"
+	SessionTypeFreeDrive SessionType = "free_drive"
+	SessionTypeDrag      SessionType = "drag"
+)
+
+// IsValid reports whether t is one of the known session types.
+func (t SessionType) IsValid() bool {
+	switch t {
+	case SessionTypeCircuit, SessionTypeHillClimb, SessionTypeFreeDrive, SessionTypeDrag:
+		return true
+	default:
+		return false
+	}
+}
+
 // Session represents a single track-visit recording.
 type Session struct {
 	ID            uuid.UUID  `db:"id"              json:"id"`
@@ -443,15 +469,27 @@ type Session struct {
 	TrackConfigID *uuid.UUID `db:"track_config_id" json:"track_config_id,omitempty"`
 	// VehicleID is the car this session was run in, or nil for a session
 	// recorded without one.
-	VehicleID *uuid.UUID    `db:"vehicle_id"      json:"vehicle_id,omitempty"`
-	Status    SessionStatus `db:"status"          json:"status"`
-	StartedAt time.Time     `db:"started_at"      json:"started_at"`
-	EndedAt   *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
-	UploadID  *string       `db:"upload_id"       json:"upload_id,omitempty"`
-	CreatedAt time.Time     `db:"created_at"      json:"created_at"`
-	UpdatedAt time.Time     `db:"updated_at"      json:"updated_at"`
-	Deleted   bool          `db:"deleted"         json:"deleted"`
-	DeletedAt *time.Time    `db:"deleted_at"      json:"deleted_at,omitempty"`
+	VehicleID   *uuid.UUID    `db:"vehicle_id"      json:"vehicle_id,omitempty"`
+	SessionType SessionType   `db:"session_type"    json:"session_type"`
+	Status      SessionStatus `db:"status"          json:"status"`
+	StartedAt   time.Time     `db:"started_at"      json:"started_at"`
+	EndedAt     *time.Time    `db:"ended_at"        json:"ended_at,omitempty"`
+	UploadID    *string       `db:"upload_id"       json:"upload_id,omitempty"`
+
+	// AccelRotationRad is the rotation, in radians, that takes the device's
+	// accelerometer frame to the vehicle's: applying it makes accel_x
+	// longitudinal and accel_y lateral. Derived per session by correlating
+	// the accelerometer against GPS-derived acceleration, and stored rather
+	// than applied silently so a low-confidence fit stays auditable.
+	// AccelRotationConfidence is the Pearson correlation of the fit, 0–1.
+	// Both nil when no fit was possible.
+	AccelRotationRad        *float64 `db:"accel_rotation_rad"        json:"accel_rotation_rad,omitempty"`
+	AccelRotationConfidence *float64 `db:"accel_rotation_confidence" json:"accel_rotation_confidence,omitempty"`
+
+	CreatedAt time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at"      json:"updated_at"`
+	Deleted   bool       `db:"deleted"         json:"deleted"`
+	DeletedAt *time.Time `db:"deleted_at"      json:"deleted_at,omitempty"`
 }
 
 // LapBounds is the first and last sample timestamp recorded for one lap.
@@ -459,6 +497,29 @@ type LapBounds struct {
 	StartedAt time.Time
 	EndedAt   time.Time
 }
+
+// LapQuality labels how representative a lap is of the driver's actual pace.
+// Analysis that compares laps to each other — consistency, pace, theoretical
+// best — must look only at LapQualityClean.
+const (
+	// LapQualityUnclassified is a lap the classifier has not seen. It is
+	// deliberately distinct from "clean": not yet judged is not the same as
+	// judged good.
+	LapQualityUnclassified = "unclassified"
+	// LapQualityClean is a representative flying lap.
+	LapQualityClean = "clean"
+	// LapQualityOut is an out-lap — lap 0, or one starting from rest.
+	LapQualityOut = "out"
+	// LapQualityIn is a lap never closed by a finish-line crossing, i.e.
+	// whatever happened between the last crossing and the timer stopping.
+	LapQualityIn = "in"
+	// LapQualityTraffic is a lap lost to something other than the driver.
+	LapQualityTraffic = "traffic"
+	// LapQualityIncident is a spin, an off, or a similar sudden loss.
+	LapQualityIncident = "incident"
+	// LapQualityInvalid is a lap whose telemetry cannot be trusted.
+	LapQualityInvalid = "invalid"
+)
 
 // Lap represents one lap within a session.
 type Lap struct {
@@ -468,33 +529,241 @@ type Lap struct {
 	StartedAt  time.Time  `db:"started_at"  json:"started_at"`
 	EndedAt    *time.Time `db:"ended_at"    json:"ended_at,omitempty"`
 	DurationMS *int       `db:"duration_ms" json:"duration_ms,omitempty"`
-	CreatedAt  time.Time  `db:"created_at"  json:"created_at"`
+
+	// Quality is one of the LapQuality constants; QualityReason is a short
+	// human-readable explanation of how the classifier reached it.
+	Quality       string  `db:"quality"        json:"quality"`
+	QualityReason *string `db:"quality_reason" json:"quality_reason,omitempty"`
+
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
+
+// IsClean reports whether the lap is safe to compare against other laps.
+func (l Lap) IsClean() bool { return l.Quality == LapQualityClean }
 
 // TelemetrySample is one device data point within a session.
 type TelemetrySample struct {
-	ID         uuid.UUID        `db:"id"          json:"id"`
-	SessionID  uuid.UUID        `db:"session_id"  json:"session_id"`
-	LapID      *uuid.UUID       `db:"lap_id"      json:"lap_id,omitempty"`
-	ElapsedS   float64          `db:"elapsed_s"   json:"elapsed_s"`
-	LapNumber  *int             `db:"lap_number"  json:"lap_number,omitempty"`
-	GPSUpdate  bool             `db:"gps_update"  json:"gps_update"`
-	GPSDelayS  float64          `db:"gps_delay_s" json:"gps_delay_s"`
-	AccuracyM  float64          `db:"accuracy_m"  json:"accuracy_m"`
-	Lat        float64          `db:"lat"         json:"lat"`
-	Lng        float64          `db:"lng"         json:"lng"`
-	AltitudeM  float64          `db:"altitude_m"  json:"altitude_m"`
-	SpeedMPH   float64          `db:"speed_mph"   json:"speed_mph"`
-	Heading    float64          `db:"heading"     json:"heading"`
-	AccelX     float64          `db:"accel_x"     json:"accel_x"`
-	AccelY     float64          `db:"accel_y"     json:"accel_y"`
-	AccelZ     float64          `db:"accel_z"     json:"accel_z"`
-	OBDUpdate  bool             `db:"obd_update"  json:"obd_update"`
-	OBD        *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
-	RecordedAt time.Time        `db:"recorded_at" json:"recorded_at"`
+	ID        uuid.UUID        `db:"id"          json:"id"`
+	SessionID uuid.UUID        `db:"session_id"  json:"session_id"`
+	LapID     *uuid.UUID       `db:"lap_id"      json:"lap_id,omitempty"`
+	ElapsedS  float64          `db:"elapsed_s"   json:"elapsed_s"`
+	LapNumber *int             `db:"lap_number"  json:"lap_number,omitempty"`
+	GPSUpdate bool             `db:"gps_update"  json:"gps_update"`
+	GPSDelayS float64          `db:"gps_delay_s" json:"gps_delay_s"`
+	AccuracyM float64          `db:"accuracy_m"  json:"accuracy_m"`
+	Lat       float64          `db:"lat"         json:"lat"`
+	Lng       float64          `db:"lng"         json:"lng"`
+	AltitudeM float64          `db:"altitude_m"  json:"altitude_m"`
+	SpeedMPH  float64          `db:"speed_mph"   json:"speed_mph"`
+	Heading   float64          `db:"heading"     json:"heading"`
+	AccelX    float64          `db:"accel_x"     json:"accel_x"`
+	AccelY    float64          `db:"accel_y"     json:"accel_y"`
+	AccelZ    float64          `db:"accel_z"     json:"accel_z"`
+	OBDUpdate bool             `db:"obd_update"  json:"obd_update"`
+	OBD       *json.RawMessage `db:"obd"         json:"obd,omitempty"  swaggertype:"object"`
+
+	// DistanceM is how far along the config's racing line this sample sits,
+	// in metres from the start line. Nil when the config has no driving line
+	// to project onto. Comparing two laps by time is meaningless once they
+	// diverge; comparing them by distance is what every overlay is made of.
+	DistanceM *float64 `db:"distance_m" json:"distance_m,omitempty"`
+
+	RecordedAt time.Time `db:"recorded_at" json:"recorded_at"`
+}
+
+// ConfigGeometry is the geometry a track config offers the analysis layer.
+// Every field is independently optional: most seeded configs have none of it,
+// and each analysis stage degrades on its own rather than the set failing
+// together.
+type ConfigGeometry struct {
+	DrivingLine *json.RawMessage `db:"sample_driving_line"`
+	SplitLines  *json.RawMessage `db:"split_lines"`
+	Corners     *json.RawMessage `db:"corners"`
+}
+
+// Sources a segmentation can be derived from, recorded so a client can tell an
+// authored split from an inferred one.
+const (
+	// SegmentSourceSplitLines is the config's authored split_lines — the
+	// driver's or the track's own sector boundaries.
+	SegmentSourceSplitLines = "split_lines"
+	// SegmentSourceCorners is derived: boundaries placed at the midpoints
+	// between detected corners, so each segment holds exactly one corner.
+	SegmentSourceCorners = "corners"
+)
+
+// LapSegment is one lap's time and behaviour through one segment of the lap.
+//
+// EntryOffsetMS and DurationMS are measured from boundary crossings
+// interpolated between samples, not from the samples themselves, so a segment
+// time does not quantise to the device's sample interval.
+type LapSegment struct {
+	ID            uuid.UUID `db:"id"            json:"id"`
+	LapID         uuid.UUID `db:"lap_id"        json:"lap_id"`
+	SessionID     uuid.UUID `db:"session_id"    json:"session_id"`
+	SegmentIndex  int       `db:"segment_index" json:"segment_index"`
+	EntryOffsetMS int       `db:"entry_offset_ms" json:"entry_offset_ms"`
+	DurationMS    int       `db:"duration_ms"     json:"duration_ms"`
+
+	EntrySpeedMPH *float64 `db:"entry_speed_mph" json:"entry_speed_mph,omitempty"`
+	MinSpeedMPH   *float64 `db:"min_speed_mph"   json:"min_speed_mph,omitempty"`
+	ExitSpeedMPH  *float64 `db:"exit_speed_mph"  json:"exit_speed_mph,omitempty"`
+	MaxLatG       *float64 `db:"max_lat_g"       json:"max_lat_g,omitempty"`
+	MaxBrakeG     *float64 `db:"max_brake_g"     json:"max_brake_g,omitempty"`
+
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+
+	// LapNumber is joined from laps for read endpoints; it is not stored on
+	// this table. Zero when the row was not read through a joining query.
+	LapNumber int `db:"lap_number" json:"lap_number,omitempty"`
+}
+
+// SegmentOpportunity ranks how much time a driver is leaving in one segment,
+// measured against their own best there rather than against anyone else.
+//
+// The gap is median-minus-best, not mean-minus-best: the median is what the
+// driver actually does most laps, so the gap is the time they would recover by
+// repeating a lap they have already driven.
+type SegmentOpportunity struct {
+	SegmentIndex int `json:"segment_index"`
+	// BestMS is the quickest clean-lap time through this segment, and
+	// BestLapID and BestLapNumber identify the lap that set it.
+	BestMS        int       `json:"best_ms"`
+	BestLapID     uuid.UUID `json:"best_lap_id"`
+	BestLapNumber int       `json:"best_lap_number"`
+	MedianMS      int       `json:"median_ms"`
+	// LossMS is MedianMS - BestMS: the time available in this segment.
+	LossMS int `json:"loss_ms"`
+	// LapCount is how many clean laps this segment was timed on. A ranking
+	// built on two laps deserves less trust than one built on twelve.
+	LapCount int `json:"lap_count"`
+}
+
+// SessionSegmentsResponse is the lap x segment matrix for one session.
+type SessionSegmentsResponse struct {
+	SessionID uuid.UUID `json:"session_id"`
+	// SegmentCount is the number of segments the lap was divided into;
+	// SegmentSource is one of the SegmentSource constants. Empty and zero
+	// when the config carried no geometry to segment on.
+	SegmentCount  int          `json:"segment_count"`
+	SegmentSource string       `json:"segment_source,omitempty"`
+	Segments      []LapSegment `json:"segments"`
+}
+
+// SessionOpportunitiesResponse is the ranked time-loss list for one session.
+type SessionOpportunitiesResponse struct {
+	SessionID uuid.UUID `json:"session_id"`
+	// CleanLapCount is how many laps the ranking was computed over, and
+	// TheoreticalBestMS the sum of the best segment times across them.
+	CleanLapCount     int                  `json:"clean_lap_count"`
+	TheoreticalBestMS *int                 `json:"theoretical_best_ms,omitempty"`
+	BestLapMS         *int                 `json:"best_lap_ms,omitempty"`
+	SegmentSource     string               `json:"segment_source,omitempty"`
+	Opportunities     []SegmentOpportunity `json:"opportunities"`
+}
+
+// Score version identifiers. A row records which scorer produced it so that
+// clients and recalibration work can tell generations of scores apart.
+const (
+	// ScoreVersionLegacy is the pre-v1.5 scorer: fixed 85 mph performance
+	// reference, sample-rate-dependent handling, and 5.0 defaults.
+	ScoreVersionLegacy = 1
+	// ScoreVersionV15 is the v1.5 scorer: no fabricated defaults, jerk
+	// normalised by elapsed time, no absolute speed reference.
+	ScoreVersionV15 = 2
+	// ScoreVersionV2 is the v2 scorer: Pace against the driver's own
+	// benchmark, Consistency on rMAD, Control on the friction circle,
+	// Improvement on a robust trend, and confidence as a first-class output.
+	ScoreVersionV2 = 3
+)
+
+// Rungs of the Pace reference ladder, recorded on the summary so a client can
+// say what the score was measured against rather than showing a bare number.
+const (
+	// PaceReferencePersonalBestVehicle is the driver's own best clean lap at
+	// this track configuration in this same vehicle. The only comparison with
+	// no assumptions in it at all.
+	PaceReferencePersonalBestVehicle = "personal_best_vehicle"
+	// PaceReferencePersonalBestScaled is their best at this configuration in a
+	// different vehicle, adjusted for the power-to-weight difference between
+	// the two. An estimate, and labelled as one.
+	PaceReferencePersonalBestScaled = "personal_best_scaled"
+)
+
+// Reasons a sub-score could not be computed. Stored in
+// SessionSummary.ScoreReasons keyed by the score's JSON field name.
+const (
+	// ReasonInsufficientLaps means too few scorable laps to say anything.
+	ReasonInsufficientLaps = "insufficient_laps"
+	// ReasonInsufficientSamples means too few usable telemetry samples.
+	ReasonInsufficientSamples = "insufficient_samples"
+	// ReasonNoReference means no benchmark exists to score against. Pace
+	// gains one when personal bests land (plan F8); until then performance
+	// has nothing honest to compare against.
+	ReasonNoReference = "no_reference"
+	// ReasonNoSubscores means every sub-score was null, so the weighted
+	// overall has no inputs.
+	ReasonNoSubscores = "no_subscores"
+	// ReasonNoLaps means the session recorded no laps at all, which is the
+	// defining shape of a free drive rather than a defect. Pace, Consistency
+	// and Improvement are all undefined without laps; Control is not.
+	ReasonNoLaps = "no_laps"
+	// ReasonLowConfidence means sub-scores were computed but the inputs
+	// underneath them — too few clean laps, poor GPS, a slow sample rate —
+	// cannot support an overall figure. Reporting one anyway would dress up a
+	// guess as a measurement.
+	ReasonLowConfidence = "low_confidence"
+	// ReasonNoGripEnvelope means the accelerometer data does not describe a
+	// usable friction circle: too few samples, or every one of them at rest.
+	ReasonNoGripEnvelope = "no_grip_envelope"
+)
+
+// ScoreReasons explains, per sub-score, why it is null. Keys are the score's
+// JSON field name (e.g. "score_consistency"); values are one of the Reason
+// constants above. Stored as JSONB.
+type ScoreReasons map[string]string
+
+// Value implements driver.Valuer, encoding the map as JSONB. A nil or empty
+// map stores SQL NULL rather than an empty object.
+func (r ScoreReasons) Value() (driver.Value, error) {
+	if len(r) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(map[string]string(r))
+	if err != nil {
+		return nil, fmt.Errorf("marshal score reasons: %w", err)
+	}
+	return b, nil
+}
+
+// Scan implements sql.Scanner for JSONB (and SQL NULL) input.
+func (r *ScoreReasons) Scan(src any) error {
+	if src == nil {
+		*r = nil
+		return nil
+	}
+	var b []byte
+	switch v := src.(type) {
+	case []byte:
+		b = v
+	case string:
+		b = []byte(v)
+	default:
+		return fmt.Errorf("scan score reasons: unsupported type %T", src)
+	}
+	m := make(map[string]string)
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("unmarshal score reasons: %w", err)
+	}
+	*r = m
+	return nil
 }
 
 // SessionSummary holds computed stats for a closed session.
+//
+// Every score field is nullable and genuinely null when it could not be
+// computed — never a neutral placeholder. ScoreReasons carries the reason for
+// each null, and ScoreVersion pins the scorer that produced the row.
 type SessionSummary struct {
 	ID               uuid.UUID        `db:"id"                json:"id"`
 	SessionID        uuid.UUID        `db:"session_id"        json:"session_id"`
@@ -506,10 +775,63 @@ type SessionSummary struct {
 	TopAccelG        *float64         `db:"top_accel_g"       json:"top_accel_g,omitempty"`
 	SectorTimesMS    *json.RawMessage `db:"sector_times_ms"   json:"sector_times_ms,omitempty" swaggertype:"object"`
 	ScoreConsistency *float64         `db:"score_consistency" json:"score_consistency,omitempty"`
-	ScoreHandling    *float64         `db:"score_handling"    json:"score_handling,omitempty"`
-	ScorePerformance *float64         `db:"score_performance" json:"score_performance,omitempty"`
 	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
-	ComputedAt       *time.Time       `db:"computed_at"       json:"computed_at,omitempty"`
+	ScoreVersion     int              `db:"score_version"     json:"score_version"`
+	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
+
+	// ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes
+	// it and is what a client should read; it keeps being written for one
+	// release so the app can migrate without a flag day, and is dropped once it
+	// has. Its counterpart ScorePerformance is already gone — it had held a
+	// literal null since Phase 0, so there was nothing for a client to migrate
+	// off, and ScorePace is its honest replacement.
+	//
+	// Deprecated: read ScoreControl instead.
+	ScoreHandling *float64 `db:"score_handling"    json:"score_handling,omitempty"`
+
+	// ScorePace measures the session's best clean lap against the driver's own
+	// benchmark at this configuration; ScoreControl how much of the available
+	// grip was used and how smoothly; ScoreImprovement whether the driver got
+	// faster across the session. All null when their inputs are missing, with
+	// the reason in ScoreReasons.
+	ScorePace        *float64 `db:"score_pace"        json:"score_pace,omitempty"`
+	ScoreControl     *float64 `db:"score_control"     json:"score_control,omitempty"`
+	ScoreImprovement *float64 `db:"score_improvement" json:"score_improvement,omitempty"`
+
+	// ScoreConfidence is 0–1 and says how much the rest of the scores should
+	// be trusted, from clean lap count, GPS accuracy and sample rate. Below
+	// the floor ScoreOverall is null however many sub-scores survived.
+	ScoreConfidence *float64 `db:"score_confidence" json:"score_confidence,omitempty"`
+
+	// PaceReferenceMS is the lap time Pace was measured against and
+	// PaceReferenceSource which rung of the ladder produced it. Carried so the
+	// app can say "2.1s off your Laguna PB in the Miata" rather than showing a
+	// bare score.
+	PaceReferenceMS     *int    `db:"pace_reference_ms"     json:"pace_reference_ms,omitempty"`
+	PaceReferenceSource *string `db:"pace_reference_source" json:"pace_reference_source,omitempty"`
+
+	// TotalDistanceM is ground covered, summed over consecutive GPS fixes.
+	// The headline number for a free drive, which has no lap times to report.
+	TotalDistanceM *float64 `db:"total_distance_m" json:"total_distance_m,omitempty"`
+
+	// CornerCount is how many corners the config offered this session, or null
+	// when it carried none.
+	CornerCount *int `db:"corner_count" json:"corner_count,omitempty"`
+
+	// TheoreticalBestMS is the sum of the driver's best time in each segment
+	// — the lap they demonstrably had in them. Null when the config has no
+	// segment geometry, or when no segment was timed on a clean lap.
+	// CleanLapCount is how many clean laps the session produced.
+	TheoreticalBestMS *int `db:"theoretical_best_ms" json:"theoretical_best_ms,omitempty"`
+	CleanLapCount     *int `db:"clean_lap_count"     json:"clean_lap_count,omitempty"`
+
+	// SegmentCount is how many segments the lap was divided into and
+	// SegmentSource one of the SegmentSource constants. Both null when the
+	// config carried no geometry to segment on, which is the common case.
+	SegmentCount  *int    `db:"segment_count"  json:"segment_count,omitempty"`
+	SegmentSource *string `db:"segment_source" json:"segment_source,omitempty"`
+
+	ComputedAt *time.Time `db:"computed_at" json:"computed_at,omitempty"`
 }
 
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────
@@ -545,6 +867,14 @@ type IngestSampleInput struct {
 // below are optional, and omitting them all gives the original single-request
 // behaviour, so an older client keeps working unchanged.
 type BackfillSessionInput struct {
+	// SessionType is chosen by the driver before the session starts, not
+	// inferred from TrackConfigID — a hill climb or drag run may carry no
+	// track config at all, and a free drive can still name one. Resolved only
+	// on the path that creates the session, same as TrackConfigID and
+	// VehicleID below: a later chunk of an upload already under way must not
+	// re-decide what kind of session it was.
+	SessionType SessionType `json:"session_type" binding:"required"`
+
 	TrackConfigID *uuid.UUID `json:"track_config_id"`
 
 	// VehicleID names the car this session was run in. Omit it and the
@@ -617,7 +947,8 @@ type TelemetryQueryParams struct {
 
 // SessionQueryParams are query filters for GET /sessions.
 type SessionQueryParams struct {
-	Status SessionStatus `form:"status"`
-	Limit  int           `form:"limit"`
-	Offset int           `form:"offset"`
+	Status      SessionStatus `form:"status"`
+	SessionType SessionType   `form:"session_type"`
+	Limit       int           `form:"limit"`
+	Offset      int           `form:"offset"`
 }

@@ -1,0 +1,255 @@
+package service
+
+import (
+	"encoding/json"
+	"math"
+
+	"perseus/internal/model"
+)
+
+// DistanceMapperParams bounds the projection search.
+type DistanceMapperParams struct {
+	// Resolution is how many points the driving line is resampled to. Higher
+	// is more precise and slower; at a 4 km circuit, 2000 points is a segment
+	// every 2 m, well below GPS noise.
+	Resolution int
+
+	// MaxOffLineM is how far a sample may sit from the line and still be
+	// projected onto it. Beyond this the car was not on the racing line at
+	// all — an off, a pit lane, a paddock crawl — and an arc length would be
+	// fiction.
+	MaxOffLineM float64
+
+	// SearchBackM and SearchForwardM bound the window, relative to the
+	// previous sample's distance, searched for the nearest point.
+	//
+	// This window is what stops the mapper jumping across the track. On any
+	// circuit with adjacent straights or a crossover, the globally nearest
+	// point to a sample can be on the far side of the lap, and a global
+	// search would teleport the car there and back. Searching near where the
+	// car just was resolves the ambiguity the same way a human would.
+	SearchBackM    float64
+	SearchForwardM float64
+
+	// MaxBacktrackM is how far distance may decrease between consecutive
+	// samples before the decrease is rejected as GPS scatter rather than
+	// believed as reversing. Without this guard, noise at low speed walks the
+	// distance backwards and every downstream delta trace inherits the wobble.
+	MaxBacktrackM float64
+}
+
+// DefaultDistanceMapperParams is the Phase 1 parameter set.
+func DefaultDistanceMapperParams() DistanceMapperParams {
+	return DistanceMapperParams{
+		Resolution:     2000,
+		MaxOffLineM:    50.0,
+		SearchBackM:    30.0,
+		SearchForwardM: 150.0,
+		MaxBacktrackM:  5.0,
+	}
+}
+
+// DistanceMapper projects GPS samples onto a config's racing line, yielding
+// arc length from the start of the line.
+//
+// Distance is the axis every comparison feature needs. Two laps compared by
+// time diverge and stop describing the same corner; compared by distance,
+// index i means the same place on every lap, which is what makes delta traces,
+// segment timing, and corner windows possible at all.
+type DistanceMapper struct {
+	line       []model.GeoPoint
+	cumulative []float64 // arc length at each line point
+	totalM     float64
+	params     DistanceMapperParams
+}
+
+// NewDistanceMapper resamples a driving line and prepares it for projection.
+// Returns nil when the line is too short to describe a lap, which is the
+// signal to leave distance_m null rather than invent it.
+func NewDistanceMapper(line []model.GeoPoint, p DistanceMapperParams) *DistanceMapper {
+	if len(line) < 2 {
+		return nil
+	}
+
+	// Resample to a uniform spacing so the nearest-point search has consistent
+	// resolution everywhere: a raw line is dense in corners and sparse on
+	// straights, exactly where the search window most needs the opposite.
+	resampled := ResampleByDistance(line, p.Resolution)
+	if len(resampled) < 2 {
+		return nil
+	}
+
+	cumulative := make([]float64, len(resampled))
+	for i := 1; i < len(resampled); i++ {
+		cumulative[i] = cumulative[i-1] + HaversineM(resampled[i-1], resampled[i])
+	}
+	total := cumulative[len(cumulative)-1]
+	if total <= 0 {
+		return nil
+	}
+
+	return &DistanceMapper{line: resampled, cumulative: cumulative, totalM: total, params: p}
+}
+
+// LengthM is the mapped line's total arc length.
+func (m *DistanceMapper) LengthM() float64 { return m.totalM }
+
+// MapSession writes distance_m onto every sample it can place, in place.
+//
+// Samples are processed in the order given, restarting the search at each lap
+// boundary: a lap begins at the start line, so carrying the previous lap's
+// position across the boundary would fight the monotonicity guard for the
+// whole first corner. Returns how many samples were placed.
+func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
+	placed := 0
+	prevDistance := -1.0
+	prevLap := math.MinInt32
+
+	for i := range samples {
+		lap := math.MinInt32
+		if samples[i].LapNumber != nil {
+			lap = *samples[i].LapNumber
+		}
+		if lap != prevLap {
+			prevDistance = -1.0
+			prevLap = lap
+		}
+
+		d, ok := m.project(samples[i], prevDistance)
+		if !ok {
+			samples[i].DistanceM = nil
+			continue
+		}
+
+		distance := d
+		samples[i].DistanceM = &distance
+		prevDistance = distance
+		placed++
+	}
+	return placed
+}
+
+// project finds the arc length of the line point nearest a sample, searching a
+// window around prevDistance when one is known. Reports false when the sample
+// is farther from the line than MaxOffLineM.
+func (m *DistanceMapper) project(s model.TelemetrySample, prevDistance float64) (float64, bool) {
+	p := model.GeoPoint{Lat: s.Lat, Lng: s.Lng}
+
+	lo, hi := 0, len(m.line)-1
+	if prevDistance >= 0 {
+		lo = m.indexAtDistance(prevDistance - m.params.SearchBackM)
+		hi = m.indexAtDistance(prevDistance + m.params.SearchForwardM)
+	}
+
+	best, bestDistM := -1, math.MaxFloat64
+	for i := lo; i <= hi; i++ {
+		if d := HaversineM(p, m.line[i]); d < bestDistM {
+			best, bestDistM = i, d
+		}
+	}
+
+	// A windowed search that found nothing close enough may simply have been
+	// looking in the wrong place — a lap boundary missed, a long dropout. Fall
+	// back to the whole line once before giving up.
+	if bestDistM > m.params.MaxOffLineM && prevDistance >= 0 {
+		best, bestDistM = -1, math.MaxFloat64
+		for i := range m.line {
+			if d := HaversineM(p, m.line[i]); d < bestDistM {
+				best, bestDistM = i, d
+			}
+		}
+	}
+	if best < 0 || bestDistM > m.params.MaxOffLineM {
+		return 0, false
+	}
+
+	distance := m.cumulative[best]
+
+	// Monotonicity guard. Small backwards steps are GPS scatter and are held
+	// at the previous value; a large one is a genuine relocation — the fallback
+	// search above, or a car that really did go backwards — and is believed.
+	if prevDistance >= 0 {
+		back := prevDistance - distance
+		if back > 0 && back <= m.params.MaxBacktrackM {
+			return prevDistance, true
+		}
+	}
+	return distance, true
+}
+
+// DistanceAt is the arc length of the line point nearest an arbitrary point,
+// searched globally. Reports false when the point is farther from the line than
+// MaxOffLineM.
+//
+// Unlike project this takes no previous position, because its callers are
+// fixed track features — split-line midpoints, corner apexes — rather than a
+// moving car. There is no trajectory to disambiguate with, so a split line
+// placed near a crossover can in principle bind to the wrong side of it; that
+// is a property of the geometry, not of the search, and is why the derived
+// boundaries are sorted and de-duplicated before use.
+func (m *DistanceMapper) DistanceAt(p model.GeoPoint) (float64, bool) {
+	best, bestDistM := -1, math.MaxFloat64
+	for i := range m.line {
+		if d := HaversineM(p, m.line[i]); d < bestDistM {
+			best, bestDistM = i, d
+		}
+	}
+	if best < 0 || bestDistM > m.params.MaxOffLineM {
+		return 0, false
+	}
+	return m.cumulative[best], true
+}
+
+// indexAtDistance is the line index at or after an arc length, clamped to the
+// line. Distances outside the line are clamped rather than wrapped: a lap that
+// runs past the end of the line is better left unplaced than folded onto its
+// own start.
+func (m *DistanceMapper) indexAtDistance(target float64) int {
+	if target <= 0 {
+		return 0
+	}
+	if target >= m.totalM {
+		return len(m.line) - 1
+	}
+	// Binary search over the cumulative arc lengths, which are sorted.
+	lo, hi := 0, len(m.cumulative)-1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if m.cumulative[mid] < target {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// ParseDrivingLine decodes a track config's sample_driving_line JSONB.
+//
+// The stored shape is {"points": [{"lat": .., "lng": ..}, ...]} — a contract
+// with the mobile client, not an implementation detail — but configs written
+// by other paths carry a bare [[lat, lng], ...] array, so both are accepted.
+func ParseDrivingLine(raw *json.RawMessage) []model.GeoPoint {
+	if raw == nil || len(*raw) == 0 {
+		return nil
+	}
+
+	var wrapper struct {
+		Points []model.GeoPoint `json:"points"`
+	}
+	if err := json.Unmarshal(*raw, &wrapper); err == nil && len(wrapper.Points) > 0 {
+		return wrapper.Points
+	}
+
+	var pairs [][]float64
+	if err := json.Unmarshal(*raw, &pairs); err != nil {
+		return nil
+	}
+	out := make([]model.GeoPoint, 0, len(pairs))
+	for _, p := range pairs {
+		if len(p) >= 2 {
+			out = append(out, model.GeoPoint{Lat: p[0], Lng: p[1]})
+		}
+	}
+	return out
+}

@@ -12,11 +12,18 @@ import (
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
+	"perseus/internal/service/scoring"
 )
 
 const (
 	summaryLockPrefix = "summary:lock:"
 	summaryLockTTL    = 5 * time.Minute
+
+	// maxDistanceGapS bounds the elapsed gap between two fixes that may be
+	// treated as consecutive when accumulating ground distance. Across a
+	// longer gap the straight line between two points is not the path the car
+	// took, and believing it would credit a pit stop as a lap of the circuit.
+	maxDistanceGapS = 5.0
 )
 
 // SummaryComputer handles distributed async dispatch and synchronous
@@ -28,10 +35,32 @@ type SummaryComputer interface {
 
 // summaryRepository is the subset of TelemetryRepository needed here.
 type summaryRepository interface {
+	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
+	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
+	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
+	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
+}
+
+// summarySegmentRepository is the subset of SegmentRepository needed here.
+type summarySegmentRepository interface {
+	ReplaceSegmentsForSession(ctx context.Context, sessionID uuid.UUID, segments []model.LapSegment) error
+}
+
+// summaryCornerRepository is the subset of CornerRepository needed here.
+type summaryCornerRepository interface {
+	ReplaceCornersForSession(ctx context.Context, sessionID uuid.UUID, corners []model.LapCorner) error
+}
+
+// summaryProgressService is the subset of ProgressService needed here: the
+// benchmark Pace is scored against, and the record this session may set.
+type summaryProgressService interface {
+	RecordSessionBests(ctx context.Context, sess *model.Session, laps []model.Lap) error
+	ResolvePaceReference(ctx context.Context, sess *model.Session, p scoring.Params) *scoring.Reference
 }
 
 // summaryRedisClient is the subset of go-redis needed here.
@@ -41,17 +70,42 @@ type summaryRedisClient interface {
 }
 
 type summaryComputer struct {
-	repo summaryRepository
-	rdb  summaryRedisClient
-	log  *zap.Logger
+	repo     summaryRepository
+	segments summarySegmentRepository
+	corners  summaryCornerRepository
+	progress summaryProgressService
+	rdb      summaryRedisClient
+	params   AnalysisParams
+	log      *zap.Logger
 }
 
 // NewSummaryComputer constructs a SummaryComputer.
-func NewSummaryComputer(repo summaryRepository, rdb summaryRedisClient, log *zap.Logger) SummaryComputer {
+//
+// segments, corners and progress may each be nil, in which case that stage is
+// skipped: no theoretical best, no corner metrics, no Pace reference and no
+// personal bests respectively. Every one of them is an optional refinement of a
+// summary that is worth producing without it, and a session missing one must
+// still be scored on the rest.
+func NewSummaryComputer(
+	repo summaryRepository,
+	segments summarySegmentRepository,
+	corners summaryCornerRepository,
+	progress summaryProgressService,
+	rdb summaryRedisClient,
+	log *zap.Logger,
+) SummaryComputer {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &summaryComputer{repo: repo, rdb: rdb, log: log}
+	return &summaryComputer{
+		repo:     repo,
+		segments: segments,
+		corners:  corners,
+		progress: progress,
+		rdb:      rdb,
+		params:   DefaultAnalysisParams(),
+		log:      log,
+	}
 }
 
 func summaryLockKey(sessionID uuid.UUID) string {
@@ -89,6 +143,28 @@ func (c *summaryComputer) DispatchIfAbsent(ctx context.Context, sessionID uuid.U
 	return nil
 }
 
+// Compute runs the full analysis pipeline for one session and persists it.
+//
+// The order is a dependency chain, not a preference. Frame alignment comes
+// first because everything derived from acceleration is wrong in a rotated
+// frame. Distance mapping is independent of it but must precede anything
+// positional. Classification uses the mapped, aligned samples.
+//
+// Segment timing then runs before classification is finalised, which looks
+// backwards and is not: segments are timed for every lap regardless of quality,
+// and their times are what let the classifier tell a lap held up in two corners
+// from a lap driven badly everywhere. So laps are classified crudely, timed,
+// re-judged against those times, and only then persisted and scored.
+//
+// Corner metrics and scoring both consume the final classification. Personal
+// bests are recorded last, after the Pace reference has already been resolved,
+// so that a session can never be scored against a benchmark it set itself.
+//
+// Each stage degrades rather than fails: a session with no driving line is
+// still classified and scored, one with no split lines or corners is scored
+// without segments, one whose frame cannot be fitted is scored on the raw axes
+// with the failure recorded. Never fail the summary — a session with partial
+// analysis is far better than a session with none.
 func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
 	laps, err := c.repo.ListLapsBySessionID(ctx, sessionID)
 	if err != nil {
@@ -99,53 +175,401 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		return fmt.Errorf("get samples: %w", err)
 	}
 
-	summary := computeSessionSummary(sessionID, laps, samples)
+	sess := c.loadSession(ctx, sessionID)
+	geom := c.loadGeometry(ctx, sessionID)
+
+	c.alignFrame(ctx, sessionID, samples)
+	mapper := c.mapDistances(ctx, sessionID, samples, geom)
+
+	samplesByLap := GroupSamplesByLap(samples)
+	laps = ClassifyLaps(laps, samplesByLap, c.params.Classifier)
+
+	plan, segments := c.computeSegments(ctx, sessionID, laps, samplesByLap, geom, mapper)
+	laps = RefineLapQualities(laps, segments, c.params.Classifier)
+	c.persistLapQualities(ctx, sessionID, laps)
+
+	cornerPlan, _ := c.computeCorners(ctx, sessionID, laps, samplesByLap, geom, mapper)
+
+	summary := computeSessionSummary(summaryInputs{
+		sessionID:   sessionID,
+		laps:        laps,
+		samples:     samples,
+		segments:    segments,
+		plan:        plan,
+		cornerCount: cornerPlan.Count(),
+		reference:   c.paceReference(ctx, sess),
+		params:      c.params,
+	})
 	if err := c.repo.UpsertSummary(ctx, summary); err != nil {
 		return fmt.Errorf("upsert summary: %w", err)
 	}
+
+	c.recordBests(ctx, sess, laps)
 	return nil
 }
 
-func computeSessionSummary(sessionID uuid.UUID, laps []model.Lap, samples []model.TelemetrySample) *model.SessionSummary {
-	var racingLaps []model.Lap
-	for _, l := range laps {
-		if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil {
-			racingLaps = append(racingLaps, l)
-		}
+// loadSession fetches the session itself, which scoring needs for the driver,
+// the configuration and the vehicle. A failure costs the Pace reference and the
+// personal best, both of which the summary can be produced without.
+func (c *summaryComputer) loadSession(ctx context.Context, sessionID uuid.UUID) *model.Session {
+	sess, err := c.repo.GetSessionByID(ctx, sessionID)
+	if err != nil {
+		c.log.Warn("load session for summary failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return nil
 	}
+	return sess
+}
+
+// loadGeometry fetches the config's geometry once for the stages that need it.
+// A failure is logged and treated as "no geometry", which costs distance
+// mapping, segments and corners but still yields a summary.
+func (c *summaryComputer) loadGeometry(ctx context.Context, sessionID uuid.UUID) model.ConfigGeometry {
+	geom, err := c.repo.GetConfigGeometryForSession(ctx, sessionID)
+	if err != nil {
+		c.log.Warn("load config geometry failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return model.ConfigGeometry{}
+	}
+	if geom == nil {
+		return model.ConfigGeometry{}
+	}
+	return *geom
+}
+
+// alignFrame derives the accelerometer rotation, applies it to samples in
+// memory, and records it on the session. A failed fit leaves the samples in
+// the device frame and stores nulls, which is the honest record.
+func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) {
+	alignment := AlignFrame(samples, c.params.Frame)
+
+	var rotation, confidence *float64
+	if alignment.OK {
+		alignment.Apply(samples)
+		rotation, confidence = &alignment.ThetaRad, &alignment.Confidence
+		c.log.Debug("frame alignment applied",
+			zap.String("session_id", sessionID.String()),
+			zap.Float64("rotation_rad", alignment.ThetaRad),
+			zap.Float64("confidence", alignment.Confidence))
+	} else {
+		c.log.Debug("frame alignment skipped",
+			zap.String("session_id", sessionID.String()),
+			zap.String("reason", alignment.Reason),
+			zap.Int("samples", alignment.SampleCount))
+	}
+
+	if err := c.repo.UpdateSessionFrameAlignment(ctx, sessionID, rotation, confidence); err != nil {
+		c.log.Warn("persist frame alignment failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+}
+
+// mapDistances projects samples onto the config's racing line and persists the
+// arc lengths. A session with no config, no driving line, or a line too short
+// to describe a lap simply keeps null distances.
+//
+// Returns the mapper so segmentation and corner windows can reuse it: the same
+// resampled line that places samples along the lap is what places the
+// boundaries and apexes, and building it three times would be both wasteful and
+// a way for the three to disagree. Returns nil when there is no usable line.
+func (c *summaryComputer) mapDistances(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample, geom model.ConfigGeometry) *DistanceMapper {
+	line := ParseDrivingLine(geom.DrivingLine)
+	mapper := NewDistanceMapper(line, c.params.Distance)
+	if mapper == nil {
+		c.log.Debug("distance mapping skipped: no usable driving line",
+			zap.String("session_id", sessionID.String()))
+		return nil
+	}
+
+	placed := mapper.MapSession(samples)
+	if err := c.repo.UpdateSampleDistances(ctx, samples); err != nil {
+		c.log.Warn("persist sample distances failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+		return mapper
+	}
+	c.log.Debug("distance mapping complete",
+		zap.String("session_id", sessionID.String()),
+		zap.Int("placed", placed), zap.Int("total", len(samples)))
+	return mapper
+}
+
+// computeSegments divides the lap and times every lap through it, persisting
+// the result. Returns the plan and the segments so classification refinement
+// and the summary can use them without a round trip.
+//
+// A session with no segment geometry returns nothing and still clears any
+// previously stored segments: recomputing against a config that lost its splits
+// must not leave the old segmentation behind claiming to describe this session.
+func (c *summaryComputer) computeSegments(ctx context.Context, sessionID uuid.UUID, laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, geom model.ConfigGeometry, mapper *DistanceMapper) (*SegmentPlan, []model.LapSegment) {
+	if c.segments == nil {
+		return nil, nil
+	}
+
+	plan := DeriveSegmentPlan(geom, mapper, c.params.Segment)
+	if plan == nil {
+		c.log.Debug("segmentation skipped: no split lines or corners",
+			zap.String("session_id", sessionID.String()))
+	}
+
+	segments := ComputeSessionSegments(sessionID, laps, samplesByLap, plan, c.params.Segment)
+	if err := c.segments.ReplaceSegmentsForSession(ctx, sessionID, segments); err != nil {
+		c.log.Warn("persist lap segments failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+	if plan != nil {
+		c.log.Debug("segment timing complete",
+			zap.String("session_id", sessionID.String()),
+			zap.Int("segments_per_lap", plan.Count()),
+			zap.String("source", plan.Source),
+			zap.Int("rows", len(segments)))
+	}
+	return plan, segments
+}
+
+// computeCorners measures every lap through every corner and persists the
+// result, on the same replace-and-clear contract as segments.
+//
+// Corner metrics read the longitudinal axis for brake points and exit
+// acceleration, so they are only meaningful on a session whose frame was
+// aligned. They are computed regardless: a session whose fit failed still gets
+// apex speeds, which need no accelerometer at all, and the axes it does use are
+// wrong in a way that is at least consistent across its own laps.
+func (c *summaryComputer) computeCorners(ctx context.Context, sessionID uuid.UUID, laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, geom model.ConfigGeometry, mapper *DistanceMapper) (*CornerPlan, []model.LapCorner) {
+	if c.corners == nil {
+		return nil, nil
+	}
+
+	plan := DeriveCornerPlan(geom, mapper, c.params.Corner)
+	if plan == nil {
+		c.log.Debug("corner metrics skipped: no corners or no driving line",
+			zap.String("session_id", sessionID.String()))
+	}
+
+	corners := ComputeSessionCorners(sessionID, laps, samplesByLap, plan, c.params.Corner)
+	if err := c.corners.ReplaceCornersForSession(ctx, sessionID, corners); err != nil {
+		c.log.Warn("persist lap corners failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+	if plan != nil {
+		c.log.Debug("corner metrics complete",
+			zap.String("session_id", sessionID.String()),
+			zap.Int("corners", plan.Count()), zap.Int("rows", len(corners)))
+	}
+	return plan, corners
+}
+
+// persistLapQualities writes the final classification. On failure the
+// in-memory labels are still used for this summary: it should reflect the
+// classification even if the laps table could not be updated.
+func (c *summaryComputer) persistLapQualities(ctx context.Context, sessionID uuid.UUID, laps []model.Lap) {
+	if err := c.repo.UpdateLapQualities(ctx, laps); err != nil {
+		c.log.Warn("persist lap qualities failed",
+			zap.String("session_id", sessionID.String()), zap.Error(err))
+	}
+}
+
+// paceReference resolves the benchmark Pace is scored against. Nil is an
+// ordinary answer — a driver's first visit to a track has no benchmark — and
+// leaves Pace null with the overall re-weighted over the remaining sub-scores.
+func (c *summaryComputer) paceReference(ctx context.Context, sess *model.Session) *scoring.Reference {
+	if c.progress == nil || sess == nil {
+		return nil
+	}
+	return c.progress.ResolvePaceReference(ctx, sess, c.params.Scoring)
+}
+
+// recordBests promotes this session's quickest clean lap to a personal best.
+//
+// Last in the pipeline, and that ordering is load-bearing: the Pace reference
+// was resolved before it, so a session cannot be benchmarked against a record
+// it set itself and score a permanent 5.0.
+func (c *summaryComputer) recordBests(ctx context.Context, sess *model.Session, laps []model.Lap) {
+	if c.progress == nil || sess == nil {
+		return
+	}
+	if err := c.progress.RecordSessionBests(ctx, sess, laps); err != nil {
+		c.log.Warn("record personal bests failed",
+			zap.String("session_id", sess.ID.String()), zap.Error(err))
+	}
+}
+
+// summaryInputs is everything computeSessionSummary reads. A struct rather than
+// eight positional arguments, which had become impossible to call correctly.
+type summaryInputs struct {
+	sessionID   uuid.UUID
+	laps        []model.Lap
+	samples     []model.TelemetrySample
+	segments    []model.LapSegment
+	plan        *SegmentPlan
+	cornerCount int
+	reference   *scoring.Reference
+	params      AnalysisParams
+}
+
+// computeSessionSummary assembles one session's measurements and scores.
+//
+// Measurements and scores are kept apart deliberately. The theoretical best,
+// the lap statistics and the distance covered are reported whenever they can be
+// computed, independently of whether any score survived: they are measurements,
+// not judgements, and the theoretical best in particular is the single most
+// motivating number the summary carries.
+func computeSessionSummary(in summaryInputs) *model.SessionSummary {
+	p := in.params.Scoring
+	clean := cleanLaps(in.laps)
 
 	s := &model.SessionSummary{
-		ID:        uuid.New(),
-		SessionID: sessionID,
+		ID:           uuid.New(),
+		SessionID:    in.sessionID,
+		ScoreVersion: model.ScoreVersionV2,
+		ScoreReasons: make(model.ScoreReasons),
 	}
 
-	if len(racingLaps) > 0 {
-		best, avg, total, count := lapStats(racingLaps)
+	cleanCount := len(clean)
+	s.CleanLapCount = &cleanCount
+	s.TheoreticalBestMS = TheoreticalBestMS(in.segments, in.laps, in.plan, in.params.Segment)
+	if in.plan.Count() > 0 {
+		count, source := in.plan.Count(), in.plan.Source
+		s.SegmentCount, s.SegmentSource = &count, &source
+	}
+	if in.cornerCount > 0 {
+		s.CornerCount = &in.cornerCount
+	}
+
+	if len(clean) > 0 {
+		best, avg, total, count := lapStats(clean)
 		s.BestLapMS = &best
 		s.AvgLapMS = &avg
 		s.TotalTimeMS = &total
 		s.LapCount = &count
 	}
 
-	if len(samples) > 0 {
-		topSpeed, topAccel := sampleExtremes(samples)
+	if len(in.samples) > 0 {
+		topSpeed, topAccel := sampleExtremes(in.samples)
 		s.TopSpeedMPH = &topSpeed
 		s.TopAccelG = &topAccel
+		if distance := totalDistanceM(in.samples); distance > 0 {
+			s.TotalDistanceM = &distance
+		}
 	}
 
-	consistency := scoreConsistency(racingLaps)
-	handling := scoreHandling(samples)
-	performance := scorePerformance(samples)
-	overall := 0.40*performance + 0.35*consistency + 0.25*handling
+	applyScores(s, in, clean, p)
 
-	s.ScoreConsistency = &consistency
-	s.ScoreHandling = &handling
-	s.ScorePerformance = &performance
-	s.ScoreOverall = &overall
+	if len(s.ScoreReasons) == 0 {
+		s.ScoreReasons = nil
+	}
 
 	now := time.Now()
 	s.ComputedAt = &now
 	return s
+}
+
+// applyScores computes every sub-score, the confidence behind them, and the
+// overall they combine into.
+//
+// A session with no laps at all — a free drive — is not a failed circuit
+// session. Pace, Consistency and Improvement are undefined for it and are
+// reported as such with model.ReasonNoLaps, which is what lets the app render a
+// free-drive card rather than a scorecard with three blanks in it. Control is
+// the one score it can earn, and is the reason its summary is worth computing.
+func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p scoring.Params) {
+	lapReason := ""
+	if len(in.laps) == 0 {
+		lapReason = model.ReasonNoLaps
+	}
+
+	durations := make([]int, 0, len(clean))
+	lapTimes := make([]scoring.LapTime, 0, len(clean))
+	for _, l := range clean {
+		durations = append(durations, *l.DurationMS)
+		lapTimes = append(lapTimes, scoring.LapTime{LapNumber: l.LapNumber, DurationMS: *l.DurationMS})
+	}
+
+	bestCleanMS := 0
+	if s.BestLapMS != nil {
+		bestCleanMS = *s.BestLapMS
+	}
+
+	pace, paceReason := scoring.Pace(bestCleanMS, in.reference, p)
+	consistency, consistencyReason := scoring.Consistency(durations, p)
+	control, controlReason, _ := scoring.Control(in.samples, p)
+	improvement, improvementReason := scoring.Improvement(lapTimes, p)
+
+	// The last deprecated v1.5 field, still written for one release so the app
+	// can migrate to Control without a flag day. Its counterpart Performance is
+	// gone: it never had an honest reference and had been a literal null since
+	// Phase 0, so it was dropped ahead of this one rather than kept in step.
+	handling, handlingReason := scoring.Handling(in.samples, p)
+
+	s.ScorePace = pace
+	s.ScoreConsistency = consistency
+	s.ScoreControl = control
+	s.ScoreImprovement = improvement
+	s.ScoreHandling = handling
+
+	if in.reference != nil {
+		s.PaceReferenceMS = &in.reference.DurationMS
+		s.PaceReferenceSource = &in.reference.Source
+	}
+
+	recordReason(s, "score_pace", pace, overrideLapReason(paceReason, lapReason))
+	recordReason(s, "score_consistency", consistency, overrideLapReason(consistencyReason, lapReason))
+	recordReason(s, "score_control", control, controlReason)
+	recordReason(s, "score_improvement", improvement, overrideLapReason(improvementReason, lapReason))
+	recordReason(s, "score_handling", handling, handlingReason)
+
+	confidence := scoring.Confidence(scoring.ConfidenceInputs{
+		CleanLaps:       len(clean),
+		GPSAccuracyP75M: gpsAccuracyP75M(in.samples),
+		SampleRateHz:    sampleRateHz(in.samples),
+	}, p)
+	s.ScoreConfidence = &confidence
+
+	overall, overallReason := scoring.Overall([]scoring.Weighted{
+		{Score: pace, Weight: p.WeightPace},
+		{Score: consistency, Weight: p.WeightConsistency},
+		{Score: control, Weight: p.WeightControl},
+		{Score: improvement, Weight: p.WeightImprovement},
+	}, confidence, p)
+	s.ScoreOverall = overall
+	recordReason(s, "score_overall", overall, overallReason)
+}
+
+// overrideLapReason replaces "too few laps" with "no laps" for a session that
+// recorded none. Both are true, but only the second tells the app it is looking
+// at a free drive rather than at a circuit session that went wrong.
+func overrideLapReason(reason, lapReason string) string {
+	if lapReason != "" && reason == model.ReasonInsufficientLaps {
+		return lapReason
+	}
+	return reason
+}
+
+// recordReason notes why a sub-score is null. A computed score records nothing.
+func recordReason(s *model.SessionSummary, field string, score *float64, reason string) {
+	if score == nil && reason != "" {
+		s.ScoreReasons[field] = reason
+	}
+}
+
+// cleanLaps returns the laps that represent actual driving.
+//
+// This is the classifier's verdict rather than an inline rule. Laps that
+// predate the classifier, or that a persistence failure left unclassified, fall
+// back to the original crude test so an old session still produces a summary
+// rather than an empty one.
+func cleanLaps(laps []model.Lap) []model.Lap {
+	var out []model.Lap
+	for _, l := range laps {
+		switch l.Quality {
+		case model.LapQualityClean:
+			out = append(out, l)
+		case model.LapQualityUnclassified, "":
+			if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil && *l.DurationMS > 0 {
+				out = append(out, l)
+			}
+		}
+	}
+	return out
 }
 
 func lapStats(laps []model.Lap) (best, avg, total, count int) {
@@ -177,62 +601,53 @@ func sampleExtremes(samples []model.TelemetrySample) (topSpeed, topAccelG float6
 	return
 }
 
-// scoreConsistency returns 0–10 based on CV of racing lap durations.
-// Returns 5.0 when fewer than 2 laps. CV=0% → 10, CV≥10% → 0.
-func scoreConsistency(laps []model.Lap) float64 {
-	if len(laps) < 2 {
-		return 5.0
+// totalDistanceM is ground covered, summed over consecutive GPS fixes.
+//
+// Deliberately not the distance-mapped arc length: that is measured along the
+// config's racing line and exists only where a config has one, while this is
+// the headline number for a free drive, which by definition has no line to
+// measure against.
+//
+// Pairs separated by more than maxDistanceGapS are skipped. Over a longer gap
+// the straight line between two fixes is not the path the car took, and
+// counting it would credit the drive back from the paddock as track distance.
+func totalDistanceM(samples []model.TelemetrySample) float64 {
+	total := 0.0
+	for i := 1; i < len(samples); i++ {
+		prev, cur := samples[i-1], samples[i]
+		dt := cur.ElapsedS - prev.ElapsedS
+		if dt <= 0 || dt > maxDistanceGapS {
+			continue
+		}
+		total += HaversineM(
+			model.GeoPoint{Lat: prev.Lat, Lng: prev.Lng},
+			model.GeoPoint{Lat: cur.Lat, Lng: cur.Lng},
+		)
 	}
-	sum := 0.0
-	for _, l := range laps {
-		sum += float64(*l.DurationMS)
-	}
-	mean := sum / float64(len(laps))
-	variance := 0.0
-	for _, l := range laps {
-		d := float64(*l.DurationMS) - mean
-		variance += d * d
-	}
-	stddev := math.Sqrt(variance / float64(len(laps)))
-	cv := stddev / mean
-	return math.Max(0, math.Min(10, 10*(1-cv/0.10)))
+	return total
 }
 
-// scoreHandling returns 0–10 based on smoothness of lateral acceleration.
-// Mean |Δaccel_y| between consecutive samples: 0→10, ≥0.30G→0.
-// Returns 5.0 when fewer than 2 samples.
-func scoreHandling(samples []model.TelemetrySample) float64 {
-	var racing []model.TelemetrySample
-	for _, s := range samples {
-		if s.LapNumber != nil && *s.LapNumber > 0 {
-			racing = append(racing, s)
-		}
+// gpsAccuracyP75M is the session's 75th-percentile reported accuracy. p75
+// rather than the mean so a handful of bad fixes under a bridge do not condemn
+// an otherwise well-located session.
+func gpsAccuracyP75M(samples []model.TelemetrySample) float64 {
+	if len(samples) == 0 {
+		return math.MaxFloat64
 	}
-	if len(racing) < 2 {
-		return 5.0
-	}
-	sum := 0.0
-	for i := 1; i < len(racing); i++ {
-		sum += math.Abs(racing[i].AccelY - racing[i-1].AccelY)
-	}
-	mean := sum / float64(len(racing)-1)
-	return math.Max(0, math.Min(10, 10*(1-mean/0.30)))
+	return percentile(accuracies(samples), 0.75)
 }
 
-// scorePerformance returns 0–10 based on avg speed on racing-lap samples
-// relative to 85 mph reference. Returns 5.0 when no racing-lap samples.
-func scorePerformance(samples []model.TelemetrySample) float64 {
-	var speedSum float64
-	var count int
-	for _, s := range samples {
-		if s.LapNumber != nil && *s.LapNumber > 0 {
-			speedSum += s.SpeedMPH
-			count++
-		}
+// sampleRateHz is the effective rate — samples divided by elapsed session time
+// — rather than whatever rate the device claims. A device that promises 20 Hz
+// and drops half its samples is a 10 Hz device for every purpose that matters
+// here.
+func sampleRateHz(samples []model.TelemetrySample) float64 {
+	if len(samples) < 2 {
+		return 0
 	}
-	if count == 0 {
-		return 5.0
+	elapsed := samples[len(samples)-1].ElapsedS - samples[0].ElapsedS
+	if elapsed <= 0 {
+		return 0
 	}
-	avg := speedSum / float64(count)
-	return math.Max(0, math.Min(10, 10*avg/85.0))
+	return float64(len(samples)) / elapsed
 }

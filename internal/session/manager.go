@@ -30,7 +30,7 @@ type redisClient interface {
 
 // sessionRepository is the subset of TelemetryRepository needed by SessionManager.
 type sessionRepository interface {
-	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
 	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
@@ -193,8 +193,12 @@ func (m *sessionManager) GetOrCreateSession(ctx context.Context, userID string, 
 		return nil, fmt.Errorf("find track config: %w", err)
 	}
 
+	// Waking on a known track's bounds is only ever a circuit lap-timing
+	// session — hill climb, drag and free drive are all driver-selected up
+	// front through the REST backfill path, which this auto-detected live
+	// path has no way to ask about.
 	sess, err = m.repo.CreateSession(ctx, userUUID, &trackCfg.ID, m.defaultVehicle(ctx, userUUID),
-		model.SessionStatusStaging, sample.RecordedAt)
+		model.SessionTypeCircuit, model.SessionStatusStaging, sample.RecordedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create staging session: %w", err)
 	}

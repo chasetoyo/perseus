@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,9 +22,10 @@ func backfillPayload(t *testing.T, samples int) []byte {
 	t.Helper()
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-time.Duration(samples) * time.Second),
-		EndedAt:   now,
-		Samples:   make([]model.IngestSampleInput, samples),
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-time.Duration(samples) * time.Second),
+		EndedAt:     now,
+		Samples:     make([]model.IngestSampleInput, samples),
 	}
 	for i := range inp.Samples {
 		inp.Samples[i] = model.IngestSampleInput{
@@ -161,8 +163,9 @@ func TestListSamples_LapFilter_ReturnsOnlyMatchingLap(t *testing.T) {
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-20 * time.Second),
-		EndedAt:   now,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-20 * time.Second),
+		EndedAt:     now,
 		Samples: []model.IngestSampleInput{
 			{ElapsedS: 0.1, LapNumber: 0, RecordedAt: now.Add(-20 * time.Second)},
 			{ElapsedS: 0.2, LapNumber: 1, RecordedAt: now.Add(-15 * time.Second)},
@@ -209,8 +212,9 @@ func TestListLaps_Returns200InOrder(t *testing.T) {
 
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Second),
-		EndedAt:   now,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Second),
+		EndedAt:     now,
 		Samples: []model.IngestSampleInput{
 			{ElapsedS: 0.1, LapNumber: 0, RecordedAt: now.Add(-30 * time.Second)},
 			{ElapsedS: 1.0, LapNumber: 1, RecordedAt: now.Add(-20 * time.Second)},
@@ -305,20 +309,35 @@ func TestGetSummary_AfterCompute_Returns200(t *testing.T) {
 	adminUser := createAdminFirebaseUser(t, env)
 	fbUser := createFirebaseAndDBUser(t, env, adminUser)
 
+	// Four laps of 90 seconds at 5 Hz. Both the rate and the lap count are
+	// load-bearing since scoring v2: confidence is a geometric mean over clean
+	// lap count, GPS accuracy and effective sample rate, and score_overall is
+	// withheld entirely below the floor. A fixture sampled once every thirty
+	// seconds is a session no score should be reported for, so asserting that
+	// one produces an overall would be asserting the wrong thing.
+	const (
+		laps       = 4
+		lapSeconds = 90
+		hz         = 5
+	)
 	now := time.Now()
 	inp := model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   make([]model.IngestSampleInput, 20),
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-laps * lapSeconds * time.Second),
+		EndedAt:     now,
+		Samples:     make([]model.IngestSampleInput, 0, laps*lapSeconds*hz),
 	}
-	for i := range inp.Samples {
-		lapNum := (i / 5) + 1
-		inp.Samples[i] = model.IngestSampleInput{
-			ElapsedS:   float64(i) * 30.0,
-			LapNumber:  lapNum,
-			SpeedMPH:   float64(50 + i),
-			RecordedAt: now.Add(-time.Duration(20-i) * time.Second * 30),
-		}
+	for i := 0; i < cap(inp.Samples); i++ {
+		elapsed := float64(i) / hz
+		inp.Samples = append(inp.Samples, model.IngestSampleInput{
+			ElapsedS:  elapsed,
+			LapNumber: i/(lapSeconds*hz) + 1,
+			// A speed that varies within the lap, so the session has corners
+			// and straights rather than reading as a constant-speed cruise.
+			SpeedMPH:   80 + 20*math.Sin(float64(i)/40.0),
+			AccuracyM:  4.0,
+			RecordedAt: inp.StartedAt.Add(time.Duration(elapsed * float64(time.Second))),
+		})
 	}
 	body, _ := json.Marshal(inp)
 

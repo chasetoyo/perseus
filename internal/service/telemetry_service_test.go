@@ -25,6 +25,7 @@ type fakeTelemetryRepo struct {
 	upsertedSummary *model.SessionSummary // captured by UpsertSummary
 	summaries       map[uuid.UUID]*model.SessionSummary
 	chunks          map[string]bool // key: sessionID + ":" + chunkIndex
+	classifiedLaps  []model.Lap     // captured by UpdateLapQualities
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -40,8 +41,8 @@ func lapKey(sessionID uuid.UUID, lapNumber int) string {
 	return sessionID.String() + ":" + fmt.Sprintf("%d", lapNumber)
 }
 
-func (f *fakeTelemetryRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
-	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, Status: status, StartedAt: startedAt}
+func (f *fakeTelemetryRepo) CreateSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
+	s := &model.Session{ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID, SessionType: sessionType, Status: status, StartedAt: startedAt}
 	f.sessions[s.ID] = s
 	return s, nil
 }
@@ -88,12 +89,13 @@ func (f *fakeTelemetryRepo) FindSessionByUploadID(_ context.Context, userID uuid
 	}
 	return nil, model.ErrNotFound
 }
-func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, startedAt time.Time, uploadID *string) (*model.Session, error) {
+func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
 	s := &model.Session{
 		ID:            uuid.New(),
 		UserID:        userID,
 		TrackConfigID: trackConfigID,
 		VehicleID:     vehicleID,
+		SessionType:   sessionType,
 		Status:        model.SessionStatusHistorical,
 		StartedAt:     startedAt,
 		UploadID:      uploadID,
@@ -183,6 +185,25 @@ func (f *fakeTelemetryRepo) ListLapsBySessionID(_ context.Context, sessionID uui
 	}
 	return out, nil
 }
+
+func (f *fakeTelemetryRepo) GetLapByID(_ context.Context, lapID uuid.UUID) (*model.Lap, error) {
+	for _, l := range f.laps {
+		if l.ID == lapID {
+			return l, nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
+
+func (f *fakeTelemetryRepo) GetSamplesForLap(_ context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error) {
+	var out []model.TelemetrySample
+	for _, s := range f.samples {
+		if s.LapID != nil && *s.LapID == lapID {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
 func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model.TelemetrySample) error {
 	f.samples = append(f.samples, samples...)
 	return nil
@@ -203,6 +224,23 @@ func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSum
 }
 func (f *fakeTelemetryRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
 	return f.samples, nil
+}
+
+// Phase 1 analysis writes. This fake records them so a test can assert on
+// them, but none of the telemetry-service tests exercise the pipeline —
+// summary_computer_test.go owns that.
+func (f *fakeTelemetryRepo) UpdateLapQualities(_ context.Context, laps []model.Lap) error {
+	f.classifiedLaps = laps
+	return nil
+}
+func (f *fakeTelemetryRepo) UpdateSampleDistances(_ context.Context, _ []model.TelemetrySample) error {
+	return nil
+}
+func (f *fakeTelemetryRepo) UpdateSessionFrameAlignment(_ context.Context, _ uuid.UUID, _, _ *float64) error {
+	return nil
+}
+func (f *fakeTelemetryRepo) GetConfigGeometryForSession(_ context.Context, _ uuid.UUID) (*model.ConfigGeometry, error) {
+	return nil, nil
 }
 
 // Confirm fakeTelemetryRepo satisfies the interface at compile time.
@@ -230,7 +268,7 @@ func sampleInput(lapNumber int) model.IngestSampleInput {
 func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	sessionID := uuid.New()
 
 	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{sampleInput(1)})
@@ -243,7 +281,7 @@ func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
 func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	sessionID := uuid.New()
 
 	inputs := []model.IngestSampleInput{sampleInput(1), sampleInput(1), sampleInput(1)}
@@ -257,7 +295,7 @@ func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
 func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	sessionID := uuid.New()
 
 	inputs := []model.IngestSampleInput{sampleInput(0), sampleInput(1), sampleInput(2)}
@@ -272,14 +310,15 @@ func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
 func TestBackfill_CreatesHistoricalSessionWhenNoOverlap(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, model.SessionStatusHistorical, sess.Status)
@@ -294,13 +333,14 @@ func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
 	repo.sessions[existing.ID] = existing
 	repo.overlapSess = existing
 
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-30 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1), sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-30 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1), sampleInput(1)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, existing.ID, sess.ID, "should return existing session, not create new")
@@ -309,13 +349,14 @@ func TestBackfill_AppendsSamplesToExistingOverlappingSession(t *testing.T) {
 
 func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
-		StartedAt: now,
-		EndedAt:   now.Add(-1 * time.Minute),
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now,
+		EndedAt:     now.Add(-1 * time.Minute),
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, model.ErrBadRequest))
@@ -323,13 +364,14 @@ func TestBackfill_RejectsEndedAtBeforeStartedAt(t *testing.T) {
 
 func TestBackfill_RejectsEmptySamples(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 	now := time.Now()
 
 	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
-		StartedAt: now.Add(-5 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-5 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{},
 	})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, model.ErrBadRequest))
@@ -338,7 +380,7 @@ func TestBackfill_RejectsEmptySamples(t *testing.T) {
 func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	now := time.Now()
 
@@ -351,9 +393,10 @@ func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	}
 
 	_, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   samples,
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     samples,
 	})
 	require.NoError(t, err)
 
@@ -376,14 +419,15 @@ func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
 	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(repo, computer, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
 	userID := uuid.New()
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 
@@ -397,14 +441,15 @@ func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 func TestBackfill_NoSummaryComputedWhenComputerNil(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	now := time.Now()
 
 	sess, err := svc.Backfill(context.Background(), userID, model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	})
 	require.NoError(t, err)
 
@@ -417,7 +462,7 @@ func TestBackfill_NoSummaryComputedWhenComputerNil(t *testing.T) {
 func TestListSamples_ClampsLimitTo1000(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 
 	_, err := svc.ListSamples(context.Background(), uuid.New(), model.TelemetryQueryParams{Limit: 9999})
 	require.NoError(t, err)
@@ -431,7 +476,7 @@ func TestGetSessionByID_OwnerMatch_ReturnsSession(t *testing.T) {
 	repo := newFakeRepo()
 	sess := newSession(userID)
 	repo.sessions[sess.ID] = sess
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 
 	got, err := svc.GetSessionByID(context.Background(), sess.ID, userID)
 	require.NoError(t, err)
@@ -444,7 +489,7 @@ func TestGetSessionByID_WrongUser_ReturnsNotFound(t *testing.T) {
 	repo := newFakeRepo()
 	sess := newSession(userID)
 	repo.sessions[sess.ID] = sess
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 
 	_, err := svc.GetSessionByID(context.Background(), sess.ID, uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
@@ -452,7 +497,7 @@ func TestGetSessionByID_WrongUser_ReturnsNotFound(t *testing.T) {
 
 func TestGetSessionByID_MissingSession_ReturnsNotFound(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 
 	_, err := svc.GetSessionByID(context.Background(), uuid.New(), uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
@@ -466,7 +511,7 @@ func TestDeleteSession_OwnerMatch_DeletesSuccessfully(t *testing.T) {
 	repo := newFakeRepo()
 	sess := newSession(userID)
 	repo.sessions[sess.ID] = sess
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 
 	err := svc.DeleteSession(context.Background(), sess.ID, userID)
 	require.NoError(t, err)
@@ -481,7 +526,7 @@ func TestDeleteSession_WrongUser_ReturnsNotFound(t *testing.T) {
 	repo := newFakeRepo()
 	sess := newSession(userID)
 	repo.sessions[sess.ID] = sess
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 
 	err := svc.DeleteSession(context.Background(), sess.ID, uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
@@ -493,7 +538,7 @@ func TestDeleteSession_WrongUser_ReturnsNotFound(t *testing.T) {
 
 func TestDeleteSession_MissingSession_ReturnsNotFound(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 
 	err := svc.DeleteSession(context.Background(), uuid.New(), uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
@@ -503,7 +548,7 @@ func TestDeleteSession_MissingSession_ReturnsNotFound(t *testing.T) {
 
 func TestGetSummary_NotFound_ReturnsErrNotFound(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 
 	_, err := svc.GetSummary(context.Background(), uuid.New())
 	assert.True(t, errors.Is(err, model.ErrNotFound))
@@ -513,7 +558,7 @@ func TestGetSummary_NotFound_ReturnsErrNotFound(t *testing.T) {
 
 func TestComputeSummary_NilComputer_ReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
-	svc := service.NewTelemetryService(newFakeRepo(), nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
 
 	_, err := svc.ComputeSummary(context.Background(), uuid.New())
 	require.Error(t, err)
@@ -542,7 +587,7 @@ func TestComputeSummary_WithComputer_ReturnsSummary(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
 	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(repo, computer, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
 	sessionID := uuid.New()
 
 	result, err := svc.ComputeSummary(context.Background(), sessionID)
@@ -566,7 +611,7 @@ func sampleAt(lapNumber int, recordedAt time.Time) model.IngestSampleInput {
 func TestIngestSamples_LapStartsAtEarliestSampleNotArrayOrder(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	sessionID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 
@@ -587,16 +632,17 @@ func TestIngestSamples_LapStartsAtEarliestSampleNotArrayOrder(t *testing.T) {
 func TestBackfill_SameUploadIDReturnsTheOriginalSession(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	now := time.Now()
 	uploadID := "recording-abc"
 
 	input := model.BackfillSessionInput{
-		UploadID:  &uploadID,
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		UploadID:    &uploadID,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	}
 
 	first, err := svc.Backfill(context.Background(), userID, input)
@@ -614,14 +660,15 @@ func TestBackfill_SameUploadIDReturnsTheOriginalSession(t *testing.T) {
 func TestBackfill_WithoutUploadIDKeepsOverlapBehaviour(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	now := time.Now()
 
 	input := model.BackfillSessionInput{
-		StartedAt: now.Add(-10 * time.Minute),
-		EndedAt:   now,
-		Samples:   []model.IngestSampleInput{sampleInput(1)},
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples:     []model.IngestSampleInput{sampleInput(1)},
 	}
 
 	first, err := svc.Backfill(context.Background(), userID, input)
@@ -639,19 +686,20 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
 	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(repo, computer, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
 	userID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 	uploadID := "recording-chunked"
 
 	chunk := func(index int, final bool, samples ...model.IngestSampleInput) model.BackfillSessionInput {
 		return model.BackfillSessionInput{
-			UploadID:   &uploadID,
-			ChunkIndex: &index,
-			Final:      &final,
-			StartedAt:  base,
-			EndedAt:    base.Add(2 * time.Minute),
-			Samples:    samples,
+			SessionType: model.SessionTypeCircuit,
+			UploadID:    &uploadID,
+			ChunkIndex:  &index,
+			Final:       &final,
+			StartedAt:   base,
+			EndedAt:     base.Add(2 * time.Minute),
+			Samples:     samples,
 		}
 	}
 
@@ -688,19 +736,20 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	svc := service.NewTelemetryService(repo, nil, nil, nil)
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	userID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 	uploadID := "recording-replay"
 	index, notFinal := 0, false
 
 	input := model.BackfillSessionInput{
-		UploadID:   &uploadID,
-		ChunkIndex: &index,
-		Final:      &notFinal,
-		StartedAt:  base,
-		EndedAt:    base.Add(time.Minute),
-		Samples:    []model.IngestSampleInput{sampleAt(1, base), sampleAt(1, base.Add(time.Second))},
+		SessionType: model.SessionTypeCircuit,
+		UploadID:    &uploadID,
+		ChunkIndex:  &index,
+		Final:       &notFinal,
+		StartedAt:   base,
+		EndedAt:     base.Add(time.Minute),
+		Samples:     []model.IngestSampleInput{sampleAt(1, base), sampleAt(1, base.Add(time.Second))},
 	}
 
 	_, err := svc.Backfill(context.Background(), userID, input)
