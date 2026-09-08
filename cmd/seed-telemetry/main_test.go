@@ -24,7 +24,7 @@ func TestSeededLapsDeriveBackToTheirOwnShape(t *testing.T) {
 	}
 
 	rng := rand.New(rand.NewSource(1)) //nolint:gosec // deterministic on purpose
-	samples := buildSession(shape, time.Now().Add(-time.Hour), 8, true, rng)
+	samples, _ := buildSession(shape, time.Now().Add(-time.Hour), 8, lapPlan{}, true, rng)
 
 	byLap := map[int][]model.GeoPoint{}
 	order := []int{}
@@ -62,6 +62,59 @@ func TestSeededLapsDeriveBackToTheirOwnShape(t *testing.T) {
 	}
 }
 
+// The lap-time flags only mean anything if the laps that come out land where
+// they were asked to, so assert on the generated times rather than on the pace
+// arithmetic behind them.
+func TestRequestedLapTimingIsHonoured(t *testing.T) {
+	shape := &trackShape{
+		label:   "test",
+		points:  oval(model.GeoPoint{Lat: 39.235, Lng: -77.972}, 400, 80),
+		lengthM: 2*400 + 2*math.Pi*80,
+	}
+
+	plan := lapPlan{
+		target: 40 * time.Second,
+		spread: 900 * time.Millisecond,
+		min:    39 * time.Second,
+		max:    42 * time.Second,
+	}
+	rng := rand.New(rand.NewSource(3)) //nolint:gosec
+	_, laps := buildSession(shape, time.Now().Add(-time.Hour), 12, plan, false, rng)
+
+	if len(laps) != 12 {
+		t.Fatalf("got %d racing lap times, want 12", len(laps))
+	}
+
+	total := time.Duration(0)
+	for i, lap := range laps {
+		// The generator steps in tenths of a second, so a lap can overshoot its
+		// bound by at most one step.
+		if lap < plan.min-100*time.Millisecond || lap > plan.max+100*time.Millisecond {
+			t.Errorf("lap %d took %s, outside the requested %s–%s", i+1, lap, plan.min, plan.max)
+		}
+		total += lap
+	}
+
+	// Twelve draws around a 40s mean should average close to it; a full second
+	// out would mean the calibration, not the scatter, is off.
+	average := total / time.Duration(len(laps))
+	if delta := average - plan.target; delta < -time.Second || delta > time.Second {
+		t.Errorf("laps averaged %s, want about %s", average, plan.target)
+	}
+
+	// Scatter, not twelve identical laps.
+	same := true
+	for _, lap := range laps[1:] {
+		if lap != laps[0] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Error("every lap took exactly the same time; --lap-variance did nothing")
+	}
+}
+
 func TestSeededSessionLooksLikeARealOne(t *testing.T) {
 	shape := &trackShape{
 		label:   "test",
@@ -69,7 +122,7 @@ func TestSeededSessionLooksLikeARealOne(t *testing.T) {
 		lengthM: 2*400 + 2*math.Pi*80,
 	}
 	rng := rand.New(rand.NewSource(2)) //nolint:gosec
-	samples := buildSession(shape, time.Now().Add(-time.Hour), 5, true, rng)
+	samples, _ := buildSession(shape, time.Now().Add(-time.Hour), 5, lapPlan{}, true, rng)
 
 	lapStart := map[int]float64{}
 	lapEnd := map[int]float64{}
