@@ -897,3 +897,47 @@ func TestRescorePace_KeepsAFreeDriveAFreeDrive(t *testing.T) {
 	service.RescorePace(s, nil, p)
 	assert.Equal(t, model.ReasonNoLaps, s.ScoreReasons["score_pace"])
 }
+
+// The payoff of letting the client report an unclosed lap.
+//
+// A partial lap is *shorter* than a real one, so nothing in the classifier
+// catches it: the traffic fence is an upper bound, and the segment rules only
+// demote laps that were slow. Closed, it would win the best-lap comparison
+// outright and go on to write a personal best and set the Pace benchmark for
+// every later session at the track. Left open, it is an in-lap and never
+// reaches the comparison at all.
+func TestCompute_UnclosedFinalLapCannotBecomeTheBestLap(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+
+	d1, d2, d3 := 90_000, 92_000, 88_000
+	repo.laps = []model.Lap{
+		closedLap(sessionID, 1, d1),
+		closedLap(sessionID, 2, d2),
+		closedLap(sessionID, 3, d3),
+		openLap(sessionID, 4), // peeled off into the pits, half a lap in
+	}
+	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 1, d1, 0, 110.0)...)
+	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 2, d2, 90, 105.0)...)
+	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 3, d3, 182, 108.0)...)
+	repo.samples = append(repo.samples, flyingLapSamples(sessionID, 4, 40_000, 270, 95.0)...)
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s)
+	require.NotNil(t, s.BestLapMS)
+	assert.Equal(t, d3, *s.BestLapMS, "the quickest complete lap is the best lap")
+	require.NotNil(t, s.LapCount)
+	assert.Equal(t, 3, *s.LapCount, "the in-lap is not a timed effort")
+
+	for _, l := range repo.classifiedLaps {
+		if l.LapNumber == 4 {
+			assert.Equal(t, model.LapQualityIn, l.Quality)
+			return
+		}
+	}
+	t.Fatal("lap 4 was never classified")
+}

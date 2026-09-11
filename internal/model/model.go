@@ -916,6 +916,45 @@ type IngestSampleInput struct {
 	RecordedAt time.Time          `json:"recorded_at" binding:"required"`
 }
 
+// BackfillLapInput is one lap's timing as the device measured it.
+//
+// The recorder detects finish-line crossings on-device, from raw GPS, at a
+// resolution the uploaded samples cannot reproduce. Lap bounds derived from
+// sample timestamps are truncated at both ends by the sample interval — up to
+// 100ms per lap at 10Hz, always in the same direction — so the API would
+// otherwise disagree with the lap time the driver watched at the track.
+//
+// EndedAt nil is the lap that never crossed the line: the drive back to the
+// pits. Nothing else can express it. A lap closed from its own samples always
+// looks complete, and a partial lap is *shorter* than a real one, so it clears
+// every outlier check and becomes the session's best lap.
+type BackfillLapInput struct {
+	LapNumber int       `json:"lap_number"`
+	StartedAt time.Time `json:"started_at" binding:"required"`
+
+	// EndedAt and DurationMS are absent together for an unclosed lap.
+	// DurationMS is the authority on how long the lap took: measured on-device
+	// as an interval, it survives a device clock the absolute timestamps do
+	// not.
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	DurationMS *int       `json:"duration_ms,omitempty"`
+}
+
+// Timing returns the lap's end and duration as they should be stored. Both are
+// nil for a lap that never crossed the line. A duration the device did not send
+// is derived from the timestamps, which is right for a recorder that reports
+// bounds but not the interval between them.
+func (b BackfillLapInput) Timing() (endedAt *time.Time, durationMS *int) {
+	if b.EndedAt == nil {
+		return nil, nil
+	}
+	if b.DurationMS != nil {
+		return b.EndedAt, b.DurationMS
+	}
+	ms := int(b.EndedAt.Sub(b.StartedAt).Milliseconds())
+	return b.EndedAt, &ms
+}
+
 // BackfillSessionInput is the REST payload for uploading a completed offline session.
 //
 // The upload may arrive as one request or several. All three of the fields
@@ -957,6 +996,18 @@ type BackfillSessionInput struct {
 	// duration instead of freezing at the first chunk's edge. Defaults to true,
 	// which is what makes a single-request upload complete on arrival.
 	Final *bool `json:"final,omitempty"`
+
+	// Laps is the device's own lap timing, and it is what the laps table is
+	// built from when present. Send it on the final chunk: it is read only
+	// once the upload completes, and a chunk that carries it without being
+	// final has no effect.
+	//
+	// Omit it entirely and lap bounds are derived from sample timestamps
+	// instead, which is what an older client gets. That fallback cannot see an
+	// unclosed lap and is short by up to one sample interval per lap, so it is
+	// a compatibility path rather than an equivalent one. A lap number here
+	// that no sample carries is simply ignored.
+	Laps []BackfillLapInput `json:"laps,omitempty"`
 
 	// At most 50,000 samples per request (about 17.5 MB). A longer recording is
 	// uploaded as several chunks; see ChunkIndex.

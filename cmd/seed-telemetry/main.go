@@ -63,6 +63,11 @@ const (
 	// outLapPace is how much slower than a racing lap the out-lap is driven.
 	outLapPace = 1.45
 
+	// inLapFraction is how far round the driver gets before peeling off into
+	// the pits. Far enough to record a real stretch of driving, nowhere near
+	// far enough to be mistaken for a complete lap.
+	inLapFraction = 0.45
+
 	// defaultSpreadFraction is the lap-to-lap scatter used when --lap-variance
 	// says nothing: one standard deviation at 2% of the lap time, which is
 	// about what one driver's consistency looks like over a session.
@@ -101,6 +106,7 @@ func main() {
 		laps     = flag.Int("laps", 6, "racing laps per session, plus an out-lap")
 		sessType = flag.String("session-type", string(model.SessionTypeCircuit), "session type: circuit, hill_climb, free_drive or drag")
 		withOBD  = flag.Bool("obd", true, "include engine channels on the samples")
+		inLap    = flag.Bool("in-lap", false, "end each session with an unfinished lap back to the pits")
 		seed     = flag.Int64("seed", 0, "random seed; 0 picks one from the clock")
 		dryRun   = flag.Bool("dry-run", false, "build everything and print, but upload nothing")
 
@@ -183,17 +189,20 @@ func main() {
 		// A different circuit per session, so a seeded account looks like a
 		// season rather than one car going round one track forever.
 		shape := shapes[rng.Intn(len(shapes))]
-		payload, lapTimes := buildSession(shape, start, *laps, plan, *withOBD, rng)
+		payload, lapTimings, lapTimes := buildSession(shape, start, *laps, plan, *withOBD, *inLap, rng)
 
 		fmt.Printf("session %d  %s  %s (%d reference points, %.0fm)  %d samples across %d laps\n",
 			s+1, start.Format("01-02-2006 15:04"), shape.label, len(shape.points), shape.lengthM,
-			len(payload), *laps+1)
+			len(payload), len(lapTimings))
 		fmt.Printf("           %s\n", summariseLaps(lapTimes))
+		if *inLap {
+			fmt.Printf("           lap %d is an in-lap: started, never closed\n", *laps+1)
+		}
 
 		if *dryRun {
 			continue
 		}
-		if err := upload(ctx, client, *apiURL, token, shape.configID, sessionType, start, payload); err != nil {
+		if err := upload(ctx, client, *apiURL, token, shape.configID, sessionType, start, payload, lapTimings); err != nil {
 			fmt.Fprintf(os.Stderr, "  upload failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -554,8 +563,9 @@ func buildSession(
 	laps int,
 	plan lapPlan,
 	withOBD bool,
+	inLap bool,
 	rng *rand.Rand,
-) ([]model.IngestSampleInput, []time.Duration) {
+) ([]model.IngestSampleInput, []model.BackfillLapInput, []time.Duration) {
 	// A dense, evenly spaced version of the shape so a position can be looked
 	// up at any distance around the lap.
 	path := resample(shape.points, 2000)
@@ -567,8 +577,16 @@ func buildSession(
 	natural := naturalLapSeconds(path, total)
 	timing := plan.resolve(natural)
 
-	out := make([]model.IngestSampleInput, 0, (laps+1)*1200)
+	out := make([]model.IngestSampleInput, 0, (laps+2)*1200)
 	lapTimes := make([]time.Duration, 0, laps)
+	timings := make([]model.BackfillLapInput, 0, laps+2)
+
+	// at converts a session-elapsed offset into the wall-clock stamp the samples
+	// at that offset carry, so reported lap bounds and sample timestamps cannot
+	// drift apart.
+	at := func(elapsed float64) time.Time {
+		return start.Add(time.Duration(elapsed * float64(time.Second)))
+	}
 
 	elapsed := 0.0
 	// Lap zero is the out-lap: the same path driven slowly. The server treats
@@ -583,12 +601,38 @@ func buildSession(
 		}
 
 		began := elapsed
-		out = append(out, buildLap(path, total, lap, pace, start, &elapsed, withOBD, rng)...)
+		out = append(out, buildLap(path, total, total, lap, pace, start, &elapsed, withOBD, rng)...)
+
+		// The exact interval driven, not the span of the samples that recorded
+		// it — which is the whole point of reporting laps separately. Deriving
+		// it from the samples would lose the last sample interval of every lap.
+		duration := time.Duration((elapsed - began) * float64(time.Second))
+		ended, durationMS := at(elapsed), int(duration.Milliseconds())
+		timings = append(timings, model.BackfillLapInput{
+			LapNumber:  lap,
+			StartedAt:  at(began),
+			EndedAt:    &ended,
+			DurationMS: &durationMS,
+		})
 		if lap > 0 {
-			lapTimes = append(lapTimes, time.Duration((elapsed-began)*float64(time.Second)))
+			lapTimes = append(lapTimes, duration)
 		}
 	}
-	return out, lapTimes
+
+	// The in-lap: the driver peels off part-way round and never crosses the
+	// line again, so it has a start and no end. Driven at out-lap pace, since
+	// nobody is pushing on the way back to the pits.
+	if inLap {
+		began := elapsed
+		pace := outLapPace * timing.mean / natural
+		out = append(out, buildLap(path, total, total*inLapFraction, laps+1, pace, start, &elapsed, withOBD, rng)...)
+		timings = append(timings, model.BackfillLapInput{
+			LapNumber: laps + 1,
+			StartedAt: at(began),
+		})
+	}
+
+	return out, timings, lapTimes
 }
 
 // naturalLapSeconds walks the circuit at full pace to find the lap time its
@@ -615,9 +659,14 @@ func naturalLapSeconds(path []model.GeoPoint, totalM float64) float64 {
 // straight — which is exactly the bias service.ResampleByDistance exists to
 // undo. Emitting one sample per path point instead would produce evenly spaced
 // data that makes the derivation job look correct without ever testing it.
+// driveM is how far around the circuit to go before stopping, which is totalM
+// for every lap but an in-lap. totalM still governs the curvature lookups, so a
+// partial lap is the first part of the real circuit rather than a shrunken
+// version of the whole thing.
 func buildLap(
 	path []model.GeoPoint,
 	totalM float64,
+	driveM float64,
 	lapNumber int,
 	pace float64,
 	start time.Time,
@@ -630,7 +679,7 @@ func buildLap(
 	samples := make([]model.IngestSampleInput, 0, 1200)
 	previousMPS := 0.0
 
-	for travelled := 0.0; travelled < totalM; {
+	for travelled := 0.0; travelled < driveM; {
 		here := pointAt(path, travelled)
 		// The stencil spans a few metres so curvature reflects the corner
 		// rather than the gap between two adjacent path points.
@@ -741,6 +790,7 @@ func upload(
 	sessionType model.SessionType,
 	start time.Time,
 	samples []model.IngestSampleInput,
+	laps []model.BackfillLapInput,
 ) error {
 	uploadID := uuid.NewString()
 	ended := start.Add(time.Duration(samples[len(samples)-1].ElapsedS * float64(time.Second)))
@@ -762,6 +812,12 @@ func upload(
 			ChunkIndex:    &index,
 			Final:         &final,
 			Samples:       samples[offset:end],
+		}
+		// Lap timing rides on the final chunk, which is the only one that
+		// reads it — and the only one guaranteed to be sent after every lap
+		// has been driven.
+		if final {
+			payload.Laps = laps
 		}
 
 		body, err := json.Marshal(payload)

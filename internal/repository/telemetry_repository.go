@@ -52,6 +52,7 @@ type TelemetryRepository interface {
 	GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error)
 	CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error
 	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
+	SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error
 	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error)
@@ -567,6 +568,29 @@ func (r *telemetryRepository) SetLapBounds(ctx context.Context, lapID uuid.UUID,
 	)
 	if err != nil {
 		return fmt.Errorf("set lap bounds: %w", err)
+	}
+	return nil
+}
+
+// SetLapTiming writes timing the device measured itself, rather than deriving
+// it from the samples. Unlike SetLapBounds it does not compute the duration —
+// the device's own interval is more accurate than the difference of two
+// timestamps it also sent — and it accepts a nil end for a lap that never
+// crossed the finish line.
+//
+// Both are written unconditionally, nils included, so that re-sending the final
+// chunk of an upload lands on the same row twice with the same result.
+func (r *telemetryRepository) SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps
+		SET started_at  = $1::timestamptz,
+		    ended_at    = $2::timestamptz,
+		    duration_ms = $3::integer
+		WHERE id = $4`,
+		startedAt, endedAt, durationMS, lapID,
+	)
+	if err != nil {
+		return fmt.Errorf("set lap timing: %w", err)
 	}
 	return nil
 }
