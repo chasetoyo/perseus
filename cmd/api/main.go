@@ -158,7 +158,7 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(middleware.Logger(logger))
-	router.Use(middleware.RateLimit(rateLimiter))
+	router.Use(middleware.RateLimitBehindProxy(rateLimiter, cfg.TrustedProxyHops))
 
 	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
