@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# One-time Google Cloud setup for Perseus: private network, Postgres, Redis,
-# Secret Manager, Artifact Registry, keyless GitHub deploys, and the Cloud Run
-# service. Safe to re-run: every step skips what already exists.
+# One-time Google Cloud setup for Perseus: private network, Postgres, Secret
+# Manager, Artifact Registry, keyless GitHub deploys, and the Cloud Run service
+# (the API plus a Redis sidecar). Safe to re-run: every step skips what already
+# exists, and a re-run keeps whatever API image is currently deployed.
 #
 #   PROJECT_ID=my-project FIREBASE_SA_FILE=./firebase-sa.json deploy/gcp/setup.sh
 #
@@ -12,11 +13,20 @@ set -euo pipefail
 : "${FIREBASE_SA_FILE:?Set FIREBASE_SA_FILE to the Firebase service-account JSON path}"
 REGION="${REGION:-us-west1}"
 GITHUB_REPO="${GITHUB_REPO:-chasetoyo/perseus}"
-DB_TIER="${DB_TIER:-db-custom-1-3840}"
-MIN_INSTANCES="${MIN_INSTANCES:-1}"
-# Each instance opens up to 25 DB connections (see cmd/api/main.go), so
-# MAX_INSTANCES x 25 must stay below the database's max_connections.
-MAX_INSTANCES="${MAX_INSTANCES:-3}"
+# Cheapest tier. Shared CPU, no SLA, and only 25 connections in total. Fine before
+# launch; upgrade with: gcloud sql instances patch perseus-db --tier=db-g1-small
+DB_TIER="${DB_TIER:-db-f1-micro}"
+# Pool size per API instance. A deploy briefly runs the old and new revision side
+# by side, so 2 x DB_MAX_CONNS must stay under the database's connection limit.
+DB_MAX_CONNS="${DB_MAX_CONNS:-8}"
+# 0 = scale to zero when idle (cheapest, first request after a quiet spell is slow).
+# 1 = always one warm instance (about $18 a month more).
+MIN_INSTANCES="${MIN_INSTANCES:-0}"
+# Redis runs inside each instance as a sidecar, so it is NOT shared between
+# instances. The service therefore stays at exactly one instance. Do not raise this
+# without first moving Redis to a shared server (docs/deploy-gcp.md, "Scaling up").
+MAX_INSTANCES=1
+REDIS_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/dockerhub/library/redis:7.4-alpine"
 
 [ -f "${FIREBASE_SA_FILE}" ] || { echo "No such file: ${FIREBASE_SA_FILE}" >&2; exit 1; }
 
@@ -39,7 +49,7 @@ put_secret() {
 
 step "Enabling APIs"
 gcloud services enable \
-  run.googleapis.com sqladmin.googleapis.com redis.googleapis.com \
+  run.googleapis.com sqladmin.googleapis.com \
   secretmanager.googleapis.com artifactregistry.googleapis.com \
   compute.googleapis.com servicenetworking.googleapis.com \
   iamcredentials.googleapis.com sts.googleapis.com \
@@ -85,19 +95,6 @@ if ! gcloud secrets describe perseus-database-url >/dev/null 2>&1; then
   unset DB_PASS
 fi
 
-step "Memorystore Redis (private, AUTH enabled) for rate limiting"
-gcloud redis instances describe perseus-redis --region="${REGION}" >/dev/null 2>&1 ||
-  gcloud redis instances create perseus-redis \
-    --region="${REGION}" --size=1 --tier=basic --redis-version=redis_7_2 \
-    --network=perseus-vpc --enable-auth
-if ! gcloud secrets describe perseus-redis-url >/dev/null 2>&1; then
-  REDIS_HOST="$(gcloud redis instances describe perseus-redis --region="${REGION}" --format='value(host)')"
-  REDIS_PORT="$(gcloud redis instances describe perseus-redis --region="${REGION}" --format='value(port)')"
-  REDIS_AUTH="$(gcloud redis instances get-auth-string perseus-redis --region="${REGION}" --format='value(authString)')"
-  printf 'redis://:%s@%s:%s' "${REDIS_AUTH}" "${REDIS_HOST}" "${REDIS_PORT}" | put_secret perseus-redis-url
-  unset REDIS_AUTH
-fi
-
 step "Firebase secrets"
 put_secret perseus-firebase-sa <"${FIREBASE_SA_FILE}"
 if ! gcloud secrets describe perseus-firebase-api-key >/dev/null 2>&1; then
@@ -115,7 +112,7 @@ gcloud iam service-accounts describe "${RUN_SA}" >/dev/null 2>&1 ||
 gcloud iam service-accounts describe "${DEPLOYER_SA}" >/dev/null 2>&1 ||
   gcloud iam service-accounts create perseus-deployer --display-name="Perseus GitHub deployer"
 # The runtime account gets read access to these four secrets and nothing else.
-for s in perseus-database-url perseus-redis-url perseus-firebase-sa perseus-firebase-api-key; do
+for s in perseus-database-url perseus-firebase-sa perseus-firebase-api-key; do
   gcloud secrets add-iam-policy-binding "${s}" \
     --member="serviceAccount:${RUN_SA}" --role=roles/secretmanager.secretAccessor >/dev/null
 done
@@ -125,6 +122,13 @@ gcloud artifacts repositories describe perseus --location="${REGION}" >/dev/null
   gcloud artifacts repositories create perseus \
     --repository-format=docker --location="${REGION}" --immutable-tags \
     --description="Perseus container images"
+# A cached copy of Docker Hub, so the Redis sidecar is pulled through our own
+# registry instead of anonymously from Docker Hub (which rate-limits shared IPs).
+gcloud artifacts repositories describe dockerhub --location="${REGION}" >/dev/null 2>&1 ||
+  gcloud artifacts repositories create dockerhub \
+    --repository-format=docker --location="${REGION}" \
+    --mode=remote-repository --remote-docker-repo=docker-hub \
+    --description="Docker Hub cache (Redis sidecar)"
 
 step "Keyless GitHub deploys (Workload Identity Federation)"
 gcloud iam workload-identity-pools describe github --location=global >/dev/null 2>&1 ||
@@ -149,20 +153,31 @@ gcloud artifacts repositories add-iam-policy-binding perseus --location="${REGIO
 gcloud iam service-accounts add-iam-policy-binding "${RUN_SA}" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/iam.serviceAccountUser >/dev/null
 
-step "Cloud Run service (placeholder image until the first deploy)"
-# The real image arrives from GitHub Actions. This sets everything else once:
-# secrets, private network access, scaling limits, and non-secret settings.
+step "Cloud Run service: API container + Redis sidecar"
+# The real API image arrives from GitHub Actions. This sets everything else:
+# secrets, private network access, scaling limits and settings. On a first run the
+# API container is Google's placeholder; on a re-run it keeps the current image.
+API_IMAGE="$(gcloud run services describe perseus-api --region="${REGION}" \
+  --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
+API_IMAGE="${API_IMAGE:-us-docker.pkg.dev/cloudrun/container/hello}"
+
+# Service-level flags come first; flags after each --container apply to that container.
+# Both containers share localhost, so the API reaches Redis at localhost:6379. Redis
+# only listens on loopback, keeps nothing on disk, and is capped at 128 MB.
 gcloud run deploy perseus-api \
   --region="${REGION}" \
-  --image=us-docker.pkg.dev/cloudrun/container/hello \
-  --port=8080 \
   --service-account="${RUN_SA}" \
   --network=perseus-vpc --subnet=perseus-subnet --vpc-egress=private-ranges-only \
   --allow-unauthenticated \
   --min-instances="${MIN_INSTANCES}" --max-instances="${MAX_INSTANCES}" \
-  --concurrency=80 --cpu=1 --memory=512Mi \
-  --set-env-vars="APP_ENV=production,SERVICE_NAME=perseus,RATE_LIMIT=100-M,TRUSTED_PROXY_HOPS=1,FIREBASE_SERVICE_ACCOUNT=/secrets/firebase/service-account.json" \
-  --set-secrets="DATABASE_URL=perseus-database-url:latest,REDIS_URL=perseus-redis-url:latest,FIREBASE_API_KEY=perseus-firebase-api-key:latest,/secrets/firebase/service-account.json=perseus-firebase-sa:latest"
+  --concurrency=80 \
+  --container=api --image="${API_IMAGE}" --port=8080 --cpu=1 --memory=512Mi \
+  --depends-on=redis \
+  --set-env-vars="APP_ENV=production,SERVICE_NAME=perseus,RATE_LIMIT=100-M,TRUSTED_PROXY_HOPS=1,DB_MAX_CONNS=${DB_MAX_CONNS},REDIS_URL=redis://localhost:6379,FIREBASE_SERVICE_ACCOUNT=/secrets/firebase/service-account.json" \
+  --set-secrets="DATABASE_URL=perseus-database-url:latest,FIREBASE_API_KEY=perseus-firebase-api-key:latest,/secrets/firebase/service-account.json=perseus-firebase-sa:latest" \
+  --container=redis --image="${REDIS_IMAGE}" --cpu=1 --memory=256Mi \
+  --startup-probe=tcpSocket.port=6379 \
+  --args=redis-server,--bind,127.0.0.1,--maxmemory,128mb,--maxmemory-policy,volatile-lru,--appendonly,no,--save,900,1000000
 
 step "Done. Set these GitHub repository variables (Settings > Secrets and variables > Actions > Variables):"
 cat <<EOF

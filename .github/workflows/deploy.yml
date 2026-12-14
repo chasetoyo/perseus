@@ -81,13 +81,14 @@ jobs:
             --max-retries 0 --task-timeout 10m
           gcloud run jobs execute perseus-migrate --region "${REGION}" --wait
 
-      # Only the image changes here. Env vars, secrets, network and scaling were
-      # set once by deploy/gcp/setup.sh and are kept by `gcloud run deploy`.
+      # Only the API image changes here. Env vars, secrets, network, scaling and the
+      # Redis sidecar were set once by deploy/gcp/setup.sh and are kept as they are.
       - name: Deploy API
         run: |
           REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
           gcloud run deploy perseus-api \
             --region "${REGION}" \
+            --container api \
             --image "${REPO}/api:${SHA}" \
             --update-env-vars "SERVICE_VERSION=${SHA}"
 

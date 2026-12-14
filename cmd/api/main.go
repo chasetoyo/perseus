@@ -101,8 +101,8 @@ func main() {
 	database := db.New(*cfg, logger)
 	defer database.Close()
 
-	database.SetMaxOpenConns(25)
-	database.SetMaxIdleConns(25)
+	database.SetMaxOpenConns(cfg.DBMaxConns)
+	database.SetMaxIdleConns(cfg.DBMaxConns)
 	database.SetConnMaxLifetime(time.Hour)
 
 	ctx := context.Background()

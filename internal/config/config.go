@@ -27,6 +27,9 @@ type Config struct {
 	// to X-Forwarded-For. 0 (default, e.g. local dev) means the header is ignored.
 	// Cloud Run needs 1: it appends the real client IP as the last entry.
 	TrustedProxyHops int
+	// DBMaxConns caps the connection pool. Cloud SQL's smallest tiers allow only 25
+	// connections in total, so production sets this lower (see docs/deploy-gcp.md).
+	DBMaxConns int
 }
 
 // Load reads configuration values from environment variables, optionally loading
@@ -55,6 +58,12 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("TRUSTED_PROXY_HOPS must be a non-negative integer")
 	}
 	cfg.TrustedProxyHops = hops
+
+	maxConns, err := strconv.Atoi(getEnv("DB_MAX_CONNS", "25"))
+	if err != nil || maxConns < 1 {
+		return nil, fmt.Errorf("DB_MAX_CONNS must be a positive integer")
+	}
+	cfg.DBMaxConns = maxConns
 
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL must be provided")
