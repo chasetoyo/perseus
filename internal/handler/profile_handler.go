@@ -164,6 +164,10 @@ func (h *ProfileHandler) updateProfilePhoto(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}
+	if !isHTTPURL(input.ProfilePhotoURL) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "profile_photo_url must be an http or https URL"})
+		return
+	}
 
 	profile, err := h.service.UpdateProfilePhoto(c.Request.Context(), userID, input.ProfilePhotoURL)
 	if err != nil {

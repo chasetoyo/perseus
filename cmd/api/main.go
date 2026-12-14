@@ -160,6 +160,10 @@ func main() {
 	router.Use(middleware.Logger(logger))
 	router.Use(middleware.RateLimit(rateLimiter))
 
+	// After rate limiting, so a flood is turned away before any body is read.
+	router.Use(middleware.BodyLimit(middleware.DefaultMaxBodyBytes, middleware.RouteBodyLimits))
+	router.Use(middleware.RejectNUL())
+
 	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -219,9 +223,16 @@ func main() {
 	progressHandler := handler.NewProgressHandler(progressService, logger)
 	progressHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
+	// Without these, a client that opens a connection and then sends bytes slowly
+	// (or not at all) holds it, and a goroutine, forever.
 	srv := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: router,
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		// Long enough for a 20 MiB recording upload over a weak mobile connection.
+		ReadTimeout:    3 * time.Minute,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
 	}
 
 	shutdownCh := make(chan os.Signal, 1)
