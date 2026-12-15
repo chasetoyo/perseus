@@ -183,6 +183,10 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	if len(input.Samples) == 0 {
 		return nil, fmt.Errorf("samples must not be empty: %w", model.ErrBadRequest)
 	}
+	// Before anything is created: a bad sample must not leave a half-made session behind.
+	if err := input.Validate(); err != nil {
+		return nil, err
+	}
 
 	sess, err := s.resolveBackfillSession(ctx, userID, input)
 	if err != nil {
@@ -382,6 +386,10 @@ func (s *telemetryService) ListSessions(ctx context.Context, userID uuid.UUID, p
 	}
 	if params.Limit > 100 {
 		params.Limit = 100
+	}
+	// A negative OFFSET is a Postgres error, which would surface as a 500.
+	if params.Offset < 0 {
+		params.Offset = 0
 	}
 
 	sessions, total, err := s.repo.ListSessionsByUserID(ctx, userID, params)

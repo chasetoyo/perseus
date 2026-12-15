@@ -122,29 +122,30 @@ type Profile struct {
 
 // CreateProfileInput is the payload to create a user profile.
 type CreateProfileInput struct {
-	FirstName string   `json:"first_name" binding:"required"`
-	LastName  string   `json:"last_name"  binding:"required"`
+	FirstName string   `json:"first_name" binding:"required,max=100"`
+	LastName  string   `json:"last_name"  binding:"required,max=100"`
 	Username  string   `json:"username"   binding:"required,min=3,max=30"`
-	Birthday  *string  `json:"birthday"`
-	Gender    *string  `json:"gender"`
-	HeightCM  *float64 `json:"height_cm"`
-	WeightKG  *float64 `json:"weight_kg"`
+	Birthday  *string  `json:"birthday"   binding:"omitempty,max=10"`
+	Gender    *string  `json:"gender"     binding:"omitempty,max=10"` // gender column is varchar(10)
+	HeightCM  *float64 `json:"height_cm"  binding:"omitempty,gte=0,lte=300"`
+	WeightKG  *float64 `json:"weight_kg"  binding:"omitempty,gte=0,lte=700"`
 }
 
 // UpdateProfileInput is a partial-update payload for a profile (photo excluded).
 type UpdateProfileInput struct {
-	FirstName *string  `json:"first_name"`
-	LastName  *string  `json:"last_name"`
-	Username  *string  `json:"username" binding:"omitempty,min=3,max=30"`
-	Birthday  *string  `json:"birthday"`
-	Gender    *string  `json:"gender"`
-	HeightCM  *float64 `json:"height_cm"`
-	WeightKG  *float64 `json:"weight_kg"`
+	FirstName *string  `json:"first_name" binding:"omitempty,max=100"`
+	LastName  *string  `json:"last_name"  binding:"omitempty,max=100"`
+	Username  *string  `json:"username"   binding:"omitempty,min=3,max=30"`
+	Birthday  *string  `json:"birthday"   binding:"omitempty,max=10"`
+	Gender    *string  `json:"gender"     binding:"omitempty,max=10"` // gender column is varchar(10)
+	HeightCM  *float64 `json:"height_cm"  binding:"omitempty,gte=0,lte=300"`
+	WeightKG  *float64 `json:"weight_kg"  binding:"omitempty,gte=0,lte=700"`
 }
 
-// UpdateProfilePhotoInput carries the new profile photo URL.
+// UpdateProfilePhotoInput carries the new profile photo URL. The handler also
+// restricts the scheme to http or https, which the "url" tag does not.
 type UpdateProfilePhotoInput struct {
-	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url"`
+	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url,max=2048"`
 }
 
 // ── Devices ───────────────────────────────────────────────────────────────────
@@ -200,7 +201,7 @@ type Device struct {
 type CreateDeviceInput struct {
 	DeviceType DeviceType `json:"device_type" binding:"required"`
 	DeviceName string     `json:"device_name" binding:"required,max=100"`
-	MacAddress string     `json:"mac_address" binding:"required"`
+	MacAddress string     `json:"mac_address" binding:"required,max=64"`
 }
 
 // UpdateDeviceInput is a partial update. Every field optional; only the ones
@@ -208,7 +209,7 @@ type CreateDeviceInput struct {
 type UpdateDeviceInput struct {
 	DeviceType *DeviceType `json:"device_type"`
 	DeviceName *string     `json:"device_name" binding:"omitempty,max=100"`
-	MacAddress *string     `json:"mac_address"`
+	MacAddress *string     `json:"mac_address" binding:"omitempty,max=64"`
 }
 
 // Track represents the tracks table.
@@ -319,7 +320,7 @@ type CreateTrackInput struct {
 	Name      string        `json:"name" binding:"required,max=255"`
 	LengthM   *int          `json:"length_m"`
 	AltitudeM *int          `json:"altitude_m"`
-	Country   *string       `json:"country"`
+	Country   *string       `json:"country" binding:"omitempty,max=100"`
 	Official  *bool         `json:"official"`
 	TrackType *TrackType    `json:"track_type"`
 	Bounds    *TrackBounds  `json:"bounds"`
@@ -338,10 +339,10 @@ func (i *CreateTrackInput) Sanitize() {
 
 // UpdateTrackInput is the partial-update payload for a track.
 type UpdateTrackInput struct {
-	Name      *string       `json:"name"`
+	Name      *string       `json:"name" binding:"omitempty,max=255"`
 	LengthM   *int          `json:"length_m"`
 	AltitudeM *int          `json:"altitude_m"`
-	Country   *string       `json:"country"`
+	Country   *string       `json:"country" binding:"omitempty,max=100"`
 	Official  *bool         `json:"official"`
 	TrackType *TrackType    `json:"track_type"`
 	Bounds    *TrackBounds  `json:"bounds"`
@@ -373,7 +374,7 @@ func (i *CreateTrackConfigInput) Sanitize() {
 
 // UpdateTrackConfigInput is the partial-update payload for a track configuration.
 type UpdateTrackConfigInput struct {
-	Name                  *string          `json:"name"`
+	Name                  *string          `json:"name" binding:"omitempty,max=255"`
 	IsDefault             *bool            `json:"is_default"`
 	Official              *bool            `json:"official"`
 	Deleted               *bool            `json:"deleted"`
@@ -390,12 +391,12 @@ type UpdateTrackConfigInput struct {
 
 // TrackQueryParams represents filters for listing tracks.
 type TrackQueryParams struct {
-	Country      *string    `form:"country"`
+	Country      *string    `form:"country" binding:"omitempty,max=100"`
 	TrackType    *TrackType `form:"track_type"`
-	Name         *string    `form:"name"`
+	Name         *string    `form:"name" binding:"omitempty,max=100"`
 	UpdatedAfter *time.Time `form:"updated_after"`
-	Limit        int        `form:"limit"`
-	Offset       int        `form:"offset"`
+	Limit        int        `form:"limit" binding:"min=0"`
+	Offset       int        `form:"offset" binding:"min=0"`
 }
 
 // ── Auth input DTOs ────────────────────────────────────────────────────────────────
@@ -890,12 +891,12 @@ type BackfillSessionInput struct {
 	// it and a repeated request returns the session already created rather than
 	// creating a second one; omit it and the server falls back to matching on
 	// overlapping time ranges, which cannot see historical sessions.
-	UploadID *string `json:"upload_id,omitempty"`
+	UploadID *string `json:"upload_id,omitempty" binding:"omitempty,max=128"`
 
 	// ChunkIndex is this request's position in the upload, zero-based. Ignored
 	// unless UploadID is set, since without one there is nothing to group
 	// chunks by. Re-sending a chunk already accepted is a no-op.
-	ChunkIndex *int `json:"chunk_index,omitempty"`
+	ChunkIndex *int `json:"chunk_index,omitempty" binding:"omitempty,min=0,max=100000"`
 
 	// Final marks the last chunk. Laps are closed and the summary dispatched
 	// only once it arrives, so a lap spanning a chunk boundary gets its true
@@ -903,7 +904,9 @@ type BackfillSessionInput struct {
 	// which is what makes a single-request upload complete on arrival.
 	Final *bool `json:"final,omitempty"`
 
-	Samples []IngestSampleInput `json:"samples" binding:"required,min=1"`
+	// At most 50,000 samples per request (about 17.5 MB). A longer recording is
+	// uploaded as several chunks; see ChunkIndex.
+	Samples []IngestSampleInput `json:"samples" binding:"required,min=1,max=50000"`
 }
 
 // IsFinal reports whether this request completes the upload.
@@ -941,14 +944,14 @@ type SessionListResponse struct {
 // TelemetryQueryParams are query filters for GET /sessions/:id/samples.
 type TelemetryQueryParams struct {
 	Lap    *int `form:"lap"`
-	Limit  int  `form:"limit"`
-	Offset int  `form:"offset"`
+	Limit  int  `form:"limit" binding:"min=0"`
+	Offset int  `form:"offset" binding:"min=0"`
 }
 
 // SessionQueryParams are query filters for GET /sessions.
 type SessionQueryParams struct {
 	Status      SessionStatus `form:"status"`
 	SessionType SessionType   `form:"session_type"`
-	Limit       int           `form:"limit"`
-	Offset      int           `form:"offset"`
+	Limit       int           `form:"limit" binding:"min=0"`
+	Offset      int           `form:"offset" binding:"min=0"`
 }

@@ -324,7 +324,7 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 	}
 	if filters.Name != nil && *filters.Name != "" {
 		sb.WriteString(fmt.Sprintf(" AND name ILIKE $%d", idx))
-		args = append(args, "%"+*filters.Name+"%")
+		args = append(args, containsPattern(*filters.Name))
 		idx++
 	}
 	if filters.UpdatedAfter != nil {

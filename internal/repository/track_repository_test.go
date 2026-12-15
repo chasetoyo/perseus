@@ -296,3 +296,32 @@ func TestConfigVisibility_OfficialLayoutVisibleToStranger(t *testing.T) {
 	}
 	require.True(t, names[configID], "an official layout must stay visible to a stranger")
 }
+
+// A search for "100%" must find tracks whose name contains the text "100%", not
+// every track whose name starts with "100": the user's % is text, not a wildcard.
+func TestTrackRepository_ListNameSearchTreatsWildcardsAsText(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+
+	literal, err := repo.Create(ctx, userID, model.CreateTrackInput{Name: "Wildcard 100% Circuit"})
+	require.NoError(t, err)
+	decoy, err := repo.Create(ctx, userID, model.CreateTrackInput{Name: "Wildcard 100X Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec("DELETE FROM tracks WHERE id IN ($1, $2)", literal.ID, decoy.ID)
+	})
+
+	query := "Wildcard 100%"
+	got, err := repo.ListWithConfigs(ctx, userID, model.TrackQueryParams{Name: &query})
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(got))
+	for _, tr := range got {
+		names = append(names, tr.Track.Name)
+	}
+	assert.Contains(t, names, "Wildcard 100% Circuit")
+	assert.NotContains(t, names, "Wildcard 100X Circuit",
+		"an unescaped % would have matched this one too")
+}
