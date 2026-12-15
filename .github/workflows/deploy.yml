@@ -1,14 +1,11 @@
 name: Deploy
 
-# Deploys to Cloud Run after the Go workflow passes on main. Auth is keyless
-# (Workload Identity Federation): there is no Google credential stored in GitHub,
-# and only this repo's main branch can assume the deployer identity.
+# Deploys to Cloud Run, manually. Nothing deploys on merge: run this from the
+# Actions tab (Deploy > Run workflow) with "Use workflow from" set to main.
+# Auth is keyless (Workload Identity Federation): there is no Google credential
+# stored in GitHub, and only this repo's main branch can assume the deployer identity.
 # One-time infrastructure and the repo variables used below: docs/deploy-gcp.md.
 on:
-  workflow_run:
-    workflows: [Go]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,15 +19,9 @@ concurrency:
 jobs:
   deploy:
     name: Build, migrate, deploy
-    # The branch filter above matches the triggering run's branch *name*, so a fork's
-    # PR from a branch called "main" would slip through it. Require a push to this
-    # repo itself, so only code that was merged here can be deployed.
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    # Only code that was merged to main can be deployed (the Google Cloud trust is
+    # limited to main too, so other refs could not sign in anyway).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -39,8 +30,7 @@ jobs:
     env:
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
-      # The exact commit that passed tests, not whatever main has moved to since.
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
