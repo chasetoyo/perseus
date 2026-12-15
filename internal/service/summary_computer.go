@@ -491,7 +491,8 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 
 	pace, paceReason := scoring.Pace(bestCleanMS, in.reference, p)
 	consistency, consistencyReason := scoring.Consistency(durations, p)
-	control, controlReason, _ := scoring.Control(in.samples, p)
+	controlResult := scoring.ScoreControl(in.samples, p)
+	control, controlReason := controlResult.Score, controlResult.Reason
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)
 
 	// The last deprecated v1.5 field, still written for one release so the app
@@ -503,6 +504,8 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	s.ScorePace = pace
 	s.ScoreConsistency = consistency
 	s.ScoreControl = control
+	s.ControlGripScore = controlResult.Grip
+	s.ControlSmoothScore = controlResult.Smoothness
 	s.ScoreImprovement = improvement
 	s.ScoreHandling = handling
 

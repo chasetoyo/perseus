@@ -672,6 +672,7 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 		       segment_count, segment_source,
 		       score_pace, score_control, score_improvement, score_confidence,
+		       control_grip_score, control_smooth_score,
 		       pace_reference_ms, pace_reference_source, total_distance_m,
 		       corner_count, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
@@ -694,10 +695,11 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 			segment_count, segment_source,
 			score_pace, score_control, score_improvement, score_confidence,
+			control_grip_score, control_smooth_score,
 			pace_reference_ms, pace_reference_source, total_distance_m,
 			corner_count, computed_at, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -719,6 +721,8 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_control         = EXCLUDED.score_control,
 			score_improvement     = EXCLUDED.score_improvement,
 			score_confidence      = EXCLUDED.score_confidence,
+			control_grip_score    = EXCLUDED.control_grip_score,
+			control_smooth_score  = EXCLUDED.control_smooth_score,
 			pace_reference_ms     = EXCLUDED.pace_reference_ms,
 			pace_reference_source = EXCLUDED.pace_reference_source,
 			total_distance_m      = EXCLUDED.total_distance_m,
@@ -731,6 +735,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
 		s.SegmentCount, s.SegmentSource,
 		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,
+		s.ControlGripScore, s.ControlSmoothScore,
 		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
 		s.CornerCount, s.ComputedAt,
 	)

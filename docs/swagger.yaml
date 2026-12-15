@@ -847,6 +847,17 @@ definitions:
         type: integer
       computed_at:
         type: string
+      control_grip_score:
+        description: |-
+          ControlGripScore and ControlSmoothScore are the two halves of
+          ScoreControl, each 0–10: how much of the friction circle was used (10 ×
+          its roundness) and how gently load went on. ScoreControl is their
+          weighted sum. Sent so a client can show the split without a copy of the
+          scorer's weights; both null whenever ScoreControl is, and on rows scored
+          before they existed.
+        type: number
+      control_smooth_score:
+        type: number
       corner_count:
         description: |-
           CornerCount is how many corners the config offered this session, or null
