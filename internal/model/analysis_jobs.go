@@ -55,30 +55,32 @@ type SessionSummaryBrief struct {
 	ComputedAt      *time.Time `db:"computed_at"      json:"computed_at,omitempty"`
 }
 
-// SessionTombstone tells a syncing client a session it may have cached is gone.
-type SessionTombstone struct {
-	ID        uuid.UUID  `json:"id"`
-	DeletedAt *time.Time `json:"deleted_at,omitempty"`
-}
+// SessionDeletionRetention is how long a device can be told a session was
+// deleted. A device that last synced longer ago is sent for a full resync
+// instead, so nothing about a deleted session outlives this on the server.
+const SessionDeletionRetention = 30 * 24 * time.Hour
 
-// SessionChangesResponse is one page of GET /sessions/changes.
+// SessionChangesResponse is GET /sessions/changes: one response, never pages.
 //
-// Sessions are those created or changed since the cursor — including ones
-// whose scores were recalculated — and Deleted those removed. A client applies
-// both, then asks again with NextSince/NextAfterID until HasMore is false.
+// Sessions are those created or changed since the client's last sync —
+// including ones whose scores were recalculated — and DeletedIDs those
+// removed, as ids and nothing else. ServerTime is what the client sends back as
+// since next time; it is the server's clock, never the phone's.
+//
+// ResyncRequired means the server cannot vouch for a delta: the client has no
+// since, it is older than SessionDeletionRetention, or more changed than one
+// response carries. Sessions and DeletedIDs are empty then, and the client
+// rebuilds from the full list.
 type SessionChangesResponse struct {
-	Sessions    []Session          `json:"sessions"`
-	Deleted     []SessionTombstone `json:"deleted"`
-	NextSince   time.Time          `json:"next_since"`
-	NextAfterID *uuid.UUID         `json:"next_after_id,omitempty"`
-	HasMore     bool               `json:"has_more"`
+	ResyncRequired bool        `json:"resync_required"`
+	ServerTime     time.Time   `json:"server_time"`
+	Sessions       []Session   `json:"sessions"`
+	DeletedIDs     []uuid.UUID `json:"deleted_ids"`
 }
 
 // SessionChangesParams are the query parameters for GET /sessions/changes.
 type SessionChangesParams struct {
-	Since   *time.Time `form:"since"    time_format:"2006-01-02T15:04:05Z07:00"`
-	AfterID string     `form:"after_id"`
-	Limit   int        `form:"limit"    binding:"min=0"`
+	Since *time.Time `form:"since" time_format:"2006-01-02T15:04:05Z07:00"`
 }
 
 // RescoreTarget is a session due a Pace re-score, with the summary it holds.

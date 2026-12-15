@@ -145,7 +145,6 @@ func TestJobs_DeletingAnEarlierSessionRescoresTheLaterOne(t *testing.T) {
 
 	// Another device's cursor, taken before the delete.
 	cursor := time.Now()
-	time.Sleep(10 * time.Millisecond)
 
 	require.NoError(t, f.svc.DeleteSession(ctx, early.ID, f.userID))
 	f.drain(t)
@@ -162,18 +161,18 @@ func TestJobs_DeletingAnEarlierSessionRescoresTheLaterOne(t *testing.T) {
 	assert.Equal(t, later.ID, best.SessionID)
 	assert.Equal(t, 90_000, best.DurationMS)
 
-	// The other device: past the settle window, the feed shows the delete as a
-	// tombstone and the re-scored session as changed.
-	rows, err := f.telemetry.ListSessionChanges(ctx, f.userID, &cursor, nil, time.Now().Add(time.Minute), 100)
+	// The other device: its last server_time was taken before the delete. The
+	// feed shows the delete as an id and the re-scored session as changed.
+	feed, err := f.svc.ListSessionChanges(ctx, f.userID, &cursor)
 	require.NoError(t, err)
-	seen := map[uuid.UUID]bool{}
-	for _, r := range rows {
-		seen[r.ID] = r.Deleted
+	assert.False(t, feed.ResyncRequired)
+	assert.Equal(t, []uuid.UUID{early.ID}, feed.DeletedIDs, "the deleted session is an id and nothing else")
+	changed := map[uuid.UUID]bool{}
+	for _, row := range feed.Sessions {
+		changed[row.ID] = true
 	}
-	deleted, ok := seen[early.ID]
-	assert.True(t, ok && deleted, "the deleted session is a tombstone")
-	deleted, ok = seen[later.ID]
-	assert.True(t, ok && !deleted, "the re-scored session is reported as changed")
+	assert.True(t, changed[later.ID], "the re-scored session is reported as changed")
+	assert.False(t, changed[early.ID], "a deleted session is never sent again")
 }
 
 // Setting a new best does not lower the Pace of the sessions before it: they

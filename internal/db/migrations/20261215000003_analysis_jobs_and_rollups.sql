@@ -30,9 +30,31 @@ END $$;
 UPDATE sessions s SET summary_status = 'ready'
 WHERE EXISTS (SELECT 1 FROM session_summaries ss WHERE ss.session_id = s.id);
 
--- The change feed walks sessions by (updated_at, id), deleted ones included.
+-- The change feed reads a user's live sessions changed after a time.
 CREATE INDEX IF NOT EXISTS idx_sessions_user_updated
     ON sessions (user_id, updated_at, id);
+
+-- What a syncing device is told about deletions: the id and when, nothing of
+-- the session. Deliberately not a foreign key to sessions, so purging
+-- soft-deleted sessions never shortens or lengthens how long a device can be
+-- told; the runner deletes rows past the 30-day retention window.
+CREATE TABLE session_deletions (
+    session_id uuid        PRIMARY KEY,
+    user_id    uuid        NOT NULL,
+    deleted_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX session_deletions_user_deleted
+    ON session_deletions (user_id, deleted_at);
+CREATE INDEX session_deletions_deleted_at
+    ON session_deletions (deleted_at);
+
+INSERT INTO session_deletions (session_id, user_id, deleted_at)
+SELECT s.id, s.user_id, COALESCE(s.deleted_at, s.updated_at)
+FROM sessions s
+JOIN users u ON u.id = s.user_id AND u.deleted = false
+WHERE s.deleted = true
+  AND COALESCE(s.deleted_at, s.updated_at) > now() - interval '30 days'
+ON CONFLICT DO NOTHING;
 
 CREATE TABLE analysis_jobs (
     id              bigserial PRIMARY KEY,
@@ -150,6 +172,7 @@ WHERE s.deleted = false
 
 -- migrate:down
 
+DROP TABLE IF EXISTS session_deletions;
 DROP TABLE IF EXISTS daily_lap_rollups;
 DROP TABLE IF EXISTS analysis_jobs;
 DROP INDEX IF EXISTS idx_sessions_user_updated;

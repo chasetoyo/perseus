@@ -447,18 +447,16 @@ func (h *TelemetryHandler) listSessions(c *gin.Context) {
 }
 
 // ListSessionChanges godoc
-// @Summary      Session changes since a cursor
-// @Description  The authenticated user's sessions created, changed or deleted since the cursor, oldest change first. A session's scores being recalculated counts as a change. Deleted sessions come back as tombstones so a client can drop its cached copy. Omit since for every session from the beginning. Page with next_since and next_after_id while has_more is true; keep the last pair as the cursor for the next sync.
+// @Summary      Session changes since the last sync
+// @Description  The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted. since is the server_time of the previous response; the server keeps no record of past syncs. When the server cannot vouch for a delta — since is missing, older than 30 days, or more changed than one response carries — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.
 // @Tags         Telemetry
 // @Produce      json
 // @Security     OAuth2Password
-// @Param        since     query     string  false  "RFC3339 cursor (next_since from the previous page)"
-// @Param        after_id  query     string  false  "Session ID tie-break for the cursor (next_after_id)"
-// @Param        limit     query     int     false  "Page size"  minimum(1) maximum(500)
-// @Success      200       {object}  model.SessionChangesResponse
-// @Failure      400       {object}  model.ErrorResponse
-// @Failure      401       {object}  model.ErrorResponse
-// @Failure      500       {object}  model.ErrorResponse
+// @Param        since  query     string  false  "RFC3339 server_time from the previous response"
+// @Success      200    {object}  model.SessionChangesResponse
+// @Failure      400    {object}  model.ErrorResponse
+// @Failure      401    {object}  model.ErrorResponse
+// @Failure      500    {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/changes [get]
 func (h *TelemetryHandler) listSessionChanges(c *gin.Context) {
 	userID, ok := h.authenticatedUserUUID(c)
@@ -470,16 +468,7 @@ func (h *TelemetryHandler) listSessionChanges(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
 		return
 	}
-	var afterID *uuid.UUID
-	if params.AfterID != "" {
-		id, err := uuid.Parse(params.AfterID)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid after_id"})
-			return
-		}
-		afterID = &id
-	}
-	resp, err := h.service.ListSessionChanges(c.Request.Context(), userID, params.Since, afterID, params.Limit)
+	resp, err := h.service.ListSessionChanges(c.Request.Context(), userID, params.Since)
 	if err != nil {
 		h.log.Error("failed to list session changes", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})

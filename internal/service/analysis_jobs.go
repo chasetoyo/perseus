@@ -97,6 +97,9 @@ type rollupStore interface {
 type sessionReader interface {
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	// PurgeSessionDeletions drops deletion records older than before, which is
+	// how the feed's retention window is enforced.
+	PurgeSessionDeletions(ctx context.Context, before time.Time) (int64, error)
 }
 
 // paceReferenceResolver is the slice of ProgressService a re-score needs.
@@ -177,18 +180,36 @@ func (r *analysisJobRunner) kick() {
 	}
 }
 
+// deletionPurgeInterval is how often records past the retention window are
+// removed. The feed itself never reads past the window, so this only decides
+// how soon after it a record is actually gone.
+const deletionPurgeInterval = time.Hour
+
 func (r *analysisJobRunner) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.cfg.PollInterval)
 	defer ticker.Stop()
+	purge := time.NewTicker(deletionPurgeInterval)
+	defer purge.Stop()
+	r.purgeDeletions(ctx)
 	r.drain(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-purge.C:
+			r.purgeDeletions(ctx)
+			continue
 		case <-ticker.C:
 		case <-r.wake:
 		}
 		r.drain(ctx)
+	}
+}
+
+func (r *analysisJobRunner) purgeDeletions(ctx context.Context) {
+	cutoff := time.Now().Add(-model.SessionDeletionRetention)
+	if _, err := r.sessions.PurgeSessionDeletions(ctx, cutoff); err != nil {
+		r.log.Error("analysis jobs: purge session deletions failed", zap.Error(err))
 	}
 }
 

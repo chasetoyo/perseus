@@ -21,7 +21,7 @@ type TelemetryService interface {
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error)
 	ListLaps(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	ListSessions(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) (*model.SessionListResponse, error)
-	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, limit int) (*model.SessionChangesResponse, error)
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time) (*model.SessionChangesResponse, error)
 	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
 	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
@@ -623,51 +623,60 @@ func validateSessionType(t model.SessionType) error {
 	return nil
 }
 
-// changeSettleWindow is how far behind now the change feed stops. See
-// TelemetryRepository.ListSessionChanges.
-const changeSettleWindow = 5 * time.Second
+// changeOverlap is how far before the client's since the feed looks. A
+// transaction stamps updated_at when it starts and becomes visible when it
+// commits, so a sync that ran in between would otherwise step past a row that
+// lands a moment later. Re-sending a row is harmless; missing one is not.
+const changeOverlap = time.Minute
+
+// maxFeedChanges is the most the feed will carry in one response. A device
+// further behind than this is cheaper to rebuild than to page through, and not
+// paging is what keeps the feed from needing a cursor of its own.
+const maxFeedChanges = 500
 
 // ListSessionChanges is the incremental half of session sync: what was
-// created, changed or deleted since the client's cursor. A device that
+// created, changed or deleted since the client's last sync. A device that
 // deleted a session, or whose sessions were re-scored by a job, shows up here
 // for every other device signed in to the account.
-func (s *telemetryService) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, limit int) (*model.SessionChangesResponse, error) {
-	if limit <= 0 {
-		limit = 200
+//
+// The server keeps no record of who synced when. since is the ServerTime this
+// returned last time, handed back by the client.
+func (s *telemetryService) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time) (*model.SessionChangesResponse, error) {
+	now := time.Now().UTC()
+	resp := &model.SessionChangesResponse{
+		ServerTime: now,
+		Sessions:   []model.Session{},
+		DeletedIDs: []uuid.UUID{},
 	}
-	if limit > 500 {
-		limit = 500
+	// No since, one older than deletions are kept for, or one from the future
+	// all mean the same thing: this server cannot say what the client missed.
+	if since == nil || since.Before(now.Add(-model.SessionDeletionRetention)) || since.After(now) {
+		resp.ResyncRequired = true
+		return resp, nil
 	}
-	boundary := time.Now().Add(-changeSettleWindow)
-	rows, err := s.repo.ListSessionChanges(ctx, userID, since, afterID, boundary, limit)
+
+	after := since.Add(-changeOverlap)
+	rows, err := s.repo.ListSessionChanges(ctx, userID, after, maxFeedChanges+1)
 	if err != nil {
 		return nil, fmt.Errorf("list session changes: %w", err)
 	}
-
-	resp := &model.SessionChangesResponse{
-		Sessions: []model.Session{},
-		Deleted:  []model.SessionTombstone{},
-		HasMore:  len(rows) == limit,
+	deleted, err := s.repo.ListSessionDeletions(ctx, userID, after, maxFeedChanges+1)
+	if err != nil {
+		return nil, fmt.Errorf("list session changes: %w", err)
 	}
-	for _, row := range rows {
-		if row.Deleted {
-			resp.Deleted = append(resp.Deleted, model.SessionTombstone{ID: row.ID, DeletedAt: row.DeletedAt})
-		} else {
-			resp.Sessions = append(resp.Sessions, row)
-		}
+	if len(rows) > maxFeedChanges || len(deleted) > maxFeedChanges {
+		resp.ResyncRequired = true
+		return resp, nil
+	}
+
+	if len(rows) > 0 {
+		resp.Sessions = rows
+	}
+	if len(deleted) > 0 {
+		resp.DeletedIDs = deleted
 	}
 	if err := s.attachBriefs(ctx, resp.Sessions); err != nil {
 		return nil, err
-	}
-
-	switch {
-	case len(rows) > 0:
-		last := rows[len(rows)-1]
-		resp.NextSince, resp.NextAfterID = last.UpdatedAt, &last.ID
-	case since != nil:
-		resp.NextSince, resp.NextAfterID = *since, afterID
-	default:
-		resp.NextSince = boundary
 	}
 	return resp, nil
 }

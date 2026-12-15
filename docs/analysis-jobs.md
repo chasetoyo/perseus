@@ -24,7 +24,7 @@ or deleted, and how a second device finds out.
 | Where jobs live | A Postgres table, `analysis_jobs`. A job is enqueued in the same transaction as the change that needs it. The Redis lock and the goroutine are gone; Redis is now only for rate limiting. |
 | Where jobs run | In the API process, because it is the only thing deployed. The telemetry worker runs the same loop when it is deployed; `FOR UPDATE SKIP LOCKED` keeps them from taking the same job. |
 | Rollups | One row per driver × layout × vehicle × UTC day: that day's quickest clean lap, plus session and lap counts. |
-| Other devices | A change feed, `GET /api/v1/sessions/changes`, that the app polls when it opens, returns to the foreground, or opens the sessions list. No push for now. |
+| Other devices | A change feed, `GET /api/v1/sessions/changes?since=`, that the app polls when it opens, returns to the foreground, or opens the sessions list. No push for now. |
 
 ## Jobs
 
@@ -85,33 +85,59 @@ one point per session.
 
 ## Change feed
 
-`GET /api/v1/sessions/changes?since=&after_id=&limit=` returns sessions
-created, changed or deleted after the cursor, oldest first:
+`GET /api/v1/sessions/changes?since=<server_time>` is one response, never pages:
 
-* `sessions`: live sessions with their summary brief, including `computed_at`;
-* `deleted`: tombstones (`id`, `deleted_at`);
-* `next_since` + `next_after_id`: the cursor to store; `has_more` means fetch
-  again.
+* `sessions`: live sessions changed since `since`, each with its summary brief
+  (including `computed_at`). A re-scored session counts as changed;
+* `deleted_ids`: ids of sessions the user deleted since `since`, and nothing
+  else about them;
+* `server_time`: the server's clock. The client stores it and sends it back as
+  the next `since`. The phone's clock is never used, so a wrong one cannot skip
+  changes;
+* `resync_required`: the server cannot vouch for a delta. `sessions` and
+  `deleted_ids` are empty and the client rebuilds from `GET /sessions`.
 
-The feed walks `(updated_at, id)` as a keyset, so a bulk re-score that stamps
-many rows with the same time neither repeats nor skips rows. It holds back the
-last 5 seconds of changes, so a transaction that started earlier but committed
-later is not stepped over.
+The server keeps no record of who synced when, and doesn't know which device
+asked: the only state is the `since` the client sends. It authenticates the user
+and returns that user's rows.
+
+`resync_required` is true when `since` is missing (first install, fresh
+sign-in), older than 30 days, in the future, or when more than 500 sessions
+changed or were deleted. That last rule is why there is no paging: a device
+that far behind is cheaper to rebuild than to walk.
+
+The feed looks one minute before `since`. A transaction stamps `updated_at`
+when it starts and is visible when it commits, so a sync in between would
+otherwise step past a row that lands a moment later. Re-sending a row is
+harmless; the app applies it again.
+
+### Deletion records
+
+Deleting a session inserts `(session_id, user_id, deleted_at)` into
+`session_deletions` in the same transaction as the soft delete. It carries no
+session content and has no foreign key to `sessions`, so purging soft-deleted
+sessions never changes how long a device can be told. The runner deletes
+records older than 30 days (`model.SessionDeletionRetention`) hourly; the feed
+never reads past that window either, because `since` older than it means
+resync.
 
 What bumps `sessions.updated_at`: creating, closing or deleting a session, a
 summary status change, and a re-score that changed anything. A re-score that
 changes nothing leaves the row alone, so devices don't re-download it.
 
-The session list (`GET /sessions`) now carries the same `summary` brief and
+The session list (`GET /sessions`) carries the same `summary` brief and
 `summary_status`.
 
 ## App side
 
-* **Sync** uses the change feed once it has a cursor. It applies upserts and
-  tombstones locally, and still does a full rebuild weekly or when it has no
-  cursor.
+* **Sync** stores the `server_time` from each response and sends it back. It
+  applies changed sessions and `deleted_ids` locally. With nothing stored, or on
+  `resync_required`, it replaces its synced sessions with the full list. There
+  is no periodic rebuild: deletions inside the window arrive as ids, and
+  anything older rebuilds.
 * **Triggers:** app start, return to the foreground, and opening the sessions
-  tab or pulling to refresh.
+  tab or pulling to refresh. A delete on this device also refreshes personal
+  bests and progress.
 * **Cache invalidation:** when a session's brief arrives with a different
   `computed_at` from the cached one, the cached detailed summary and laps are
   marked stale and refetched the next time they are shown. After a sync that
@@ -122,8 +148,9 @@ The session list (`GET /sessions`) now carries the same `summary` brief and
 `20261215000003_analysis_jobs_and_rollups`:
 
 * adds `sessions.summary_status` / `summary_attempts`, if missing;
-* creates `analysis_jobs` and `daily_lap_rollups`, and builds the rollups from
-  live data;
+* creates `analysis_jobs`, `daily_lap_rollups` and `session_deletions`, builds
+  the rollups from live data, and backfills deletion records for sessions
+  deleted in the last 30 days;
 * enqueues a full-history `rescore_config` for every driver and layout, so
   every existing Pace is recalculated under the new benchmark;
 * enqueues a `summarize_session` for every closed session that never got a

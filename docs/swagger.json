@@ -835,33 +835,19 @@
                         "OAuth2Password": []
                     }
                 ],
-                "description": "The authenticated user's sessions created, changed or deleted since the cursor, oldest change first. A session's scores being recalculated counts as a change. Deleted sessions come back as tombstones so a client can drop its cached copy. Omit since for every session from the beginning. Page with next_since and next_after_id while has_more is true; keep the last pair as the cursor for the next sync.",
+                "description": "The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted. since is the server_time of the previous response; the server keeps no record of past syncs. When the server cannot vouch for a delta — since is missing, older than 30 days, or more changed than one response carries — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Telemetry"
                 ],
-                "summary": "Session changes since a cursor",
+                "summary": "Session changes since the last sync",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "RFC3339 cursor (next_since from the previous page)",
+                        "description": "RFC3339 server_time from the previous response",
                         "name": "since",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Session ID tie-break for the cursor (next_after_id)",
-                        "name": "after_id",
-                        "in": "query"
-                    },
-                    {
-                        "maximum": 500,
-                        "minimum": 1,
-                        "type": "integer",
-                        "description": "Page size",
-                        "name": "limit",
                         "in": "query"
                     }
                 ],
@@ -3588,19 +3574,16 @@
         "model.SessionChangesResponse": {
             "type": "object",
             "properties": {
-                "deleted": {
+                "deleted_ids": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.SessionTombstone"
+                        "type": "string"
                     }
                 },
-                "has_more": {
+                "resync_required": {
                     "type": "boolean"
                 },
-                "next_after_id": {
-                    "type": "string"
-                },
-                "next_since": {
+                "server_time": {
                     "type": "string"
                 },
                 "sessions": {
@@ -3836,17 +3819,6 @@
                 },
                 "total_time_ms": {
                     "type": "integer"
-                }
-            }
-        },
-        "model.SessionTombstone": {
-            "type": "object",
-            "properties": {
-                "deleted_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
                 }
             }
         },

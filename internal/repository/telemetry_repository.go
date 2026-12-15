@@ -60,10 +60,17 @@ type TelemetryRepository interface {
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 
-	// ListSessionChanges returns a user's sessions, deleted ones included,
-	// whose (updated_at, id) is after the cursor and whose updated_at is before
-	// settledBefore, oldest change first. A nil since starts from the beginning.
-	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, settledBefore time.Time, limit int) ([]model.Session, error)
+	// ListSessionChanges returns a user's live sessions changed after the given
+	// time, oldest first, at most limit of them.
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]model.Session, error)
+
+	// ListSessionDeletions returns the ids of sessions the user deleted after
+	// the given time, oldest first, at most limit of them.
+	ListSessionDeletions(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]uuid.UUID, error)
+
+	// PurgeSessionDeletions removes deletion records older than before and
+	// reports how many it removed.
+	PurgeSessionDeletions(ctx context.Context, before time.Time) (int64, error)
 
 	// ListSummaryBriefs returns the list-row slice of each session's summary,
 	// for those that have one.
@@ -248,6 +255,13 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 		return fmt.Errorf("delete session: %w", err)
 	}
 
+	// The record other devices learn the deletion from: id and time only.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO session_deletions (session_id, user_id, deleted_at)
+		VALUES ($1, $2, NOW())
+		ON CONFLICT (session_id) DO NOTHING`, id, userID); err != nil {
+		return fmt.Errorf("delete session: record deletion: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, recomputeBestsForSessionSQL, id); err != nil {
 		return fmt.Errorf("delete session: recompute personal bests: %w", err)
 	}
@@ -797,37 +811,44 @@ func (r *telemetryRepository) GetAllSamplesForSession(ctx context.Context, sessi
 	return samples, nil
 }
 
-// ListSessionChanges walks (updated_at, id) as a keyset so a page boundary that
-// falls inside a run of identical timestamps — a bulk re-score stamps many rows
-// with the same now() — neither repeats nor skips rows.
-//
-// settledBefore keeps rows written in the last few seconds out of the page. A
-// transaction stamps updated_at when it starts and becomes visible when it
-// commits; a cursor taken past a row that has not committed yet would step over
-// it for good. Holding the newest few seconds back gives those time to land.
-func (r *telemetryRepository) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, settledBefore time.Time, limit int) ([]model.Session, error) {
-	var from time.Time
-	if since != nil {
-		from = *since
-	}
-	after := uuid.Nil
-	if afterID != nil {
-		after = *afterID
-	}
+// ListSessionChanges is a plain "changed after" read. Deleted sessions are not
+// here — their ids come from ListSessionDeletions, so nothing of a deleted
+// session is ever sent again.
+func (r *telemetryRepository) ListSessionChanges(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := r.db.SelectContext(ctx, &out, `
 		SELECT `+sessionColumns+`
 		FROM sessions
-		WHERE user_id = $1
-		  AND (updated_at, id) > ($2, $3)
-		  AND updated_at < $4
+		WHERE user_id = $1 AND deleted = false AND updated_at > $2
 		ORDER BY updated_at, id
-		LIMIT $5`,
-		userID, from, after, settledBefore, limit)
+		LIMIT $3`,
+		userID, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list session changes: %w", err)
 	}
 	return out, nil
+}
+
+func (r *telemetryRepository) ListSessionDeletions(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]uuid.UUID, error) {
+	var out []uuid.UUID
+	err := r.db.SelectContext(ctx, &out, `
+		SELECT session_id FROM session_deletions
+		WHERE user_id = $1 AND deleted_at > $2
+		ORDER BY deleted_at, session_id
+		LIMIT $3`,
+		userID, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list session deletions: %w", err)
+	}
+	return out, nil
+}
+
+func (r *telemetryRepository) PurgeSessionDeletions(ctx context.Context, before time.Time) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM session_deletions WHERE deleted_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("purge session deletions: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 func (r *telemetryRepository) ListSummaryBriefs(ctx context.Context, sessionIDs []uuid.UUID) ([]model.SessionSummaryBrief, error) {

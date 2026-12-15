@@ -26,6 +26,8 @@ type fakeTelemetryRepo struct {
 	summaries       map[uuid.UUID]*model.SessionSummary
 	chunks          map[string]bool // key: sessionID + ":" + chunkIndex
 	classifiedLaps  []model.Lap     // captured by UpdateLapQualities
+	changes         []model.Session // returned by ListSessionChanges
+	deletions       []uuid.UUID     // returned by ListSessionDeletions
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -72,8 +74,14 @@ func (f *fakeTelemetryRepo) DeleteSession(_ context.Context, id uuid.UUID) error
 func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
 	return nil, 0, nil
 }
-func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ *time.Time, _ *uuid.UUID, _ time.Time, _ int) ([]model.Session, error) {
-	return nil, nil
+func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]model.Session, error) {
+	return f.changes, nil
+}
+func (f *fakeTelemetryRepo) ListSessionDeletions(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]uuid.UUID, error) {
+	return f.deletions, nil
+}
+func (f *fakeTelemetryRepo) PurgeSessionDeletions(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
 }
 func (f *fakeTelemetryRepo) ListSummaryBriefs(_ context.Context, _ []uuid.UUID) ([]model.SessionSummaryBrief, error) {
 	return nil, nil
@@ -779,4 +787,57 @@ func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Len(t, repo.samples, 2, "a replayed chunk must be a no-op, not a second insert")
+}
+
+func TestListSessionChanges_ResyncWhenTheServerCannotVouchForADelta(t *testing.T) {
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
+	user := uuid.New()
+	now := time.Now()
+	tooOld := now.Add(-model.SessionDeletionRetention - time.Hour)
+	future := now.Add(time.Hour)
+
+	for name, since := range map[string]*time.Time{
+		"no since":        nil,
+		"older than 30 d": &tooOld,
+		"in the future":   &future,
+	} {
+		resp, err := svc.ListSessionChanges(context.Background(), user, since)
+		require.NoError(t, err, name)
+		assert.True(t, resp.ResyncRequired, name)
+		assert.Empty(t, resp.Sessions, name)
+		assert.Empty(t, resp.DeletedIDs, name)
+		assert.WithinDuration(t, now, resp.ServerTime, time.Minute, name)
+	}
+}
+
+func TestListSessionChanges_ReturnsTheDeltaAndServerTime(t *testing.T) {
+	repo := newFakeRepo()
+	gone := uuid.New()
+	repo.changes = []model.Session{{ID: uuid.New()}}
+	repo.deletions = []uuid.UUID{gone}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-48 * time.Hour)
+
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since)
+
+	require.NoError(t, err)
+	assert.False(t, resp.ResyncRequired)
+	assert.Len(t, resp.Sessions, 1)
+	assert.Equal(t, []uuid.UUID{gone}, resp.DeletedIDs)
+	assert.True(t, resp.ServerTime.After(since))
+}
+
+func TestListSessionChanges_ResyncWhenMoreChangedThanOneResponseCarries(t *testing.T) {
+	repo := newFakeRepo()
+	for i := 0; i < 501; i++ {
+		repo.changes = append(repo.changes, model.Session{ID: uuid.New()})
+	}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-time.Hour)
+
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since)
+
+	require.NoError(t, err)
+	assert.True(t, resp.ResyncRequired)
+	assert.Empty(t, resp.Sessions, "a device that far behind rebuilds instead of paging")
 }

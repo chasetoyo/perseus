@@ -243,8 +243,9 @@ func TestListConfigBestsBefore_OnlyEarlierSessions(t *testing.T) {
 	assert.Empty(t, first, "nothing came before the first visit")
 }
 
-// The change feed carries deletions as tombstones and pages by (updated_at, id).
-func TestListSessionChanges_IncludesDeletionsAndPages(t *testing.T) {
+// The feed lists live sessions changed after a time, and deletions as ids from a
+// table of their own, which a purge empties once they are past retention.
+func TestSessionChanges_LiveRowsAndDeletionIDs(t *testing.T) {
 	db := testDB(t)
 	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
 	ctx := context.Background()
@@ -254,28 +255,48 @@ func TestListSessionChanges_IncludesDeletionsAndPages(t *testing.T) {
 	a := sessionAt(t, db, telemetry, userID, configID, day(2026, 8, 3), 91_000)
 	b := sessionAt(t, db, telemetry, userID, configID, day(2026, 8, 4), 90_000)
 	require.NoError(t, telemetry.DeleteSession(ctx, a.ID))
-	// Stamp both identically, as a bulk re-score would, to exercise the tie-break.
-	_, err := db.Exec(`UPDATE sessions SET updated_at = '2026-10-01T00:00:00Z' WHERE user_id = $1`, userID)
+
+	epoch := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	changed, err := telemetry.ListSessionChanges(ctx, userID, epoch, 10)
 	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, b.ID, changed[0].ID, "a deleted session is never sent again, only its id")
+
+	deleted, err := telemetry.ListSessionDeletions(ctx, userID, epoch, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{a.ID}, deleted)
+
+	// Another user sees neither.
+	other := newUser(t, db)
+	none, err := telemetry.ListSessionDeletions(ctx, other, epoch, 10)
+	require.NoError(t, err)
+	assert.Empty(t, none)
 
 	future := time.Now().Add(time.Hour)
-	page1, err := telemetry.ListSessionChanges(ctx, userID, nil, nil, future, 1)
+	later, err := telemetry.ListSessionChanges(ctx, userID, future, 10)
 	require.NoError(t, err)
-	require.Len(t, page1, 1)
-	page2, err := telemetry.ListSessionChanges(ctx, userID, &page1[0].UpdatedAt, &page1[0].ID, future, 1)
-	require.NoError(t, err)
-	require.Len(t, page2, 1)
-	assert.NotEqual(t, page1[0].ID, page2[0].ID, "a tie on updated_at neither repeats nor skips")
+	assert.Empty(t, later, "nothing changed after the given time")
+}
 
-	byID := map[uuid.UUID]model.Session{page1[0].ID: page1[0], page2[0].ID: page2[0]}
-	assert.True(t, byID[a.ID].Deleted, "the deleted session comes back as a tombstone")
-	assert.False(t, byID[b.ID].Deleted)
+func TestPurgeSessionDeletions_DropsRecordsPastRetention(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
 
-	page3, err := telemetry.ListSessionChanges(ctx, userID, &page2[0].UpdatedAt, &page2[0].ID, future, 1)
+	old := sessionAt(t, db, telemetry, userID, configID, day(2026, 8, 3), 91_000)
+	recent := sessionAt(t, db, telemetry, userID, configID, day(2026, 8, 4), 90_000)
+	require.NoError(t, telemetry.DeleteSession(ctx, old.ID))
+	require.NoError(t, telemetry.DeleteSession(ctx, recent.ID))
+	_, err := db.Exec(`UPDATE session_deletions SET deleted_at = now() - interval '31 days' WHERE session_id = $1`, old.ID)
 	require.NoError(t, err)
-	assert.Empty(t, page3)
 
-	settled, err := telemetry.ListSessionChanges(ctx, userID, nil, nil, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), 10)
+	n, err := telemetry.PurgeSessionDeletions(ctx, time.Now().Add(-model.SessionDeletionRetention))
 	require.NoError(t, err)
-	assert.Empty(t, settled, "rows newer than the settle boundary wait for the next sync")
+	assert.EqualValues(t, 1, n)
+
+	left, err := telemetry.ListSessionDeletions(ctx, userID, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{recent.ID}, left)
 }
