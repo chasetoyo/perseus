@@ -2,7 +2,9 @@ package repository_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -295,4 +297,68 @@ func TestConfigVisibility_OfficialLayoutVisibleToStranger(t *testing.T) {
 		names[c.ID.String()] = true
 	}
 	require.True(t, names[configID], "an official layout must stay visible to a stranger")
+}
+
+// HasSessions is a computed column on every read and on the RETURNING of a
+// config insert or update — the real SQL is the only place a wrong table
+// reference in that subquery would show up.
+func TestTrackRepository_HasSessionsReflectsLiveSessions(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Locking Circuit"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+	cfg, err := repo.CreateConfig(ctx, track.ID.String(), owner, model.CreateTrackConfigInput{Name: "Full Course"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM track_configs WHERE id = $1", cfg.ID) })
+	assert.False(t, cfg.HasSessions, "a new layout has nothing timed on it")
+
+	has, err := repo.ConfigHasSessions(ctx, cfg.ID.String())
+	require.NoError(t, err)
+	assert.False(t, has)
+
+	session, err := telemetry.CreateSession(ctx, owner, &cfg.ID, nil, model.SessionTypeCircuit, model.SessionStatusActive, time.Now().UTC())
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM sessions WHERE id = $1", session.ID) })
+
+	has, err = repo.ConfigHasSessions(ctx, cfg.ID.String())
+	require.NoError(t, err)
+	assert.True(t, has)
+	has, err = repo.TrackHasSessions(ctx, track.ID.String())
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	got, err := repo.GetWithConfigs(ctx, owner, track.ID.String())
+	require.NoError(t, err)
+	require.Len(t, got.Configs, 1)
+	assert.True(t, got.Configs[0].HasSessions)
+
+	listed, err := repo.ListWithConfigs(ctx, owner, model.TrackQueryParams{Limit: 500})
+	require.NoError(t, err)
+	found := false
+	for _, tw := range listed {
+		for _, c := range tw.Configs {
+			if c.ID == cfg.ID {
+				found = true
+				assert.True(t, c.HasSessions)
+			}
+		}
+	}
+	assert.True(t, found, "the layout is listed")
+
+	line := json.RawMessage(`[]`)
+	updated, err := repo.UpdateConfig(ctx, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{SampleDrivingLine: &line})
+	require.NoError(t, err)
+	assert.True(t, updated.HasSessions, "RETURNING reports the lock too")
+
+	// A deleted session no longer holds the layout in place.
+	require.NoError(t, telemetry.DeleteSession(ctx, session.ID))
+	has, err = repo.ConfigHasSessions(ctx, cfg.ID.String())
+	require.NoError(t, err)
+	assert.False(t, has)
 }

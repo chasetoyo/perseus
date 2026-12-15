@@ -21,6 +21,11 @@ import (
 // a track (or an admin) may mutate it or its configs; an unowned track
 // (NULL user_id — the seeded circuits, or a track orphaned by user
 // deletion) can only be mutated by an admin.
+//
+// Editing is further locked by history: a track or layout that sessions have
+// been timed on cannot be edited by anyone, admins included, because its
+// timing lines are what those laps were measured against. Creating a new
+// layout is how a driver changes one that is locked. See assertEditable.
 type TrackService interface {
 	CreateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, input model.CreateTrackInput) (*model.Track, error)
 	UpdateTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string, input model.UpdateTrackInput) (*model.Track, error)
@@ -112,6 +117,10 @@ func (s *trackService) UpdateTrack(ctx context.Context, callerID uuid.UUID, isAd
 		if err != model.ErrNotFound && err != model.ErrForbidden {
 			s.log.Error("failed to authorize track update", zap.String("track_id", id), zap.Error(err))
 		}
+		return nil, err
+	}
+
+	if err := s.assertTrackEditable(ctx, isAdmin, id); err != nil {
 		return nil, err
 	}
 
@@ -249,6 +258,12 @@ func (s *trackService) UpdateTrackConfig(ctx context.Context, callerID uuid.UUID
 		return nil, err
 	}
 
+	if !isLockExempt(input) {
+		if err := s.assertConfigEditable(ctx, isAdmin, trackID, configID); err != nil {
+			return nil, err
+		}
+	}
+
 	// Same reasoning as CreateTrackConfig: listing sorts official first, so
 	// only an admin may declare a layout official.
 	if !isAdmin && input.Official != nil {
@@ -348,6 +363,85 @@ func (s *trackService) authorizeConfigMutation(ctx context.Context, callerID uui
 		return nil
 	}
 	return model.ErrForbidden
+}
+
+// assertTrackEditable enforces the edit lock on a track: it must be one a
+// driver created (an owned row, not a seeded circuit) and no session may have
+// been timed on any of its layouts. Runs after authorization, so a caller who
+// may not touch the track at all still sees ErrForbidden rather than learning
+// whether it has history.
+//
+// An admin is exempt from the "driver created" half, so the seeded catalog can
+// still be corrected while nobody has driven it — but not from the sessions
+// half, which protects lap times rather than ownership.
+func (s *trackService) assertTrackEditable(ctx context.Context, isAdmin bool, trackID string) error {
+	if !isAdmin {
+		ownerID, _, err := s.repo.Owner(ctx, trackID)
+		if err != nil {
+			return err
+		}
+		if ownerID == nil {
+			return model.ErrForbidden
+		}
+	}
+	has, err := s.repo.TrackHasSessions(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	if has {
+		return fmt.Errorf("%w: track has sessions", model.ErrLocked)
+	}
+	return nil
+}
+
+// assertConfigEditable is assertTrackEditable for one layout: it must have
+// been created by a driver (created_by set — a seeded layout is nobody's)
+// and have no sessions timed on it. The same admin exemption applies.
+func (s *trackService) assertConfigEditable(ctx context.Context, isAdmin bool, trackID, configID string) error {
+	if !isAdmin {
+		createdBy, _, err := s.repo.ConfigCreator(ctx, trackID, configID)
+		if err != nil {
+			return err
+		}
+		if createdBy == nil {
+			return model.ErrForbidden
+		}
+	}
+	has, err := s.repo.ConfigHasSessions(ctx, configID)
+	if err != nil {
+		return err
+	}
+	if has {
+		return fmt.Errorf("%w: layout has sessions", model.ErrLocked)
+	}
+	return nil
+}
+
+// isLockExempt reports whether a layout update touches only fields that do
+// not change what a lap time on the layout means, and so may go through on a
+// locked layout:
+//
+//   - sample_driving_line is illustration. The app backfills it from a
+//     driver's first lap *after* that session uploads, which is exactly when
+//     the layout becomes locked; refusing it would mean no layout ever gets a
+//     drawn outline from a real lap.
+//   - deleted is removal, not editing. Deleting a layout is governed by
+//     authorization alone, as DeleteTrackConfig is.
+//
+// Anything else in the payload — a name, a timing line, a flag — puts the
+// whole request under the lock.
+func isLockExempt(input model.UpdateTrackConfigInput) bool {
+	return input.Name == nil &&
+		input.IsDefault == nil &&
+		input.Official == nil &&
+		input.BridgeToGate == nil &&
+		input.HillClimb == nil &&
+		input.HillClimbWithoutStart == nil &&
+		input.LengthM == nil &&
+		input.StartLine == nil &&
+		input.SplitLines == nil &&
+		input.FinishLine == nil &&
+		input.Corners == nil
 }
 
 // ─── Validation helpers ────────────────────────────────────────────────────────

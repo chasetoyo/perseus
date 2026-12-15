@@ -217,3 +217,30 @@ Not a fact, and not sourceable. There is no canonical answer to "where does
 sector 2 begin" at a club track, and at professional circuits the splits are
 series-specific. Treat it as a product decision — an even distance division by
 default, corrected by drivers — rather than something to look up.
+
+## Who may edit a track or layout
+
+A track or layout can be edited only while it is **driver-created** and has
+**no sessions** timed on it. Everything else is locked, and the API answers
+`409 {"error":"locked"}`.
+
+- **Driver-created** means `tracks.user_id` / `track_configs.created_by` is set.
+  A seeded row is nobody's and is never editable by a driver. Admins are exempt
+  from this half only, so the catalog can still be corrected while nobody has
+  driven it.
+- **No sessions** means no non-deleted `sessions` row references the layout (for
+  a track: any of its layouts, deleted ones included). This half binds admins
+  too: a layout's timing lines are what its laps were measured against, so
+  moving them would silently change what every lap time on it means. To change
+  a locked layout, create a new one.
+- **Exempt:** a layout update that carries only `sample_driving_line` and/or
+  `deleted`. The app backfills the driving line from the first lap *after* the
+  session that locked the layout uploads, and deleting is governed by
+  authorization alone.
+- Every layout read reports the lock as `has_sessions`. A session being created
+  or deleted bumps its track's `updated_at`, so `updated_after` sync picks the
+  change up.
+- The check runs just before the write, not in the same statement. A session
+  that lands in between can let one last edit through. That window is
+  milliseconds, and the app only offers editing on a layout it already sees as
+  unlocked.

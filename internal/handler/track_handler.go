@@ -181,7 +181,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 
 // UpdateTrack godoc
 // @Summary      Update a track
-// @Description  Partially updates a track resource
+// @Description  Partially updates a track resource. Only a driver-created track with no sessions on any of its layouts can be edited; otherwise 409 {"error":"locked"}.
 // @Tags         Tracks
 // @Accept       json
 // @Produce      json
@@ -192,6 +192,7 @@ func (h *TrackHandler) createTrack(c *gin.Context) {
 // @Failure      400      {object}  model.ErrorResponse
 // @Failure      403      {object}  model.ErrorResponse
 // @Failure      404      {object}  model.ErrorResponse
+// @Failure      409      {object}  model.ErrorResponse  "locked: the track has sessions"
 // @Failure      500      {object}  model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID} [put]
 func (h *TrackHandler) updateTrack(c *gin.Context) {
@@ -302,7 +303,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 
 // UpdateTrackConfig godoc
 // @Summary      Update a track configuration
-// @Description  Partially updates a configuration for a track
+// @Description  Partially updates a configuration for a track. Only a driver-created layout with no sessions can be edited; otherwise 409 {"error":"locked"}. An update carrying only sample_driving_line and/or deleted is exempt.
 // @Tags         TrackConfigs
 // @Accept       json
 // @Produce      json
@@ -314,6 +315,7 @@ func (h *TrackHandler) createTrackConfig(c *gin.Context) {
 // @Failure      400       {object}  model.ErrorResponse
 // @Failure      403       {object}  model.ErrorResponse
 // @Failure      404       {object}  model.ErrorResponse
+// @Failure      409       {object}  model.ErrorResponse  "locked: the layout has sessions"
 // @Failure      500       {object}  model.ErrorResponse
 // @Router       /api/v1/tracks/{trackID}/configs/{configID} [put]
 func (h *TrackHandler) updateTrackConfig(c *gin.Context) {
@@ -391,6 +393,10 @@ func (h *TrackHandler) respondTrackError(c *gin.Context, err error, logMsg strin
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	case errors.Is(err, model.ErrLocked):
+		// Its own body, not "conflict": the app shows the layout as locked and
+		// offers to copy it, which a generic clash would not justify.
+		c.JSON(http.StatusConflict, gin.H{"error": "locked"})
 	case errors.Is(err, model.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "conflict"})
 	default:

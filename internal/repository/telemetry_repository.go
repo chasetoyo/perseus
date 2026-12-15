@@ -95,6 +95,7 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
 	}
+	r.touchTrackForConfig(ctx, trackConfigID)
 	return &s, nil
 }
 
@@ -112,6 +113,7 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 	if err != nil {
 		return nil, fmt.Errorf("create backfill session: %w", err)
 	}
+	r.touchTrackForConfig(ctx, trackConfigID)
 	return &s, nil
 }
 
@@ -206,20 +208,40 @@ func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, s
 }
 
 func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) error {
-	res, err := r.db.ExecContext(ctx, `
+	var trackConfigID *uuid.UUID
+	err := r.db.QueryRowxContext(ctx, `
 		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND deleted = false`, id)
+		WHERE id = $1 AND deleted = false
+		RETURNING track_config_id`, id).Scan(&trackConfigID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("check rows affected: %w", err)
-	}
-	if rows == 0 {
-		return model.ErrNotFound
-	}
+	r.touchTrackForConfig(ctx, trackConfigID)
 	return nil
+}
+
+// touchTrackForConfig bumps the updated_at of the track a layout belongs to.
+//
+// A layout's has_sessions flips when its first session lands or its last one
+// is deleted, but nothing on the track or layout row changes — and the app
+// syncs tracks with updated_after, so without this a driver's catalog would
+// keep showing a layout as editable after they had timed on it. Best effort:
+// the session is already written, and a missed touch costs a stale lock badge
+// until the weekly full rebuild, which the server re-checks on edit anyway.
+func (r *telemetryRepository) touchTrackForConfig(ctx context.Context, trackConfigID *uuid.UUID) {
+	if trackConfigID == nil {
+		return
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE tracks SET updated_at = NOW()
+		WHERE id = (SELECT track_id FROM track_configs WHERE id = $1)`, *trackConfigID)
+	if err != nil {
+		r.log.Warn("failed to touch track after session change",
+			zap.String("track_config_id", trackConfigID.String()), zap.Error(err))
+	}
 }
 
 func (r *telemetryRepository) ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error) {

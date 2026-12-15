@@ -730,6 +730,13 @@ CREATE INDEX idx_samples_session_lap_dist ON public.telemetry_samples USING btre
 
 
 --
+-- Name: idx_sessions_track_config_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_track_config_id ON public.sessions USING btree (track_config_id) WHERE ((deleted = false) AND (track_config_id IS NOT NULL));
+
+
+--
 -- Name: idx_sessions_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1103,4 +1110,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260901000001'),
     ('20260901000002'),
     ('20260901000003'),
-    ('20260906000001');
+    ('20260906000001'),
+    ('20261214000001');
