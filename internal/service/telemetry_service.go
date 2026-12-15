@@ -427,9 +427,10 @@ func (s *telemetryService) GetSessionByID(ctx context.Context, sessionID, userID
 // they ever drove there — and, through the Pace reference ladder, changing the
 // score of every session that follows.
 //
-// The recompute runs after the delete and its failure does not fail the
-// request: the session is gone, which is what the driver asked for, and a stale
-// best is a smaller wrong than a delete that reports failure after succeeding.
+// The repository re-elects the bests in the same transaction as the delete, so
+// a best can no longer outlive its session. The progress hook below is kept for
+// whatever else a deletion should trigger; for bests it now finds nothing left
+// to do, and its failure still does not fail a delete that succeeded.
 func (s *telemetryService) DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) error {
 	// First ensure the session exists and is owned by the user.
 	_, err := s.GetSessionByID(ctx, sessionID, userID)

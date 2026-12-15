@@ -280,3 +280,130 @@ func TestListProgressGroupsBySessionAndSkipsDirtyOnes(t *testing.T) {
 	assert.True(t, points[0].SessionDate.Before(points[1].SessionDate) ||
 		points[0].SessionDate.Equal(points[1].SessionDate))
 }
+
+// ── Bests never outlive their session ────────────────────────────────────────
+
+// Deleting a session re-elects its best in the same transaction. There is no
+// second step left for a caller to forget or for a failure to skip.
+func TestDeleteSession_ReelectsTheBestOnItsOwn(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	repo := repository.NewProgressRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+	slow, slowLap := closedSession(t, db, telemetry, userID, configID, nil, 92_000, model.LapQualityClean)
+	fast, fastLap := closedSession(t, db, telemetry, userID, configID, nil, 88_000, model.LapQualityClean)
+	_, err := repo.UpsertPersonalBest(ctx, bestFor(userID, configID, nil, slowLap, slow.ID, 92_000))
+	require.NoError(t, err)
+	_, err = repo.UpsertPersonalBest(ctx, bestFor(userID, configID, nil, fastLap, fast.ID, 88_000))
+	require.NoError(t, err)
+
+	require.NoError(t, telemetry.DeleteSession(ctx, fast.ID))
+
+	stored, err := repo.GetPersonalBest(ctx, userID, configID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, slow.ID, stored.SessionID)
+	assert.Equal(t, 92_000, stored.DurationMS)
+
+	var left int
+	require.NoError(t, db.Get(&left,
+		`SELECT COUNT(*) FROM personal_bests WHERE session_id = $1`, fast.ID))
+	assert.Zero(t, left, "no row may still point at the deleted session")
+}
+
+// A summary that finishes after its session was deleted must not plant a best
+// for it.
+func TestUpsertPersonalBest_RefusesADeletedSession(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	repo := repository.NewProgressRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+	sess, lap := closedSession(t, db, telemetry, userID, configID, nil, 90_000, model.LapQualityClean)
+	require.NoError(t, telemetry.DeleteSession(ctx, sess.ID))
+
+	changed, err := repo.UpsertPersonalBest(ctx, bestFor(userID, configID, nil, lap, sess.ID, 90_000))
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	_, err = repo.GetPersonalBest(ctx, userID, configID, nil)
+	assert.ErrorIs(t, err, model.ErrNotFound)
+}
+
+// A leftover from an older build — a best whose session is deleted — is never
+// shown, whether listed or looked up for a delta.
+func TestPersonalBestReads_SkipALeftoverFromADeletedSession(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	repo := repository.NewProgressRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+	sess, lap := closedSession(t, db, telemetry, userID, configID, nil, 90_000, model.LapQualityClean)
+	_, err := repo.UpsertPersonalBest(ctx, bestFor(userID, configID, nil, lap, sess.ID, 90_000))
+	require.NoError(t, err)
+
+	// Deleted the way the old code could leave it: the session flagged, the
+	// best untouched.
+	_, err = db.Exec(`UPDATE sessions SET deleted = true, deleted_at = NOW() WHERE id = $1`, sess.ID)
+	require.NoError(t, err)
+
+	_, err = repo.GetPersonalBest(ctx, userID, configID, nil)
+	assert.ErrorIs(t, err, model.ErrNotFound)
+
+	bests, err := repo.ListPersonalBests(ctx, userID)
+	require.NoError(t, err)
+	assert.Empty(t, bests)
+}
+
+// Deleting an account deletes every session, so every best goes with them; a
+// restored account starts with neither.
+func TestSoftDeleteUser_ClearsPersonalBests(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	repo := repository.NewProgressRepository(db, zap.NewNop())
+	users := repository.NewUserRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+	sess, lap := closedSession(t, db, telemetry, userID, configID, nil, 90_000, model.LapQualityClean)
+	_, err := repo.UpsertPersonalBest(ctx, bestFor(userID, configID, nil, lap, sess.ID, 90_000))
+	require.NoError(t, err)
+
+	require.NoError(t, users.SoftDelete(ctx, userID))
+	_, err = users.Restore(ctx, userID)
+	require.NoError(t, err)
+
+	var left int
+	require.NoError(t, db.Get(&left, `SELECT COUNT(*) FROM personal_bests WHERE user_id = $1`, userID))
+	assert.Zero(t, left)
+	bests, err := repo.ListPersonalBests(ctx, userID)
+	require.NoError(t, err)
+	assert.Empty(t, bests)
+}
+
+// Progress and its improvement figure are read live, so a deleted session
+// drops out of them the moment it is deleted — nothing to recompute.
+func TestListProgress_DropsADeletedSession(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	repo := repository.NewProgressRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+	kept, _ := closedSession(t, db, telemetry, userID, configID, nil, 92_000, model.LapQualityClean)
+	gone, _ := closedSession(t, db, telemetry, userID, configID, nil, 88_000, model.LapQualityClean)
+	require.NoError(t, telemetry.DeleteSession(ctx, gone.ID))
+
+	points, err := repo.ListProgress(ctx, userID, configID, nil, false)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, kept.ID, points[0].SessionID)
+}
