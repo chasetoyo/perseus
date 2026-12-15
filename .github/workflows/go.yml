@@ -47,6 +47,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Check versions are in sync
+        run: ./scripts/check-version.sh
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod

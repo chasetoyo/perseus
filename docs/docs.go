@@ -2504,7 +2504,7 @@ const docTemplate = `{
         },
         "/version": {
             "get": {
-                "description": "Returns the service name and version metadata",
+                "description": "Returns the service name, semantic version, and (when deployed) the commit SHA",
                 "produces": [
                     "application/json"
                 ],
@@ -2535,6 +2535,9 @@ const docTemplate = `{
         "main.versionResponse": {
             "type": "object",
             "properties": {
+                "commit": {
+                    "type": "string"
+                },
                 "service": {
                     "type": "string"
                 },
@@ -2554,7 +2557,9 @@ const docTemplate = `{
             "properties": {
                 "chunk_index": {
                     "description": "ChunkIndex is this request's position in the upload, zero-based. Ignored\nunless UploadID is set, since without one there is nothing to group\nchunks by. Re-sending a chunk already accepted is a no-op.",
-                    "type": "integer"
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 0
                 },
                 "ended_at": {
                     "type": "string"
@@ -2564,7 +2569,9 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "samples": {
+                    "description": "At most 50,000 samples per request (about 17.5 MB). A longer recording is\nuploaded as several chunks; see ChunkIndex.",
                     "type": "array",
+                    "maxItems": 50000,
                     "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/model.IngestSampleInput"
@@ -2586,7 +2593,8 @@ const docTemplate = `{
                 },
                 "upload_id": {
                     "description": "UploadID identifies one recorded session across retries and chunks. Supply\nit and a repeated request returns the session already created rather than\ncreating a second one; omit it and the server falls back to matching on\noverlapping time ranges, which cannot see historical sessions.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                 },
                 "vehicle_id": {
                     "description": "VehicleID names the car this session was run in. Omit it and the\ndriver's default vehicle is used; send null to record a session\nagainst no vehicle at all. See OptionalUUID for why the difference\nhas to survive decoding.",
@@ -2647,7 +2655,8 @@ const docTemplate = `{
                     "$ref": "#/definitions/model.DeviceType"
                 },
                 "mac_address": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 64
                 }
             }
         },
@@ -2660,19 +2669,26 @@ const docTemplate = `{
             ],
             "properties": {
                 "birthday": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 10
                 },
                 "first_name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "gender": {
-                    "type": "string"
+                    "description": "gender column is varchar(10)",
+                    "type": "string",
+                    "maxLength": 10
                 },
                 "height_cm": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 300,
+                    "minimum": 0
                 },
                 "last_name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "username": {
                     "type": "string",
@@ -2680,7 +2696,9 @@ const docTemplate = `{
                     "minLength": 3
                 },
                 "weight_kg": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 700,
+                    "minimum": 0
                 }
             }
         },
@@ -2745,7 +2763,8 @@ const docTemplate = `{
                     "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "length_m": {
                     "type": "integer"
@@ -4030,7 +4049,8 @@ const docTemplate = `{
                     "$ref": "#/definitions/model.DeviceType"
                 },
                 "mac_address": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 64
                 }
             }
         },
@@ -4038,19 +4058,26 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "birthday": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 10
                 },
                 "first_name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "gender": {
-                    "type": "string"
+                    "description": "gender column is varchar(10)",
+                    "type": "string",
+                    "maxLength": 10
                 },
                 "height_cm": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 300,
+                    "minimum": 0
                 },
                 "last_name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "username": {
                     "type": "string",
@@ -4058,7 +4085,9 @@ const docTemplate = `{
                     "minLength": 3
                 },
                 "weight_kg": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 700,
+                    "minimum": 0
                 }
             }
         },
@@ -4069,7 +4098,8 @@ const docTemplate = `{
             ],
             "properties": {
                 "profile_photo_url": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 2048
                 }
             }
         },
@@ -4101,7 +4131,8 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "official": {
                     "type": "boolean"
@@ -4130,13 +4161,15 @@ const docTemplate = `{
                     "$ref": "#/definitions/model.TrackCenter"
                 },
                 "country": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                 },
                 "length_m": {
                     "type": "integer"
                 },
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 255
                 },
                 "official": {
                     "type": "boolean"
@@ -4270,7 +4303,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "1.0",
+	Version:          "0.1.0",
 	Host:             "localhost:8080",
 	BasePath:         "/",
 	Schemes:          []string{"http", "https"},

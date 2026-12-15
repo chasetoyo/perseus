@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 
+	"perseus"
+
 	"github.com/joho/godotenv"
 )
 
@@ -17,6 +19,8 @@ type Config struct {
 	FirebaseAPIKey         string
 	ServiceName            string
 	ServiceVersion         string
+	// CommitSHA identifies the deployed build. Set by the deploy workflow; empty locally.
+	CommitSHA              string
 	RedisURL               string
 	MQTTBrokerURL          string
 	MQTTTopicPrefix        string
@@ -44,7 +48,8 @@ func Load() (*Config, error) {
 		FirebaseServiceAccount: os.Getenv("FIREBASE_SERVICE_ACCOUNT"),
 		FirebaseAPIKey:         getEnv("FIREBASE_API_KEY", ""),
 		ServiceName:            getEnv("SERVICE_NAME", "perseus"),
-		ServiceVersion:         getEnv("SERVICE_VERSION", "0.1.0"),
+		ServiceVersion:         perseus.Version(),
+		CommitSHA:              os.Getenv("COMMIT_SHA"),
 		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379"),
 		MQTTBrokerURL:          getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
 		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "orion"),

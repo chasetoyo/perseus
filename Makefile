@@ -35,10 +35,18 @@ DB_DSN      = postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NA
 MIGRATE_CMD = docker compose run --rm dbmate
 
 # Build flags
-LDFLAGS     = -X main.version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-BUILD_FLAGS = -ldflags="$(LDFLAGS)" -v
+# The version comes from the VERSION file, embedded by version.go (no ldflags needed).
+BUILD_FLAGS = -v
 
-.PHONY: all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
+.PHONY: check-version set-version all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
+
+# Version: VERSION is the single source of truth.
+check-version:
+	@./scripts/check-version.sh
+
+# Usage: make set-version V=1.2.3
+set-version:
+	@./scripts/set-version.sh "$(V)"
 
 # Swagger
 swagger:
@@ -115,5 +123,7 @@ help:
 	@echo "  docker-up     : Start all services"
 	@echo "  docker-down   : Stop all services"
 	@echo "  docker-logs   : View container logs"
+	@echo "  check-version : Verify VERSION, swagger and docs agree"
+	@echo "  set-version   : Set the version everywhere (make set-version V=1.2.3)"
 	@echo "  deps          : Tidy Go modules"
 	@echo "  help          : Show this help message"

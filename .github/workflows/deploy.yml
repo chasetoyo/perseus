@@ -90,7 +90,8 @@ jobs:
             --region "${REGION}" \
             --container api \
             --image "${REPO}/api:${SHA}" \
-            --update-env-vars "SERVICE_VERSION=${SHA}"
+            --update-env-vars "COMMIT_SHA=${SHA}" \
+            --remove-env-vars SERVICE_VERSION
 
       - name: Smoke test
         run: |
