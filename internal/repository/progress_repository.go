@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -25,11 +26,11 @@ type ProgressRepository interface {
 	// than as a wildcard. Returns model.ErrNotFound when there is none.
 	GetPersonalBest(ctx context.Context, userID, trackConfigID uuid.UUID, vehicleID *uuid.UUID) (*model.PersonalBest, error)
 
-	// ListConfigBestsExcludingSession returns the driver's quickest clean lap
-	// at one configuration, one row per vehicle, ignoring one session. It
-	// reads the laps table rather than personal_bests precisely so that the
-	// session being scored can be excluded from its own benchmark.
-	ListConfigBestsExcludingSession(ctx context.Context, userID, trackConfigID, excludeSessionID uuid.UUID) ([]model.ConfigBest, error)
+	// ListConfigBestsBefore returns, one row per vehicle, the driver's quickest
+	// clean lap at one configuration in any session that started before the
+	// given one. That is the benchmark Pace measures a session against: what
+	// the driver had already done when they drove it.
+	ListConfigBestsBefore(ctx context.Context, userID, trackConfigID, sessionID uuid.UUID, startedAt time.Time) ([]model.ConfigBest, error)
 
 	// ListPersonalBests returns every best the driver holds, newest first,
 	// with track, configuration and vehicle names joined in.
@@ -160,37 +161,47 @@ func (r *progressRepository) GetPersonalBest(ctx context.Context, userID, trackC
 	return &pb, nil
 }
 
-// ListConfigBestsExcludingSession returns one row per vehicle — the quickest
-// clean lap that vehicle has recorded at this configuration in any session
-// other than the excluded one.
+// ListConfigBestsBefore reads earlier days from the daily rollups and only the
+// session's own day from the laps table, so a regular with years of history
+// at a layout costs a handful of rollup rows rather than every lap they have
+// driven there.
 //
-// DISTINCT ON does the per-vehicle collapse in the database rather than
-// returning every clean lap the driver has ever driven here for Go to reduce.
-// A regular at one track accumulates thousands of them.
-func (r *progressRepository) ListConfigBestsExcludingSession(ctx context.Context, userID, trackConfigID, excludeSessionID uuid.UUID) ([]model.ConfigBest, error) {
+// "Before" rather than "every other session" is what makes the figure stable.
+// Against every other session, setting a new best would quietly lower the
+// Pace of every older session at the layout; against earlier ones, a score
+// only moves when the history it was measured against changes — an earlier
+// session deleted — and a re-score always gives the same answer.
+func (r *progressRepository) ListConfigBestsBefore(ctx context.Context, userID, trackConfigID, sessionID uuid.UUID, startedAt time.Time) ([]model.ConfigBest, error) {
 	var out []model.ConfigBest
 	err := r.db.SelectContext(ctx, &out, `
-		SELECT DISTINCT ON (s.vehicle_id)
-		       s.vehicle_id,
-		       l.id                                   AS lap_id,
-		       s.id                                   AS session_id,
-		       l.duration_ms,
-		       COALESCE(l.ended_at, s.started_at)     AS achieved_at,
+		WITH candidates AS (
+			SELECT r.vehicle_id, r.best_lap_id AS lap_id, r.best_session_id AS session_id,
+			       r.best_lap_ms AS duration_ms, r.best_achieved_at AS achieved_at
+			FROM daily_lap_rollups r
+			WHERE r.user_id = $1 AND r.track_config_id = $2
+			  AND r.day < ($4::timestamptz AT TIME ZONE 'UTC')::date
+			UNION ALL
+			SELECT s.vehicle_id, l.id, s.id, l.duration_ms, COALESCE(l.ended_at, s.started_at)
+			FROM sessions s
+			JOIN laps l ON l.session_id = s.id
+			           AND l.quality = 'clean'
+			           AND l.duration_ms > 0
+			WHERE s.user_id = $1 AND s.track_config_id = $2
+			  AND s.deleted = false
+			  AND s.id <> $3
+			  AND (s.started_at AT TIME ZONE 'UTC')::date = ($4::timestamptz AT TIME ZONE 'UTC')::date
+			  AND s.started_at < $4
+		)
+		SELECT DISTINCT ON (c.vehicle_id)
+		       c.vehicle_id, c.lap_id, c.session_id, c.duration_ms, c.achieved_at,
 		       v.horsepower, v.weight_lbs
-		FROM sessions s
-		JOIN laps l ON l.session_id = s.id
-		           AND l.quality = 'clean'
-		           AND l.duration_ms > 0
-		LEFT JOIN vehicles v ON v.id = s.vehicle_id
-		WHERE s.user_id = $1
-		  AND s.track_config_id = $2
-		  AND s.deleted = false
-		  AND s.id <> $3
-		ORDER BY s.vehicle_id, l.duration_ms ASC`,
-		userID, trackConfigID, excludeSessionID,
+		FROM candidates c
+		LEFT JOIN vehicles v ON v.id = c.vehicle_id
+		ORDER BY c.vehicle_id, c.duration_ms ASC, c.achieved_at ASC`,
+		userID, trackConfigID, sessionID, startedAt,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("list config bests: %w", err)
+		return nil, fmt.Errorf("list config bests before: %w", err)
 	}
 	return out, nil
 }

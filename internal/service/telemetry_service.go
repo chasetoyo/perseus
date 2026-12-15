@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ type TelemetryService interface {
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error)
 	ListLaps(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	ListSessions(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) (*model.SessionListResponse, error)
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, cursor string) (*model.SessionChangesResponse, error)
 	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
 	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
@@ -49,6 +51,7 @@ type telemetryService struct {
 	segments repository.SegmentRepository
 	corners  repository.CornerRepository
 	computer SummaryComputer
+	queue    AnalysisQueue
 	vehicles vehicleResolver
 	progress progressRecorder
 	log      *zap.Logger
@@ -69,6 +72,9 @@ type TelemetryServiceDeps struct {
 	Corners  repository.CornerRepository
 	// Computer nil makes ComputeSummary report ErrNotImplemented.
 	Computer SummaryComputer
+	// Queue nil leaves a finished upload unsummarised until its summary is
+	// requested; in production it is the analysis job runner.
+	Queue AnalysisQueue
 	// Vehicles nil records every session without a vehicle.
 	Vehicles vehicleResolver
 	// Progress nil skips recomputing personal bests when a session is
@@ -88,6 +94,7 @@ func NewTelemetryService(deps TelemetryServiceDeps) TelemetryService {
 		segments: deps.Segments,
 		corners:  deps.Corners,
 		computer: deps.Computer,
+		queue:    deps.Queue,
 		vehicles: deps.Vehicles,
 		progress: deps.Progress,
 		log:      log,
@@ -282,18 +289,17 @@ func (s *telemetryService) finalizeBackfill(ctx context.Context, sess *model.Ses
 		return fmt.Errorf("close backfill laps: %w", err)
 	}
 
-	// Dispatch rather than compute. Scoring a session means reading back every
+	// Enqueue rather than compute. Scoring a session means reading back every
 	// sample just inserted, and holding the request open for it is what made a
-	// large upload need a five-minute client timeout. DispatchIfAbsent takes a
-	// redis lock and computes in the background, exactly as a live session
-	// does when the sweeper closes it — and a client that polls before it
-	// finishes simply sees a session with no summary yet, which every client
-	// already handles.
-	if s.computer != nil {
-		if err := s.computer.DispatchIfAbsent(ctx, sess.ID); err != nil {
-			s.log.Error("backfill: dispatch summary failed",
+	// large upload need a five-minute client timeout. The job is durable, so
+	// it survives the instance stopping before it runs; a client that polls
+	// before it finishes sees summary_status pending, which it already handles.
+	if s.queue != nil {
+		if err := s.queue.EnqueueSummary(ctx, sess.UserID, sess.ID); err != nil {
+			s.log.Error("backfill: enqueue summary failed",
 				zap.String("session_id", sess.ID.String()), zap.Error(err))
-			// Non-fatal: the session and its samples are persisted successfully.
+			// Non-fatal: the session and its samples are persisted, and the
+			// summary endpoint enqueues it on the first read.
 		}
 	}
 	return nil
@@ -396,6 +402,9 @@ func (s *telemetryService) ListSessions(ctx context.Context, userID uuid.UUID, p
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
+	if err := s.attachBriefs(ctx, sessions); err != nil {
+		return nil, err
+	}
 	return &model.SessionListResponse{
 		Sessions:   sessions,
 		Limit:      params.Limit,
@@ -446,6 +455,10 @@ func (s *telemetryService) DeleteSession(ctx context.Context, sessionID, userID 
 			s.log.Error("recompute personal bests after delete failed",
 				zap.String("session_id", sessionID.String()), zap.Error(err))
 		}
+	}
+	// The delete enqueued a re-score of the layout in its own transaction.
+	if s.queue != nil {
+		s.queue.Wake()
 	}
 	return nil
 }
@@ -607,6 +620,134 @@ func (s *telemetryService) GetCorners(ctx context.Context, sessionID uuid.UUID) 
 func validateSessionType(t model.SessionType) error {
 	if !t.IsValid() {
 		return fmt.Errorf("%w: unsupported session_type %q", model.ErrBadRequest, t)
+	}
+	return nil
+}
+
+// changeOverlap is how far before the client's since the feed looks. A
+// transaction stamps updated_at when it starts and becomes visible when it
+// commits, so a sync that ran in between would otherwise step past a row that
+// lands a moment later. Re-sending a row is harmless; missing one is not.
+const changeOverlap = time.Minute
+
+const (
+	// changesPageSize is how many sessions one feed response carries.
+	changesPageSize = 200
+	// maxFeedDeletions is how many deleted ids the first page will carry. They
+	// are bare ids, so this is generous; past it a rebuild is the cheaper way.
+	maxFeedDeletions = 10000
+)
+
+// feedCursor is where one walk of the feed resumes. It carries the walk's
+// ServerTime so every page reports the same one: the client saves it as its
+// next since, and a row that changes while the pages are being read has to land
+// after it.
+type feedCursor struct {
+	ServerTime time.Time `json:"s"`
+	UpdatedAt  time.Time `json:"u"`
+	ID         uuid.UUID `json:"i"`
+}
+
+func (c feedCursor) encode() string {
+	raw, _ := json.Marshal(c) // fixed-shape struct; cannot fail
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeFeedCursor(s string) (feedCursor, error) {
+	var c feedCursor
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.ServerTime.IsZero() {
+		return feedCursor{}, fmt.Errorf("%w: invalid cursor", model.ErrBadRequest)
+	}
+	return c, nil
+}
+
+// ListSessionChanges is the incremental half of session sync: what was
+// created, changed or deleted since the client's last sync. A device that
+// deleted a session, or whose sessions were re-scored by a job, shows up here
+// for every other device signed in to the account.
+//
+// The server keeps no record of who synced when. since is the ServerTime this
+// returned last time, handed back by the client; cursor, when set, continues
+// the walk that since started.
+func (s *telemetryService) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, cursor string) (*model.SessionChangesResponse, error) {
+	now := time.Now().UTC()
+	resp := &model.SessionChangesResponse{
+		ServerTime: now,
+		Sessions:   []model.Session{},
+		DeletedIDs: []uuid.UUID{},
+	}
+
+	var (
+		from      time.Time
+		afterID   uuid.UUID
+		firstPage = cursor == ""
+	)
+	if firstPage {
+		// No since, one older than deletions are kept for, or one from the
+		// future all mean the same thing: this server cannot say what the
+		// client missed.
+		if since == nil || since.Before(now.Add(-model.SessionDeletionRetention)) || since.After(now) {
+			resp.ResyncRequired = true
+			return resp, nil
+		}
+		from = since.Add(-changeOverlap)
+	} else {
+		c, err := decodeFeedCursor(cursor)
+		if err != nil {
+			return nil, err
+		}
+		resp.ServerTime, from, afterID = c.ServerTime, c.UpdatedAt, c.ID
+	}
+
+	if firstPage {
+		deleted, err := s.repo.ListSessionDeletions(ctx, userID, from, maxFeedDeletions+1)
+		if err != nil {
+			return nil, fmt.Errorf("list session changes: %w", err)
+		}
+		if len(deleted) > maxFeedDeletions {
+			resp.ResyncRequired = true
+			return resp, nil
+		}
+		if len(deleted) > 0 {
+			resp.DeletedIDs = deleted
+		}
+	}
+
+	rows, err := s.repo.ListSessionChanges(ctx, userID, from, afterID, changesPageSize+1)
+	if err != nil {
+		return nil, fmt.Errorf("list session changes: %w", err)
+	}
+	if len(rows) > changesPageSize {
+		rows = rows[:changesPageSize]
+		last := rows[len(rows)-1]
+		resp.NextCursor = feedCursor{ServerTime: resp.ServerTime, UpdatedAt: last.UpdatedAt, ID: last.ID}.encode()
+	}
+	if len(rows) > 0 {
+		resp.Sessions = rows
+	}
+	if err := s.attachBriefs(ctx, resp.Sessions); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// attachBriefs joins each session's summary brief in place.
+func (s *telemetryService) attachBriefs(ctx context.Context, sessions []model.Session) error {
+	ids := make([]uuid.UUID, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID)
+	}
+	briefs, err := s.repo.ListSummaryBriefs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	byID := make(map[uuid.UUID]*model.SessionSummaryBrief, len(briefs))
+	for i := range briefs {
+		byID[briefs[i].SessionID] = &briefs[i]
+	}
+	for i := range sessions {
+		sessions[i].Summary = byID[sessions[i].ID]
 	}
 	return nil
 }

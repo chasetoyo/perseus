@@ -828,6 +828,63 @@
                 }
             }
         },
+        "/api/v1/sessions/changes": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted, which arrive on the first page only. since is the server_time of the previous sync; the server keeps no record of past syncs. A walk is paged: while next_cursor is set, ask again with the same since and that cursor. server_time is the same on every page; keep it and send it as since next time. When the server cannot vouch for a delta — since is missing, older than 30 days, in the future, or more than 10000 sessions were deleted — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Session changes since the last sync",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "RFC3339 server_time from the previous sync",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page of this walk",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionChangesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{sessionID}": {
             "get": {
                 "security": [
@@ -3487,6 +3544,21 @@
                 "status": {
                     "$ref": "#/definitions/model.SessionStatus"
                 },
+                "summary": {
+                    "description": "Summary is the brief a list row needs, joined in by the list and change\nfeed endpoints; nil until the session has been summarised.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.SessionSummaryBrief"
+                        }
+                    ]
+                },
+                "summary_attempts": {
+                    "type": "integer"
+                },
+                "summary_status": {
+                    "description": "SummaryStatus is where the session's analysis job stands: pending,\nprocessing, ready or failed. SummaryAttempts counts failed runs.",
+                    "type": "string"
+                },
                 "track_config_id": {
                     "type": "string"
                 },
@@ -3502,6 +3574,32 @@
                 "vehicle_id": {
                     "description": "VehicleID is the car this session was run in, or nil for a session\nrecorded without one.",
                     "type": "string"
+                }
+            }
+        },
+        "model.SessionChangesResponse": {
+            "type": "object",
+            "properties": {
+                "deleted_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string"
+                },
+                "resync_required": {
+                    "type": "boolean"
+                },
+                "server_time": {
+                    "type": "string"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.Session"
+                    }
                 }
             }
         },
@@ -3700,6 +3798,32 @@
                 },
                 "total_distance_m": {
                     "description": "TotalDistanceM is ground covered, summed over consecutive GPS fixes.\nThe headline number for a free drive, which has no lap times to report.",
+                    "type": "number"
+                },
+                "total_time_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.SessionSummaryBrief": {
+            "type": "object",
+            "properties": {
+                "best_lap_ms": {
+                    "type": "integer"
+                },
+                "computed_at": {
+                    "type": "string"
+                },
+                "lap_count": {
+                    "type": "integer"
+                },
+                "score_confidence": {
+                    "type": "number"
+                },
+                "score_overall": {
+                    "type": "number"
+                },
+                "top_speed_mph": {
                     "type": "number"
                 },
                 "total_time_ms": {

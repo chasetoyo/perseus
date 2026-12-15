@@ -18,7 +18,7 @@ import (
 // analysis derived from them.
 type TelemetryHandler struct {
 	service  service.TelemetryService
-	computer service.SummaryComputer
+	queue    service.AnalysisQueue
 	delta    service.DeltaService
 	analysis service.AnalysisService
 	log      *zap.Logger
@@ -28,8 +28,9 @@ type TelemetryHandler struct {
 type TelemetryHandlerDeps struct {
 	// Service is the only required field.
 	Service service.TelemetryService
-	// Computer nil skips summary dispatch on a missing summary.
-	Computer service.SummaryComputer
+	// Queue nil leaves a missing summary unrequested; the endpoint still
+	// reports it as computing.
+	Queue service.AnalysisQueue
 	// Delta and Analysis nil make their endpoints report 501, which is what a
 	// deployment that has not wired them should say rather than 500.
 	Delta    service.DeltaService
@@ -41,7 +42,7 @@ type TelemetryHandlerDeps struct {
 func NewTelemetryHandler(deps TelemetryHandlerDeps) *TelemetryHandler {
 	return &TelemetryHandler{
 		service:  deps.Service,
-		computer: deps.Computer,
+		queue:    deps.Queue,
 		delta:    deps.Delta,
 		analysis: deps.Analysis,
 		log:      deps.Log,
@@ -57,6 +58,7 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	}
 	router.POST("/sessions/backfill", chain(h.backfill)...)
 	router.GET("/sessions", chain(h.listSessions)...)
+	router.GET("/sessions/changes", chain(h.listSessionChanges)...)
 	router.GET("/sessions/:sessionID", chain(h.getSession)...)
 	router.DELETE("/sessions/:sessionID", chain(h.deleteSession)...)
 	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
@@ -444,6 +446,37 @@ func (h *TelemetryHandler) listSessions(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// ListSessionChanges godoc
+// @Summary      Session changes since the last sync
+// @Description  The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted, which arrive on the first page only. since is the server_time of the previous sync; the server keeps no record of past syncs. A walk is paged: while next_cursor is set, ask again with the same since and that cursor. server_time is the same on every page; keep it and send it as since next time. When the server cannot vouch for a delta — since is missing, older than 30 days, in the future, or more than 10000 sessions were deleted — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        since   query     string  false  "RFC3339 server_time from the previous sync"
+// @Param        cursor  query     string  false  "next_cursor from the previous page of this walk"
+// @Success      200     {object}  model.SessionChangesResponse
+// @Failure      400     {object}  model.ErrorResponse
+// @Failure      401     {object}  model.ErrorResponse
+// @Failure      500     {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/changes [get]
+func (h *TelemetryHandler) listSessionChanges(c *gin.Context) {
+	userID, ok := h.authenticatedUserUUID(c)
+	if !ok {
+		return
+	}
+	var params model.SessionChangesParams
+	if err := c.ShouldBindQuery(&params); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+	resp, err := h.service.ListSessionChanges(c.Request.Context(), userID, params.Since, params.Cursor)
+	if err != nil {
+		h.respondTelemetryError(c, err, "failed to list session changes")
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
 // GetSession godoc
 // @Summary      Get session detail
 // @Tags         Telemetry
@@ -604,12 +637,29 @@ func (h *TelemetryHandler) getSummary(c *gin.Context) {
 		return
 	}
 
-	if h.computer != nil {
-		if err := h.computer.DispatchIfAbsent(c.Request.Context(), sessionID); err != nil {
-			h.log.Error("dispatch summary failed", zap.String("session_id", sessionID.String()), zap.Error(err))
+	// A failed session stays failed until something new arrives for it; asking
+	// again would only loop it through the same failure. Otherwise make sure a
+	// job exists — enqueuing is idempotent — so a summary lost to an older
+	// build, or never requested, is picked up by the first read.
+	status := sess.SummaryStatus
+	if status == "" {
+		status = model.SummaryStatusPending
+	}
+	if status != model.SummaryStatusFailed && h.queue != nil {
+		if err := h.queue.EnqueueSummary(c.Request.Context(), sess.UserID, sessionID); err != nil {
+			h.log.Error("enqueue summary failed", zap.String("session_id", sessionID.String()), zap.Error(err))
 		}
 	}
-	c.JSON(http.StatusAccepted, gin.H{"status": "computing"})
+	maxAttempts := 0
+	if h.queue != nil {
+		maxAttempts = h.queue.MaxAttempts()
+	}
+	c.JSON(http.StatusAccepted, gin.H{
+		"status":         "computing",
+		"summary_status": status,
+		"attempts":       sess.SummaryAttempts,
+		"max_attempts":   maxAttempts,
+	})
 }
 
 // authenticatedUserUUID reads the internal user UUID from the Gin context key "user_uuid".

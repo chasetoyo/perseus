@@ -500,6 +500,15 @@ type Session struct {
 	AccelRotationRad        *float64 `db:"accel_rotation_rad"        json:"accel_rotation_rad,omitempty"`
 	AccelRotationConfidence *float64 `db:"accel_rotation_confidence" json:"accel_rotation_confidence,omitempty"`
 
+	// SummaryStatus is where the session's analysis job stands: pending,
+	// processing, ready or failed. SummaryAttempts counts failed runs.
+	SummaryStatus   string `db:"summary_status"   json:"summary_status"`
+	SummaryAttempts int    `db:"summary_attempts" json:"summary_attempts"`
+
+	// Summary is the brief a list row needs, joined in by the list and change
+	// feed endpoints; nil until the session has been summarised.
+	Summary *SessionSummaryBrief `db:"-" json:"summary,omitempty"`
+
 	CreatedAt time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time  `db:"updated_at"      json:"updated_at"`
 	Deleted   bool       `db:"deleted"         json:"deleted"`

@@ -151,7 +151,7 @@ func TestListConfigBestsExcludesTheNamedSession(t *testing.T) {
 
 	// Scoring the current session must not see its own laps, or it would be
 	// benchmarked against itself and score exactly the midpoint forever.
-	bests, err := repo.ListConfigBestsExcludingSession(ctx, userID, configID, current.ID)
+	bests, err := repo.ListConfigBestsBefore(ctx, userID, configID, current.ID, current.StartedAt)
 	require.NoError(t, err)
 	require.Len(t, bests, 1)
 	assert.Equal(t, 92_000, bests[0].DurationMS)
@@ -170,7 +170,7 @@ func TestListConfigBestsIgnoresLapsThatAreNotClean(t *testing.T) {
 	closedSession(t, db, telemetry, userID, configID, nil, 70_000, model.LapQualityIncident)
 	closedSession(t, db, telemetry, userID, configID, nil, 90_000, model.LapQualityClean)
 
-	bests, err := repo.ListConfigBestsExcludingSession(ctx, userID, configID, uuid.New())
+	bests, err := repo.ListConfigBestsBefore(ctx, userID, configID, uuid.New(), time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	require.Len(t, bests, 1)
 	assert.Equal(t, 90_000, bests[0].DurationMS,

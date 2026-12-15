@@ -198,7 +198,23 @@ func main() {
 
 	progressService := service.NewProgressService(progressRepo, vehicleService, logger)
 	summaryComputer := service.NewSummaryComputer(
-		telemetryRepo, segmentRepo, cornerRepo, progressService, redisClient, logger)
+		telemetryRepo, segmentRepo, cornerRepo, progressService, logger)
+
+	// Analysis runs as durable jobs in Postgres, processed in this process:
+	// the API is the only thing deployed. Jobs survive the instance scaling to
+	// zero and are picked up on the next start; a request that enqueues one
+	// wakes the loop so it starts straight away.
+	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
+		Jobs:     repository.NewJobRepository(database, logger),
+		Rollups:  repository.NewRollupRepository(database, logger),
+		Sessions: telemetryRepo,
+		Computer: summaryComputer,
+		Progress: progressService,
+		Log:      logger,
+	})
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	defer stopJobs()
+	go jobRunner.Run(jobsCtx)
 	deltaService := service.NewDeltaService(telemetryRepo, progressRepo, logger)
 	analysisService := service.NewAnalysisService(telemetryRepo, logger)
 
@@ -207,6 +223,7 @@ func main() {
 		Segments: segmentRepo,
 		Corners:  cornerRepo,
 		Computer: summaryComputer,
+		Queue:    jobRunner,
 		Vehicles: vehicleService,
 		Progress: progressService,
 		Log:      logger,
@@ -214,7 +231,7 @@ func main() {
 
 	telemetryHandler := handler.NewTelemetryHandler(handler.TelemetryHandlerDeps{
 		Service:  telemetryService,
-		Computer: summaryComputer,
+		Queue:    jobRunner,
 		Delta:    deltaService,
 		Analysis: analysisService,
 		Log:      logger,
@@ -247,6 +264,7 @@ func main() {
 
 	sig := <-shutdownCh
 	logger.Info("shutdown signal received", zap.String("signal", sig.String()))
+	stopJobs()
 
 	ctxShutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
