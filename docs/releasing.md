@@ -20,4 +20,5 @@ The `Release` workflow then verifies the tag matches `VERSION`, is on `main`, an
 (`amd64`, `arm64`) and `checksums.txt`. A tag with a suffix (`v1.2.3-rc.1`) is marked
 a pre-release.
 
-Deploys are separate: every merge to `main` deploys to Cloud Run, whatever the version.
+Deploys are separate and manual: run **Actions > Deploy > Run workflow** on `main` when you want
+Cloud Run to pick up what is merged. Releasing a tag never deploys, and merging never deploys.
