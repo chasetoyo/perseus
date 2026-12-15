@@ -82,15 +82,15 @@ deployer account.
 
 ## 4. Protect `main` before anything else
 
-A merge to `main` deploys to production, so in GitHub go to Settings > Branches
+Deploys are manual, so a merge to `main` does not by itself change production. Still, in GitHub go to Settings > Branches
 and add a rule for `main`: require a pull request and require the `Test` check (the job in the `Go` workflow).
-Without this, anyone with push access can ship straight to production.
+Without this, anyone with push access can put unreviewed code on `main`, which the next manual deploy would ship.
 
 ## 5. Deploy
 
 Merge the PRs, or run **Actions > Deploy > Run workflow** on `main`. It builds both
 images, runs migrations as a Cloud Run Job, deploys, and smoke-tests `/health`.
-From then on every green `main` deploys itself.
+From then on, deploy by running the workflow again; merges do not deploy by themselves.
 
 ## 6. Verify (and prove the security basics)
 
@@ -122,7 +122,7 @@ gcloud billing budgets create --billing-account=ACCOUNT_ID \
 
 | Task | How |
 |---|---|
-| Deploy | Merge to `main`. |
+| Deploy | Actions > Deploy > Run workflow, on `main`. |
 | Roll back | `gcloud run revisions list --service perseus-api --region us-west1`, then `gcloud run services update-traffic perseus-api --region us-west1 --to-revisions=REVISION=100` (instant; the database isn't rolled back, so keep migrations additive) |
 | Logs | Cloud Console > Cloud Run > perseus-api > Logs |
 | Scale limits | **Keep `--max-instances=1`** while Redis is a sidecar. To go beyond one instance, follow "Scaling up" below first. |
