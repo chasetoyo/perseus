@@ -56,48 +56,6 @@ services:
       - perseus-network
     restart: unless-stopped
 
-  telemetry-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    container_name: perseus-telemetry-worker
-    environment:
-      - DATABASE_URL=postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
-      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
-      - REDIS_URL=redis://redis:6379
-      - MQTT_BROKER_URL=${MQTT_BROKER_URL:-tcp://emqx:1883}
-      - MQTT_TOPIC_PREFIX=${MQTT_TOPIC_PREFIX:-raceline}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - perseus-network
-    restart: unless-stopped
-
-  emqx:
-    image: emqx/emqx:6.2.0
-    container_name: perseus-emqx
-    ports:
-      - "1883:1883"
-      - "18083:18083"
-    volumes:
-      - ./deploy/emqx/base.hocon:/opt/emqx/etc/base.hocon
-      - ./deploy/emqx/acl.conf:/opt/emqx/etc/acl.conf
-      - ./deploy/emqx/jwt_public_key.pem:/opt/emqx/etc/jwt_public_key.pem
-    environment:
-      - EMQX_NODE__COOKIE=emqxsecretcookie
-      - EMQX_NODE__NAME=emqx@127.0.0.1
-    networks:
-      - perseus-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
   dbmate:
     image: ghcr.io/amacneil/dbmate
     environment:
