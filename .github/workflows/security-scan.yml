@@ -31,6 +31,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          check-latest: true # newest patch, so stdlib fixes are picked up
           cache: true
       # Excluded on purpose:
       #   G104  unhandled errors; already covered by the linter
@@ -53,14 +54,19 @@ jobs:
       image: semgrep/semgrep
     steps:
       - uses: actions/checkout@v6
-      - run: semgrep scan --config p/golang --config p/secrets --error
+      # Excluded: the throwaway service account go.yml generates for tests, and
+      # the dev-only seeder (weak RNG is fine there).
+      - run: >-
+          semgrep scan --config p/golang --config p/secrets --error
+          --exclude .github/workflows/go.yml
+          --exclude cmd/seed-telemetry
 
   trivy:
     name: Trivy (deps + config)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: vuln,misconfig,secret
