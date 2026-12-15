@@ -31,8 +31,8 @@ WORKDIR /app
 # Copy the binary from builder
 COPY --from=builder /app/perseus .
 
-# Copy config files
-COPY .env .
+# Config is injected at runtime via environment variables (see docker-compose.yml).
+# Never copy .env into the image: anything in an image layer is retrievable by anyone with pull access.
 
 # Expose the application port
 EXPOSE 8080
