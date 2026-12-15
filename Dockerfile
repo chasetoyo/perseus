@@ -20,7 +20,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o perseus ./cmd/api
 
 # Final stage. Pinned (not :latest) so a rebuild can't silently change the base.
-FROM alpine:3.22
+FROM alpine:3.25
 
 # Install required packages
 RUN apk --no-cache add ca-certificates tzdata \
