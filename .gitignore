@@ -44,3 +44,11 @@ emqx/certs
 *AGENTS.md
 docs/superpowers
 .agents
+# Credentials
+.env.*
+!.env.example
+*.pem
+*.key
+*-service-account*.json
+firebase-adminsdk*.json
+!deploy/emqx/jwt_public_key.pem

@@ -1,0 +1,77 @@
+name: Security scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Gitleaks (secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # scan the full history, not just the PR
+      # Known false positives are listed in .gitleaksignore.
+      - name: Run Gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            git /repo --redact -v
+
+  go:
+    name: Go (gosec + govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          # Newest 1.26.x patch (matches the golang:1.26 Docker base), so stdlib
+          # fixes count. An exact version from go.mod would pin stale stdlib.
+          go-version: "1.26"
+          check-latest: true
+          cache: true
+      # Excluded on purpose:
+      #   G104  unhandled errors; already covered by the linter
+      #   G117  marshalling a password field; required by the Firebase REST sign-in
+      #   G704  SSRF taint; the Identity Toolkit URL comes from operator-set env, not request input
+      #   cmd/seed-telemetry is a dev-only data seeder (weak RNG is fine there)
+      - name: gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@latest
+          gosec -exclude=G104,G117,G704 -exclude-dir=cmd/seed-telemetry ./...
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  semgrep:
+    name: Semgrep (SAST)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v6
+      # Excluded: the throwaway service account go.yml generates for tests, and
+      # the dev-only seeder (weak RNG is fine there).
+      - run: >-
+          semgrep scan --config p/golang --config p/secrets --error
+          --exclude .github/workflows/go.yml
+          --exclude cmd/seed-telemetry
+
+  trivy:
+    name: Trivy (deps + config)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: 1
+          trivyignores: .trivyignore.yaml
