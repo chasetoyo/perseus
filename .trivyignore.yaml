@@ -1,0 +1,9 @@
+# Known gap, tracked for a follow-up: these images run as root. Adding a
+# non-root USER changes runtime permissions for the worker and migrations,
+# so it needs its own change and a deploy test.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - Dockerfile.migrate
+      - Dockerfile.worker
+    statement: Runs as root today; to be hardened separately.
