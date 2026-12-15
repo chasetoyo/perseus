@@ -259,6 +259,18 @@ CREATE TABLE public.session_summaries (
     pace_reference_source text,
     total_distance_m double precision,
     corner_count smallint,
+    consistency_rmad double precision,
+    consistency_spread_ms integer,
+    control_grip_score double precision,
+    control_smooth_score double precision,
+    control_roundness double precision,
+    control_peak_g double precision,
+    improvement_slope_ms_per_lap double precision,
+    improvement_intercept_ms double precision,
+    improvement_gain_pct double precision,
+    gps_accuracy_p75_m double precision,
+    sample_rate_hz double precision,
+    CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
     CONSTRAINT session_summaries_segment_source_check CHECK (((segment_source IS NULL) OR (segment_source = ANY (ARRAY['split_lines'::text, 'corners'::text]))))
@@ -287,6 +299,41 @@ COMMENT ON COLUMN public.session_summaries.pace_reference_source IS 'Which rung 
 
 
 --
+-- Name: COLUMN session_summaries.consistency_rmad; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.consistency_rmad IS 'Relative median absolute deviation of clean lap times, the direct input to score_consistency.';
+
+
+--
+-- Name: COLUMN session_summaries.control_grip_score; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.control_grip_score IS 'Friction-circle utilisation, 0-10 before the ControlGripWeight blend. 10*control_roundness.';
+
+
+--
+-- Name: COLUMN session_summaries.control_smooth_score; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.control_smooth_score IS 'Jerk smoothness, 0-10 before the ControlSmoothWeight blend.';
+
+
+--
+-- Name: COLUMN session_summaries.improvement_slope_ms_per_lap; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.improvement_slope_ms_per_lap IS 'Theil-Sen slope of lap time against lap number; negative means getting faster.';
+
+
+--
+-- Name: COLUMN session_summaries.gps_accuracy_p75_m; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.gps_accuracy_p75_m IS '75th-percentile reported GPS accuracy, one of the three score_confidence inputs.';
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -306,9 +353,26 @@ CREATE TABLE public.sessions (
     session_type text DEFAULT 'circuit'::text NOT NULL,
     accel_rotation_rad double precision,
     accel_rotation_confidence double precision,
+    summary_status text DEFAULT 'pending'::text NOT NULL,
+    summary_attempts smallint DEFAULT 0 NOT NULL,
     CONSTRAINT sessions_session_type_check CHECK ((session_type = ANY (ARRAY['circuit'::text, 'hill_climb'::text, 'free_drive'::text, 'drag'::text]))),
-    CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text])))
+    CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text]))),
+    CONSTRAINT sessions_summary_status_check CHECK ((summary_status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'failed'::text])))
 );
+
+
+--
+-- Name: COLUMN sessions.summary_status; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sessions.summary_status IS 'Lifecycle of the async summary computation. ready means a session_summaries row exists and is current.';
+
+
+--
+-- Name: COLUMN sessions.summary_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sessions.summary_attempts IS 'Failed compute attempts. Capped by the service so a poisoned session stops re-dispatching on every read.';
 
 
 --
@@ -758,6 +822,13 @@ CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, s
 
 
 --
+-- Name: idx_sessions_user_updated_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_updated_at ON public.sessions USING btree (user_id, updated_at);
+
+
+--
 -- Name: idx_sessions_user_upload_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1111,4 +1182,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260901000002'),
     ('20260901000003'),
     ('20260906000001'),
+    ('20260907000001'),
+    ('20260907000002'),
     ('20261214000001');
