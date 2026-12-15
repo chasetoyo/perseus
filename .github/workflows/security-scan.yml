@@ -30,8 +30,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
-          check-latest: true # newest patch, so stdlib fixes are picked up
+          # Newest 1.26.x patch (matches the golang:1.26 Docker base), so stdlib
+          # fixes count. An exact version from go.mod would pin stale stdlib.
+          go-version: "1.26"
+          check-latest: true
           cache: true
       # Excluded on purpose:
       #   G104  unhandled errors; already covered by the linter
