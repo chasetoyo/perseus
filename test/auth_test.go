@@ -20,7 +20,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/joho/godotenv"
-	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -76,10 +75,6 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	userService := service.NewUserService(userRepo, log)
 	trackService := service.NewTrackService(trackRepo, log)
-	redisOpts, err := redis.ParseURL(cfg.RedisURL)
-	require.NoError(t, err, "invalid REDIS_URL")
-	redisClient := redis.NewClient(redisOpts)
-	t.Cleanup(func() { redisClient.Close() })
 
 	authenticator := middleware.NewAuthenticator(authClient, log)
 	authMiddleware := authenticator.Middleware()
@@ -118,7 +113,20 @@ func setupTestEnv(t *testing.T) *testEnv {
 	progressRepo := repository.NewProgressRepository(database, log)
 	progressService := service.NewProgressService(progressRepo, vehicleService, log)
 	summaryComputer := service.NewSummaryComputer(
-		telemetryRepo, segmentRepo, cornerRepo, progressService, redisClient, log)
+		telemetryRepo, segmentRepo, cornerRepo, progressService, log)
+	// Analysis is a job in Postgres, processed by a runner; without one the
+	// summary endpoint would answer 202 forever.
+	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
+		Jobs:     repository.NewJobRepository(database, log),
+		Rollups:  repository.NewRollupRepository(database, log),
+		Sessions: telemetryRepo,
+		Computer: summaryComputer,
+		Progress: progressService,
+		Log:      log,
+	})
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	t.Cleanup(stopJobs)
+	go jobRunner.Run(jobsCtx)
 	telemetryService := service.NewTelemetryService(service.TelemetryServiceDeps{
 		Repo:     telemetryRepo,
 		Segments: segmentRepo,
@@ -126,13 +134,14 @@ func setupTestEnv(t *testing.T) *testEnv {
 		Computer: summaryComputer,
 		Vehicles: vehicleService,
 		Progress: progressService,
+		Queue:    jobRunner,
 		Log:      log,
 	})
 	telemetryHandler := handler.NewTelemetryHandler(handler.TelemetryHandlerDeps{
 		Service:  telemetryService,
-		Computer: summaryComputer,
 		Delta:    service.NewDeltaService(telemetryRepo, progressRepo, log),
 		Analysis: service.NewAnalysisService(telemetryRepo, log),
+		Queue:    jobRunner,
 		Log:      log,
 	})
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)

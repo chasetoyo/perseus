@@ -26,6 +26,8 @@ type fakeTelemetryRepo struct {
 	summaries       map[uuid.UUID]*model.SessionSummary
 	chunks          map[string]bool // key: sessionID + ":" + chunkIndex
 	classifiedLaps  []model.Lap     // captured by UpdateLapQualities
+	changes         []model.Session // returned by ListSessionChanges
+	deletions       []uuid.UUID     // returned by ListSessionDeletions
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -71,6 +73,30 @@ func (f *fakeTelemetryRepo) DeleteSession(_ context.Context, id uuid.UUID) error
 }
 func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
 	return nil, 0, nil
+}
+func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ time.Time, afterID uuid.UUID, limit int) ([]model.Session, error) {
+	rows := f.changes
+	if afterID != uuid.Nil {
+		for i, row := range rows {
+			if row.ID == afterID {
+				rows = rows[i+1:]
+				break
+			}
+		}
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+func (f *fakeTelemetryRepo) ListSessionDeletions(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]uuid.UUID, error) {
+	return f.deletions, nil
+}
+func (f *fakeTelemetryRepo) PurgeSessionDeletions(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
+}
+func (f *fakeTelemetryRepo) ListSummaryBriefs(_ context.Context, _ []uuid.UUID) ([]model.SessionSummaryBrief, error) {
+	return nil, nil
 }
 func (f *fakeTelemetryRepo) FindOverlappingSession(_ context.Context, _ uuid.UUID, _, _ time.Time) (*model.Session, error) {
 	if f.overlapSess != nil {
@@ -412,14 +438,16 @@ func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	t.Fatal("lap 1 not found")
 }
 
-// Backfill dispatches the summary rather than computing it inline. Scoring
+// Backfill enqueues the summary rather than computing it inline. Scoring
 // reads back every sample just inserted, and holding the request open for that
 // is what forced a five-minute client timeout on large uploads.
-func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
+func TestBackfill_EnqueuesSummary(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo: repo, Computer: &fakeComputer{repo: repo}, Queue: queue,
+	})
 	userID := uuid.New()
 	now := time.Now()
 
@@ -431,8 +459,8 @@ func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []uuid.UUID{sess.ID}, computer.dispatched,
-		"the summary should be dispatched for background computation")
+	assert.Equal(t, []uuid.UUID{sess.ID}, queue.summaries,
+		"the summary should be enqueued for the job runner")
 	_, err = repo.GetSummaryBySessionID(context.Background(), sess.ID)
 	assert.ErrorIs(t, err, model.ErrNotFound,
 		"the request must not wait on scoring before returning")
@@ -566,8 +594,7 @@ func TestComputeSummary_NilComputer_ReturnsNotImplemented(t *testing.T) {
 }
 
 type fakeComputer struct {
-	repo       *fakeTelemetryRepo
-	dispatched []uuid.UUID
+	repo *fakeTelemetryRepo
 }
 
 func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
@@ -576,12 +603,24 @@ func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error 
 	return fc.repo.UpsertSummary(ctx, s)
 }
 
-// DispatchIfAbsent records the request without computing, standing in for the
-// real one's redis lock and background goroutine.
-func (fc *fakeComputer) DispatchIfAbsent(_ context.Context, sessionID uuid.UUID) error {
-	fc.dispatched = append(fc.dispatched, sessionID)
+// fakeQueue records analysis requests without running them, standing in for
+// the job runner.
+type fakeQueue struct {
+	summaries []uuid.UUID
+	woken     int
+}
+
+func (q *fakeQueue) EnqueueSummary(_ context.Context, _, sessionID uuid.UUID) error {
+	q.summaries = append(q.summaries, sessionID)
 	return nil
 }
+
+func (q *fakeQueue) EnqueueRescore(context.Context, uuid.UUID, uuid.UUID, *time.Time) error {
+	return nil
+}
+
+func (q *fakeQueue) Wake()            { q.woken++ }
+func (q *fakeQueue) MaxAttempts() int { return 3 }
 
 func TestComputeSummary_WithComputer_ReturnsSummary(t *testing.T) {
 	t.Parallel()
@@ -685,8 +724,10 @@ func TestBackfill_WithoutUploadIDKeepsOverlapBehaviour(t *testing.T) {
 func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo: repo, Computer: &fakeComputer{repo: repo}, Queue: queue,
+	})
 	userID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 	uploadID := "recording-chunked"
@@ -708,7 +749,7 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 		sampleAt(1, base), sampleAt(1, base.Add(20*time.Second))))
 	require.NoError(t, err)
 
-	require.Empty(t, computer.dispatched, "a non-final chunk must not trigger scoring")
+	require.Empty(t, queue.summaries, "a non-final chunk must not trigger scoring")
 	for _, l := range repo.laps {
 		assert.Nil(t, l.EndedAt, "laps stay open until the upload completes")
 	}
@@ -719,7 +760,7 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 
 	assert.Equal(t, first.ID, second.ID, "every chunk belongs to one session")
 	assert.Len(t, repo.sessions, 1)
-	assert.Equal(t, []uuid.UUID{first.ID}, computer.dispatched)
+	assert.Equal(t, []uuid.UUID{first.ID}, queue.summaries)
 
 	// The whole point of deriving bounds from stored samples: lap 1 ran from
 	// the first chunk's earliest sample to the second chunk's latest, so its
@@ -758,4 +799,97 @@ func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Len(t, repo.samples, 2, "a replayed chunk must be a no-op, not a second insert")
+}
+
+func TestListSessionChanges_ResyncWhenTheServerCannotVouchForADelta(t *testing.T) {
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
+	user := uuid.New()
+	now := time.Now()
+	tooOld := now.Add(-model.SessionDeletionRetention - time.Hour)
+	future := now.Add(time.Hour)
+
+	for name, since := range map[string]*time.Time{
+		"no since":        nil,
+		"older than 30 d": &tooOld,
+		"in the future":   &future,
+	} {
+		resp, err := svc.ListSessionChanges(context.Background(), user, since, "")
+		require.NoError(t, err, name)
+		assert.True(t, resp.ResyncRequired, name)
+		assert.Empty(t, resp.Sessions, name)
+		assert.Empty(t, resp.DeletedIDs, name)
+		assert.WithinDuration(t, now, resp.ServerTime, time.Minute, name)
+	}
+}
+
+func TestListSessionChanges_ReturnsTheDeltaAndServerTime(t *testing.T) {
+	repo := newFakeRepo()
+	gone := uuid.New()
+	repo.changes = []model.Session{{ID: uuid.New()}}
+	repo.deletions = []uuid.UUID{gone}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-48 * time.Hour)
+
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since, "")
+
+	require.NoError(t, err)
+	assert.False(t, resp.ResyncRequired)
+	assert.Len(t, resp.Sessions, 1)
+	assert.Equal(t, []uuid.UUID{gone}, resp.DeletedIDs)
+	assert.True(t, resp.ServerTime.After(since))
+}
+
+func TestListSessionChanges_PagesAndKeepsOneServerTimeAcrossThem(t *testing.T) {
+	repo := newFakeRepo()
+	for i := 0; i < 450; i++ {
+		repo.changes = append(repo.changes, model.Session{ID: uuid.New(), UpdatedAt: time.Now()})
+	}
+	repo.deletions = []uuid.UUID{uuid.New()}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-time.Hour)
+	ctx := context.Background()
+
+	first, err := svc.ListSessionChanges(ctx, uuid.New(), &since, "")
+	require.NoError(t, err)
+	require.False(t, first.ResyncRequired)
+	assert.Len(t, first.Sessions, 200)
+	assert.Len(t, first.DeletedIDs, 1, "deletions come with the first page")
+	require.NotEmpty(t, first.NextCursor)
+
+	second, err := svc.ListSessionChanges(ctx, uuid.New(), &since, first.NextCursor)
+	require.NoError(t, err)
+	assert.Len(t, second.Sessions, 200)
+	assert.Empty(t, second.DeletedIDs, "and only with the first")
+	assert.Equal(t, first.ServerTime, second.ServerTime, "one walk reports one server time")
+	assert.Equal(t, repo.changes[200].ID, second.Sessions[0].ID, "no row repeated or skipped at the boundary")
+	require.NotEmpty(t, second.NextCursor)
+
+	third, err := svc.ListSessionChanges(ctx, uuid.New(), &since, second.NextCursor)
+	require.NoError(t, err)
+	assert.Len(t, third.Sessions, 50)
+	assert.Empty(t, third.NextCursor, "the last page says there is no more")
+	assert.Equal(t, first.ServerTime, third.ServerTime)
+}
+
+func TestListSessionChanges_AnUnreadableCursorIsABadRequest(t *testing.T) {
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
+
+	_, err := svc.ListSessionChanges(context.Background(), uuid.New(), nil, "not-a-cursor")
+
+	assert.ErrorIs(t, err, model.ErrBadRequest)
+}
+
+func TestListSessionChanges_ResyncWhenTooManyWereDeletedForOneResponse(t *testing.T) {
+	repo := newFakeRepo()
+	for i := 0; i < 10001; i++ {
+		repo.deletions = append(repo.deletions, uuid.New())
+	}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-time.Hour)
+
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since, "")
+
+	require.NoError(t, err)
+	assert.True(t, resp.ResyncRequired)
+	assert.Empty(t, resp.DeletedIDs)
 }

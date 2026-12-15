@@ -25,10 +25,11 @@ type fakeProgressRepo struct {
 	recomputed  []uuid.UUID
 	err         error
 
-	// lastExcluded records which session ListConfigBestsExcludingSession was
-	// asked to ignore, which is the property that stops a session being
-	// benchmarked against itself.
+	// lastExcluded and lastBefore record which session ListConfigBestsBefore
+	// was asked to ignore and from when: a session is benchmarked only against
+	// sessions that started before it, never against itself.
 	lastExcluded uuid.UUID
+	lastBefore   time.Time
 }
 
 func (f *fakeProgressRepo) UpsertPersonalBest(_ context.Context, pb model.PersonalBest) (bool, error) {
@@ -43,8 +44,9 @@ func (f *fakeProgressRepo) GetPersonalBest(_ context.Context, _, _ uuid.UUID, _ 
 	return nil, model.ErrNotFound
 }
 
-func (f *fakeProgressRepo) ListConfigBestsExcludingSession(_ context.Context, _, _, exclude uuid.UUID) ([]model.ConfigBest, error) {
+func (f *fakeProgressRepo) ListConfigBestsBefore(_ context.Context, _, _, exclude uuid.UUID, before time.Time) ([]model.ConfigBest, error) {
 	f.lastExcluded = exclude
+	f.lastBefore = before
 	return f.configBests, f.err
 }
 

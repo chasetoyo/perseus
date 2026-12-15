@@ -2,13 +2,11 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
@@ -16,9 +14,6 @@ import (
 )
 
 const (
-	summaryLockPrefix = "summary:lock:"
-	summaryLockTTL    = 5 * time.Minute
-
 	// maxDistanceGapS bounds the elapsed gap between two fixes that may be
 	// treated as consecutive when accumulating ground distance. Across a
 	// longer gap the straight line between two points is not the path the car
@@ -28,9 +23,10 @@ const (
 
 // SummaryComputer handles distributed async dispatch and synchronous
 // computation of session summaries.
+// SummaryComputer runs the analysis pipeline for one session. It is called by
+// the analysis job runner, never from a request: requests enqueue a job.
 type SummaryComputer interface {
 	Compute(ctx context.Context, sessionID uuid.UUID) error
-	DispatchIfAbsent(ctx context.Context, sessionID uuid.UUID) error
 }
 
 // summaryRepository is the subset of TelemetryRepository needed here.
@@ -64,17 +60,11 @@ type summaryProgressService interface {
 }
 
 // summaryRedisClient is the subset of go-redis needed here.
-type summaryRedisClient interface {
-	SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd
-	Del(ctx context.Context, keys ...string) *redis.IntCmd
-}
-
 type summaryComputer struct {
 	repo     summaryRepository
 	segments summarySegmentRepository
 	corners  summaryCornerRepository
 	progress summaryProgressService
-	rdb      summaryRedisClient
 	params   AnalysisParams
 	log      *zap.Logger
 }
@@ -91,7 +81,6 @@ func NewSummaryComputer(
 	segments summarySegmentRepository,
 	corners summaryCornerRepository,
 	progress summaryProgressService,
-	rdb summaryRedisClient,
 	log *zap.Logger,
 ) SummaryComputer {
 	if log == nil {
@@ -102,45 +91,9 @@ func NewSummaryComputer(
 		segments: segments,
 		corners:  corners,
 		progress: progress,
-		rdb:      rdb,
 		params:   DefaultAnalysisParams(),
 		log:      log,
 	}
-}
-
-func summaryLockKey(sessionID uuid.UUID) string {
-	return summaryLockPrefix + sessionID.String()
-}
-
-func (c *summaryComputer) DispatchIfAbsent(ctx context.Context, sessionID uuid.UUID) error {
-	_, err := c.repo.GetSummaryBySessionID(ctx, sessionID)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, model.ErrNotFound) {
-		return fmt.Errorf("check existing summary: %w", err)
-	}
-
-	key := summaryLockKey(sessionID)
-	acquired, err := c.rdb.SetNX(ctx, key, "1", summaryLockTTL).Result()
-	if err != nil {
-		return fmt.Errorf("acquire summary lock: %w", err)
-	}
-	if !acquired {
-		return nil
-	}
-
-	go func() {
-		computeCtx, cancel := context.WithTimeout(context.Background(), summaryLockTTL)
-		defer cancel()
-		defer c.rdb.Del(context.Background(), key) //nolint:errcheck
-		if err := c.Compute(computeCtx, sessionID); err != nil {
-			c.log.Error("summary compute failed",
-				zap.String("session_id", sessionID.String()), zap.Error(err))
-		}
-	}()
-
-	return nil
 }
 
 // Compute runs the full analysis pipeline for one session and persists it.
@@ -484,12 +437,6 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 		lapTimes = append(lapTimes, scoring.LapTime{LapNumber: l.LapNumber, DurationMS: *l.DurationMS})
 	}
 
-	bestCleanMS := 0
-	if s.BestLapMS != nil {
-		bestCleanMS = *s.BestLapMS
-	}
-
-	pace, paceReason := scoring.Pace(bestCleanMS, in.reference, p)
 	consistency, consistencyReason := scoring.Consistency(durations, p)
 	controlResult := scoring.ScoreControl(in.samples, p)
 	control, controlReason := controlResult.Score, controlResult.Reason
@@ -501,7 +448,6 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	// Phase 0, so it was dropped ahead of this one rather than kept in step.
 	handling, handlingReason := scoring.Handling(in.samples, p)
 
-	s.ScorePace = pace
 	s.ScoreConsistency = consistency
 	s.ScoreControl = control
 	s.ControlGripScore = controlResult.Grip
@@ -509,12 +455,7 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	s.ScoreImprovement = improvement
 	s.ScoreHandling = handling
 
-	if in.reference != nil {
-		s.PaceReferenceMS = &in.reference.DurationMS
-		s.PaceReferenceSource = &in.reference.Source
-	}
-
-	recordReason(s, "score_pace", pace, overrideLapReason(paceReason, lapReason))
+	applyPace(s, in.reference, lapReason, p)
 	recordReason(s, "score_consistency", consistency, overrideLapReason(consistencyReason, lapReason))
 	recordReason(s, "score_control", control, controlReason)
 	recordReason(s, "score_improvement", improvement, overrideLapReason(improvementReason, lapReason))
@@ -527,14 +468,104 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	}, p)
 	s.ScoreConfidence = &confidence
 
-	overall, overallReason := scoring.Overall([]scoring.Weighted{
-		{Score: pace, Weight: p.WeightPace},
-		{Score: consistency, Weight: p.WeightConsistency},
-		{Score: control, Weight: p.WeightControl},
-		{Score: improvement, Weight: p.WeightImprovement},
+	applyOverall(s, p)
+}
+
+// applyPace scores the session's best clean lap against reference and records
+// what it was measured against. Shared by the full pipeline and by RescorePace,
+// so a re-score is the same arithmetic as the first score and nothing else.
+func applyPace(s *model.SessionSummary, reference *scoring.Reference, lapReason string, p scoring.Params) {
+	bestCleanMS := 0
+	if s.BestLapMS != nil {
+		bestCleanMS = *s.BestLapMS
+	}
+	pace, reason := scoring.Pace(bestCleanMS, reference, p)
+	s.ScorePace = pace
+	s.PaceReferenceMS, s.PaceReferenceSource = nil, nil
+	if reference != nil {
+		ms, source := reference.DurationMS, reference.Source
+		s.PaceReferenceMS, s.PaceReferenceSource = &ms, &source
+	}
+	delete(s.ScoreReasons, "score_pace")
+	recordReason(s, "score_pace", pace, overrideLapReason(reason, lapReason))
+}
+
+// applyOverall combines the sub-scores already on s with its confidence.
+func applyOverall(s *model.SessionSummary, p scoring.Params) {
+	confidence := 0.0
+	if s.ScoreConfidence != nil {
+		confidence = *s.ScoreConfidence
+	}
+	overall, reason := scoring.Overall([]scoring.Weighted{
+		{Score: s.ScorePace, Weight: p.WeightPace},
+		{Score: s.ScoreConsistency, Weight: p.WeightConsistency},
+		{Score: s.ScoreControl, Weight: p.WeightControl},
+		{Score: s.ScoreImprovement, Weight: p.WeightImprovement},
 	}, confidence, p)
 	s.ScoreOverall = overall
-	recordReason(s, "score_overall", overall, overallReason)
+	delete(s.ScoreReasons, "score_overall")
+	recordReason(s, "score_overall", overall, reason)
+}
+
+// RescorePace re-measures a stored summary against a new Pace reference and
+// recombines the overall. The other sub-scores and the confidence depend only
+// on the session's own laps and samples, so they are left exactly as stored.
+//
+// Reports whether anything a reader would see changed; ComputedAt moves only
+// then, so a client's cached copy is invalidated only when it is wrong.
+func RescorePace(s *model.SessionSummary, reference *scoring.Reference, p scoring.Params) bool {
+	before := struct {
+		pace, overall *float64
+		refMS         *int
+		refSource     *string
+		reasons       string
+	}{s.ScorePace, s.ScoreOverall, s.PaceReferenceMS, s.PaceReferenceSource, fmt.Sprint(s.ScoreReasons)}
+
+	if s.ScoreReasons == nil {
+		s.ScoreReasons = make(model.ScoreReasons)
+	}
+	// A free drive's Pace is "no laps", not "too few": keep saying so.
+	lapReason := ""
+	if s.ScoreReasons["score_pace"] == model.ReasonNoLaps {
+		lapReason = model.ReasonNoLaps
+	}
+	applyPace(s, reference, lapReason, p)
+	applyOverall(s, p)
+	if len(s.ScoreReasons) == 0 {
+		s.ScoreReasons = nil
+	}
+
+	changed := !sameFloat(before.pace, s.ScorePace) ||
+		!sameFloat(before.overall, s.ScoreOverall) ||
+		!sameInt(before.refMS, s.PaceReferenceMS) ||
+		!sameString(before.refSource, s.PaceReferenceSource) ||
+		before.reasons != fmt.Sprint(s.ScoreReasons)
+	if changed {
+		now := time.Now()
+		s.ComputedAt = &now
+	}
+	return changed
+}
+
+func sameFloat(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return math.Abs(*a-*b) < 1e-9
+}
+
+func sameInt(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func sameString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // overrideLapReason replaces "too few laps" with "no laps" for a session that
