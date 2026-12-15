@@ -39,6 +39,13 @@ type TrackRepository interface {
 	// Returns model.ErrNotFound when the config doesn't exist, isn't on that
 	// track, or is soft-deleted.
 	ConfigCreator(ctx context.Context, trackID, configID string) (createdBy *uuid.UUID, official bool, err error)
+	// ConfigHasSessions reports whether any non-deleted session was timed on
+	// the configuration — the lock on editing it.
+	ConfigHasSessions(ctx context.Context, configID string) (bool, error)
+	// TrackHasSessions reports whether any non-deleted session was timed on
+	// any configuration of the track, deleted layouts included: a session's
+	// lap times outlive the layout row they were recorded against.
+	TrackHasSessions(ctx context.Context, trackID string) (bool, error)
 }
 
 // trackRepository is a sqlx-backed TrackRepository implementation.
@@ -63,6 +70,21 @@ const configColumns = `
 	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
 	length_m, start_line, split_lines, finish_line, corners, sample_driving_line,
 	geometry_source, geometry_verified_at, geometry_verified_by, created_by, created_at, updated_at`
+
+// configHasSessionsColumn computes TrackConfig.HasSessions in any statement
+// whose target is the bare track_configs table — a SELECT FROM it, or the
+// RETURNING of an INSERT or UPDATE on it. Kept out of configColumns on
+// purpose: qualifyColumns splits that list on commas, and this expression
+// refers to the table by its own name, so neither survives an aliased join.
+const configHasSessionsColumn = `
+	EXISTS (
+		SELECT 1 FROM sessions s
+		WHERE s.track_config_id = track_configs.id AND s.deleted = false
+	) AS has_sessions`
+
+// configReadColumns is configColumns plus the computed lock flag, for every
+// statement that reads a configuration back to a client.
+const configReadColumns = configColumns + "," + configHasSessionsColumn
 
 // qualifiedConfigColumns is configColumns with every name prefixed for a query
 // that joins track_configs to tracks. The bare list cannot be used there: id,
@@ -264,6 +286,34 @@ func (r *trackRepository) ConfigCreator(ctx context.Context, trackID, configID s
 	return row.CreatedBy, row.Official, nil
 }
 
+func (r *trackRepository) ConfigHasSessions(ctx context.Context, configID string) (bool, error) {
+	var has bool
+	query := `SELECT EXISTS (
+		SELECT 1 FROM sessions WHERE track_config_id = $1 AND deleted = false
+	)`
+	if err := r.db.GetContext(ctx, &has, query, configID); err != nil {
+		r.log.Error("failed to check sessions on track config",
+			zap.String("config_id", configID), zap.Error(err))
+		return false, err
+	}
+	return has, nil
+}
+
+func (r *trackRepository) TrackHasSessions(ctx context.Context, trackID string) (bool, error) {
+	var has bool
+	query := `SELECT EXISTS (
+		SELECT 1 FROM sessions s
+		JOIN track_configs tc ON tc.id = s.track_config_id
+		WHERE tc.track_id = $1 AND s.deleted = false
+	)`
+	if err := r.db.GetContext(ctx, &has, query, trackID); err != nil {
+		r.log.Error("failed to check sessions on track",
+			zap.String("track_id", trackID), zap.Error(err))
+		return false, err
+	}
+	return has, nil
+}
+
 func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error) {
 	// A caller must not be able to fetch someone else's track by guessing its
 	// UUID: official tracks are visible to everyone, anything else only to
@@ -290,7 +340,7 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID
 		SELECT %s FROM track_configs
 		WHERE track_id = $1 AND deleted = false
 		  AND (official = true OR created_by = $2)
-		ORDER BY created_at ASC`, configColumns)
+		ORDER BY created_at ASC`, configReadColumns)
 
 	configs := make([]model.TrackConfig, 0)
 	if err := r.db.SelectContext(ctx, &configs, configQuery, id, callerID); err != nil {
@@ -379,7 +429,7 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 		SELECT %s FROM track_configs
 		WHERE track_id = ANY($1) AND deleted = false
 		  AND (official = true OR created_by = $2)
-		ORDER BY created_at ASC`, configColumns)
+		ORDER BY created_at ASC`, configReadColumns)
 
 	var allConfigs []model.TrackConfig
 	if err := r.db.SelectContext(ctx, &allConfigs, configQuery, pq.Array(trackIDs), callerID); err != nil {
@@ -414,7 +464,7 @@ func (r *trackRepository) CreateConfig(ctx context.Context, trackID string, crea
 			$1, $2, COALESCE($3, false), COALESCE($4, false), false, COALESCE($5, false), COALESCE($6, false), COALESCE($7, false),
 			$8, $9, $10, $11, $12, $13, $14, $15
 		)
-		RETURNING %s`, configColumns)
+		RETURNING %s`, configReadColumns)
 
 	var config model.TrackConfig
 	err := r.db.QueryRowxContext(
@@ -543,7 +593,7 @@ func (r *trackRepository) UpdateConfig(ctx context.Context, trackID, configID st
 		UPDATE track_configs SET %s
 		WHERE id = $%d AND track_id = $%d
 		RETURNING %s`,
-		strings.Join(setClauses, ", "), idx, idx+1, configColumns)
+		strings.Join(setClauses, ", "), idx, idx+1, configReadColumns)
 
 	args = append(args, configID, trackID)
 

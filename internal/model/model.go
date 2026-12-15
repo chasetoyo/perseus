@@ -20,6 +20,12 @@ var (
 	ErrNotImplemented = errors.New("not implemented")
 	ErrForbidden      = errors.New("forbidden")
 	ErrDeleted        = errors.New("resource deleted")
+	// ErrLocked rejects an edit to a track or layout that sessions have been
+	// timed against. Its timing lines are what those laps were measured
+	// with, so changing them would silently change what every lap time on
+	// it means. Distinct from ErrConflict so a client can say "this layout is
+	// locked" rather than a generic clash.
+	ErrLocked = errors.New("resource locked")
 
 	// ErrDeviceTypeConflict is the account already holding a device of this
 	// type, as opposed to ErrConflict, which for devices means the hardware
@@ -283,6 +289,13 @@ type TrackConfig struct {
 	CreatedBy *uuid.UUID `db:"created_by" json:"created_by,omitempty"`
 	CreatedAt time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time  `db:"updated_at" json:"updated_at"`
+
+	// HasSessions reports whether any (non-deleted) session has been timed
+	// on this layout. Computed, not stored. A layout with sessions is locked
+	// against edits — see trackService.UpdateTrackConfig — and the app reads
+	// this to show the lock before a driver tries. Never omitted: Go drops a
+	// false bool under omitempty, and "absent" must not read as "unknown".
+	HasSessions bool `db:"has_sessions" json:"has_sessions"`
 }
 
 // Geometry provenance values for TrackConfig.GeometrySource.

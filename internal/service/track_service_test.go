@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -23,12 +24,15 @@ import (
 type fakeTrackRepo struct {
 	tracks  map[uuid.UUID]*model.Track
 	configs map[uuid.UUID]*model.TrackConfig
+	// timed holds the configurations a (non-deleted) session was recorded on.
+	timed map[uuid.UUID]bool
 }
 
 func newFakeTrackRepo() *fakeTrackRepo {
 	return &fakeTrackRepo{
 		tracks:  make(map[uuid.UUID]*model.Track),
 		configs: make(map[uuid.UUID]*model.TrackConfig),
+		timed:   make(map[uuid.UUID]bool),
 	}
 }
 
@@ -182,6 +186,12 @@ func (f *fakeTrackRepo) UpdateConfig(_ context.Context, _, configID string, inpu
 	if input.Official != nil {
 		cfg.Official = *input.Official
 	}
+	if input.StartLine != nil {
+		cfg.StartLine = input.StartLine
+	}
+	if input.SampleDrivingLine != nil {
+		cfg.SampleDrivingLine = input.SampleDrivingLine
+	}
 	cfg.UpdatedAt = time.Now()
 	return cfg, nil
 }
@@ -228,6 +238,24 @@ func (f *fakeTrackRepo) Owner(_ context.Context, trackID string) (*uuid.UUID, bo
 		return nil, false, model.ErrNotFound
 	}
 	return t.UserID, t.Official, nil
+}
+
+func (f *fakeTrackRepo) ConfigHasSessions(_ context.Context, configID string) (bool, error) {
+	cid, err := uuid.Parse(configID)
+	if err != nil {
+		return false, nil
+	}
+	return f.timed[cid], nil
+}
+
+// TrackHasSessions counts deleted layouts too, as the real query does.
+func (f *fakeTrackRepo) TrackHasSessions(_ context.Context, trackID string) (bool, error) {
+	for cid, timed := range f.timed {
+		if cfg, ok := f.configs[cid]; ok && timed && cfg.TrackID.String() == trackID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // addOfficialTrack seeds an unowned, official track directly — the shape a
@@ -695,4 +723,170 @@ func TestUpdateTrackConfig_NonOwnerForcesIsDefaultFalse(t *testing.T) {
 		model.UpdateTrackConfigInput{IsDefault: &isDefault})
 	require.NoError(t, err)
 	assert.False(t, updated.IsDefault, "a non-owner must not be able to set a layout as default")
+}
+
+// ─── Edit lock: driver-created and no sessions ──────────────────────────────
+
+// ownedLayout creates a track and a layout on it, both by owner.
+func ownedLayout(t *testing.T, svc service.TrackService, owner uuid.UUID) (*model.Track, *model.TrackConfig) {
+	t.Helper()
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Willow Lake Karting"})
+	require.NoError(t, err)
+	cfg, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(),
+		model.CreateTrackConfigInput{Name: "Full Course"})
+	require.NoError(t, err)
+	return track, cfg
+}
+
+func rawLine() *json.RawMessage {
+	raw := json.RawMessage(`{"a":{"lat":1,"lng":2},"b":{"lat":1.001,"lng":2}}`)
+	return &raw
+}
+
+func TestUpdateTrackConfig_NoSessions_Editable(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+
+	_, err := svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{StartLine: rawLine()})
+	require.NoError(t, err, "a layout nobody has driven is still being drawn")
+}
+
+func TestUpdateTrackConfig_WithSessions_Locked(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+	repo.timed[cfg.ID] = true
+
+	newName := "Renamed"
+	for name, input := range map[string]model.UpdateTrackConfigInput{
+		"geometry": {StartLine: rawLine()},
+		"name":     {Name: &newName},
+		// A lock-exempt field riding along does not exempt the rest.
+		"mixed": {Name: &newName, SampleDrivingLine: rawLine()},
+	} {
+		_, err := svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(), input)
+		assert.ErrorIs(t, err, model.ErrLocked, name)
+	}
+}
+
+func TestUpdateTrackConfig_WithSessions_LockedForAdminToo(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	track, cfg := ownedLayout(t, svc, uuid.New())
+	repo.timed[cfg.ID] = true
+
+	_, err := svc.UpdateTrackConfig(context.Background(), uuid.New(), true, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{StartLine: rawLine()})
+	assert.ErrorIs(t, err, model.ErrLocked, "the lock protects lap times, not ownership")
+}
+
+func TestUpdateTrackConfig_DrivingLineBackfill_ExemptFromLock(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+	repo.timed[cfg.ID] = true
+
+	// The app PATCHes the outline from the first lap after the session that
+	// locked the layout has uploaded — refusing it would mean no layout ever
+	// gets a real outline.
+	_, err := svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{SampleDrivingLine: rawLine()})
+	require.NoError(t, err)
+}
+
+func TestUpdateTrackConfig_SessionsOnAnotherLayout_DoNotLockThisOne(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, driven := ownedLayout(t, svc, owner)
+	repo.timed[driven.ID] = true
+	copied, err := svc.CreateTrackConfig(context.Background(), owner, false, track.ID.String(),
+		model.CreateTrackConfigInput{Name: "Full Course (copy)"})
+	require.NoError(t, err, "a locked layout is changed by copying it")
+
+	_, err = svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), copied.ID.String(),
+		model.UpdateTrackConfigInput{StartLine: rawLine()})
+	require.NoError(t, err)
+}
+
+func TestUpdateTrackConfig_SeededLayout_ForbiddenEvenWithoutSessions(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, err := svc.CreateTrack(context.Background(), owner, false, model.CreateTrackInput{Name: "Owned Circuit"})
+	require.NoError(t, err)
+	// Created by nobody — the shape a seeded layout takes — even though the
+	// caller owns the track it sits on.
+	now := time.Now()
+	cfg := &model.TrackConfig{ID: uuid.New(), TrackID: track.ID, Name: "Seeded", CreatedAt: now, UpdatedAt: now}
+	repo.configs[cfg.ID] = cfg
+
+	_, err = svc.UpdateTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String(),
+		model.UpdateTrackConfigInput{StartLine: rawLine()})
+	assert.ErrorIs(t, err, model.ErrForbidden)
+}
+
+func TestDeleteTrackConfig_WithSessions_StillAllowed(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+	repo.timed[cfg.ID] = true
+
+	require.NoError(t, svc.DeleteTrackConfig(context.Background(), owner, false, track.ID.String(), cfg.ID.String()),
+		"deleting is not editing; the lock is on changing what a lap time means")
+}
+
+func TestUpdateTrack_WithSessions_Locked(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+	repo.timed[cfg.ID] = true
+
+	newName := "Renamed"
+	_, err := svc.UpdateTrack(context.Background(), owner, false, track.ID.String(), model.UpdateTrackInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrLocked)
+}
+
+func TestUpdateTrack_SessionsOnDeletedLayout_StillLock(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	owner := uuid.New()
+	track, cfg := ownedLayout(t, svc, owner)
+	repo.timed[cfg.ID] = true
+	cfg.Deleted = true
+
+	newName := "Renamed"
+	_, err := svc.UpdateTrack(context.Background(), owner, false, track.ID.String(), model.UpdateTrackInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrLocked)
+}
+
+func TestUpdateTrack_Admin_OfficialTrackWithSessions_Locked(t *testing.T) {
+	t.Parallel()
+	repo := newFakeTrackRepo()
+	svc := service.NewTrackService(repo, nil)
+	official := repo.addOfficialTrack("Seeded Circuit")
+	now := time.Now()
+	cfg := &model.TrackConfig{ID: uuid.New(), TrackID: official.ID, Name: "Seeded", Official: true, CreatedAt: now, UpdatedAt: now}
+	repo.configs[cfg.ID] = cfg
+	repo.timed[cfg.ID] = true
+
+	newName := "Renamed By Admin"
+	_, err := svc.UpdateTrack(context.Background(), uuid.New(), true, official.ID.String(), model.UpdateTrackInput{Name: &newName})
+	assert.ErrorIs(t, err, model.ErrLocked)
 }

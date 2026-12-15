@@ -1695,7 +1695,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Partially updates a track resource",
+                "description": "Partially updates a track resource. Only a driver-created track with no sessions on any of its layouts can be edited; otherwise 409 {\"error\":\"locked\"}.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1745,6 +1745,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "locked: the track has sessions",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
@@ -1888,7 +1894,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Partially updates a configuration for a track",
+                "description": "Partially updates a configuration for a track. Only a driver-created layout with no sessions can be edited; otherwise 409 {\"error\":\"locked\"}. An update carrying only sample_driving_line and/or deleted is exempt.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1945,6 +1951,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "locked: the layout has sessions",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
@@ -3920,6 +3932,10 @@ const docTemplate = `{
                 },
                 "geometry_verified_by": {
                     "type": "string"
+                },
+                "has_sessions": {
+                    "description": "HasSessions reports whether any (non-deleted) session has been timed\non this layout. Computed, not stored. A layout with sessions is locked\nagainst edits — see trackService.UpdateTrackConfig — and the app reads\nthis to show the lock before a driver tries. Never omitted: Go drops a\nfalse bool under omitempty, and \"absent\" must not read as \"unknown\".",
+                    "type": "boolean"
                 },
                 "hill_climb": {
                     "type": "boolean"
