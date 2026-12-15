@@ -90,3 +90,54 @@ func TestRateLimit_IsolatesClientsByIP(t *testing.T) {
 	router.ServeHTTP(w2, req2)
 	assert.Equal(t, http.StatusOK, w2.Code, "second IP should not be affected")
 }
+
+func newProxiedRouter(l *limiter.Limiter, hops int) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.RateLimitBehindProxy(l, hops))
+	r.GET("/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
+	return r
+}
+
+func proxiedRequest(router *gin.Engine, forwardedFor string) int {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req.RemoteAddr = "169.254.8.1:1234"
+	if forwardedFor != "" {
+		req.Header.Set("X-Forwarded-For", forwardedFor)
+	}
+	router.ServeHTTP(w, req)
+	return w.Code
+}
+
+// TestRateLimitBehindProxy_IgnoresSpoofedForwardedEntries verifies that a caller who
+// prepends fake addresses is still counted under the address the proxy appended.
+func TestRateLimitBehindProxy_IgnoresSpoofedForwardedEntries(t *testing.T) {
+	t.Parallel()
+	router := newProxiedRouter(newLimiter(2, time.Minute), 1)
+
+	assert.Equal(t, http.StatusOK, proxiedRequest(router, "1.1.1.1, 203.0.113.9"))
+	assert.Equal(t, http.StatusOK, proxiedRequest(router, "2.2.2.2, 203.0.113.9"))
+	assert.Equal(t, http.StatusTooManyRequests, proxiedRequest(router, "3.3.3.3, 203.0.113.9"),
+		"a fresh spoofed prefix must not reset the limit")
+}
+
+// TestRateLimitBehindProxy_SeparatesRealClients verifies different real addresses stay independent.
+func TestRateLimitBehindProxy_SeparatesRealClients(t *testing.T) {
+	t.Parallel()
+	router := newProxiedRouter(newLimiter(1, time.Minute), 1)
+
+	assert.Equal(t, http.StatusOK, proxiedRequest(router, "203.0.113.1"))
+	assert.Equal(t, http.StatusOK, proxiedRequest(router, "203.0.113.2"))
+	assert.Equal(t, http.StatusTooManyRequests, proxiedRequest(router, "203.0.113.1"))
+}
+
+// TestRateLimitBehindProxy_FallsBackToSocketAddress verifies a missing or garbage
+// header is keyed by the connecting address instead of being trusted.
+func TestRateLimitBehindProxy_FallsBackToSocketAddress(t *testing.T) {
+	t.Parallel()
+	router := newProxiedRouter(newLimiter(1, time.Minute), 1)
+
+	assert.Equal(t, http.StatusOK, proxiedRequest(router, ""))
+	assert.Equal(t, http.StatusTooManyRequests, proxiedRequest(router, "not-an-ip"))
+}

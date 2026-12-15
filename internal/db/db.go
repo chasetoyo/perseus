@@ -15,12 +15,15 @@ import (
 // New initializes a sqlx.DB connection backed by the pgx driver.
 // Terminates the process on connection failure.
 func New(cfg config.Config, log *zap.Logger) *sqlx.DB {
-	log.Info("connecting to database", zap.String("dsn", cfg.DatabaseURL))
-
 	pgxCfg, err := pgx.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatal("unable to parse database URL", zap.Error(err))
+		// The parse error can echo the URL, so don't log it: it carries the password.
+		log.Fatal("unable to parse DATABASE_URL")
 	}
+
+	// Never log the full URL: it contains the password and logs are widely readable.
+	log.Info("connecting to database",
+		zap.String("host", pgxCfg.Host), zap.String("database", pgxCfg.Database))
 
 	db := sqlx.NewDb(stdlib.OpenDB(*pgxCfg), "pgx")
 

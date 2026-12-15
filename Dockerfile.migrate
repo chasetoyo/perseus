@@ -1,0 +1,11 @@
+# Applies database migrations. Runs as a Cloud Run Job inside the VPC, because the
+# production database has no public IP and CI runners can't reach it directly.
+# DATABASE_URL is injected from Secret Manager at runtime; nothing secret is baked in.
+FROM ghcr.io/amacneil/dbmate:2
+
+COPY internal/db/migrations /db/migrations
+
+# "migrate" applies pending migrations only. Unlike "up" it never tries to
+# create the database, so the app user doesn't need CREATEDB.
+ENTRYPOINT ["/usr/local/bin/dbmate"]
+CMD ["--migrations-dir", "/db/migrations", "--no-dump-schema", "migrate"]

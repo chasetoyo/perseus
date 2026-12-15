@@ -101,8 +101,8 @@ func main() {
 	database := db.New(*cfg, logger)
 	defer database.Close()
 
-	database.SetMaxOpenConns(25)
-	database.SetMaxIdleConns(25)
+	database.SetMaxOpenConns(cfg.DBMaxConns)
+	database.SetMaxIdleConns(cfg.DBMaxConns)
 	database.SetConnMaxLifetime(time.Hour)
 
 	ctx := context.Background()
@@ -158,7 +158,7 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(middleware.Logger(logger))
-	router.Use(middleware.RateLimit(rateLimiter))
+	router.Use(middleware.RateLimitBehindProxy(rateLimiter, cfg.TrustedProxyHops))
 
 	// After rate limiting, so a flood is turned away before any body is read.
 	router.Use(middleware.BodyLimit(middleware.DefaultMaxBodyBytes, middleware.RouteBodyLimits))

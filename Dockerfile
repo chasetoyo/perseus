@@ -17,13 +17,14 @@ RUN go mod download
 COPY . .
 
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o perseus ./cmd/api
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o perseus ./cmd/api
 
-# Final stage
-FROM alpine:latest
+# Final stage. Pinned (not :latest) so a rebuild can't silently change the base.
+FROM alpine:3.22
 
 # Install required packages
-RUN apk --no-cache add ca-certificates tzdata
+RUN apk --no-cache add ca-certificates tzdata \
+    && addgroup -S app && adduser -S -G app app
 
 # Set the working directory
 WORKDIR /app
@@ -36,6 +37,9 @@ COPY --from=builder /app/perseus .
 
 # Expose the application port
 EXPOSE 8080
+
+# Run unprivileged: a compromised process shouldn't be root in the container.
+USER app
 
 # Command to run the application
 CMD ["/app/perseus"]

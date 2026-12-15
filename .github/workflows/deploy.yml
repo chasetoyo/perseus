@@ -1,0 +1,98 @@
+name: Deploy
+
+# Deploys to Cloud Run after the Go workflow passes on main. Auth is keyless
+# (Workload Identity Federation): there is no Google credential stored in GitHub,
+# and only this repo's main branch can assume the deployer identity.
+# One-time infrastructure and the repo variables used below: docs/deploy-gcp.md.
+on:
+  workflow_run:
+    workflows: [Go]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deploys at once, and never cancel one halfway through a migration.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, migrate, deploy
+    # The branch filter above matches the triggering run's branch *name*, so a fork's
+    # PR from a branch called "main" would slip through it. Require a push to this
+    # repo itself, so only code that was merged here can be deployed.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION }}
+      # The exact commit that passed tests, not whatever main has moved to since.
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push images
+        run: |
+          REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
+          docker build -f Dockerfile -t "${REPO}/api:${SHA}" .
+          docker build -f Dockerfile.migrate -t "${REPO}/migrate:${SHA}" .
+          docker push "${REPO}/api:${SHA}"
+          docker push "${REPO}/migrate:${SHA}"
+
+      # Migrations go first, so a failed migration stops the deploy and the
+      # running version keeps serving. Write migrations so the previous app
+      # version still works against the new schema (add, then later remove).
+      - name: Run database migrations
+        run: |
+          REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
+          gcloud run jobs deploy perseus-migrate \
+            --region "${REGION}" \
+            --image "${REPO}/migrate:${SHA}" \
+            --service-account "perseus-run@${PROJECT}.iam.gserviceaccount.com" \
+            --network perseus-vpc --subnet perseus-subnet \
+            --vpc-egress private-ranges-only \
+            --set-secrets DATABASE_URL=perseus-database-url:latest \
+            --max-retries 0 --task-timeout 10m
+          gcloud run jobs execute perseus-migrate --region "${REGION}" --wait
+
+      # Only the API image changes here. Env vars, secrets, network, scaling and the
+      # Redis sidecar were set once by deploy/gcp/setup.sh and are kept as they are.
+      - name: Deploy API
+        run: |
+          REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
+          gcloud run deploy perseus-api \
+            --region "${REGION}" \
+            --container api \
+            --image "${REPO}/api:${SHA}" \
+            --update-env-vars "SERVICE_VERSION=${SHA}"
+
+      - name: Smoke test
+        run: |
+          URL="$(gcloud run services describe perseus-api --region "${REGION}" --format='value(status.url)')"
+          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "${URL}/health"
