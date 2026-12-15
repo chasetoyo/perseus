@@ -189,6 +189,16 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("cascade sessions: %w", err)
 	}
 
+	// Every session is gone, so every best is too: there is nothing left to
+	// re-elect one from. Restore brings the account back without its sessions,
+	// and leaving these would hand a returning driver a shelf of bests over an
+	// empty session list.
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM personal_bests WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade personal bests: %w", err)
+	}
+
 	if _, err = tx.ExecContext(ctx,
 		`UPDATE tracks SET deleted = true, deleted_at = $1, updated_at = $1 WHERE user_id = $2 AND deleted = false`,
 		now, id,

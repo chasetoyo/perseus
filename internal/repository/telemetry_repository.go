@@ -207,9 +207,22 @@ func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, s
 	return nil
 }
 
+// DeleteSession soft-deletes a session and, in the same transaction, re-elects
+// every personal best it held from the laps that remain.
+//
+// One transaction because the two halves only make sense together. Run apart,
+// a recompute that failed after a delete that succeeded left the deleted
+// session's lap on the driver's shelf of bests indefinitely — a best no session
+// in their list explains, and the benchmark Pace kept scoring them against.
 func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("delete session: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
 	var trackConfigID *uuid.UUID
-	err := r.db.QueryRowxContext(ctx, `
+	err = tx.QueryRowxContext(ctx, `
 		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND deleted = false
 		RETURNING track_config_id`, id).Scan(&trackConfigID)
@@ -219,6 +232,14 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
+
+	if _, err := tx.ExecContext(ctx, recomputeBestsForSessionSQL, id); err != nil {
+		return fmt.Errorf("delete session: recompute personal bests: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete session: commit: %w", err)
+	}
+
 	r.touchTrackForConfig(ctx, trackConfigID)
 	return nil
 }
