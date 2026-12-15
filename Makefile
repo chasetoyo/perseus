@@ -58,16 +58,9 @@ build: clean swagger
 	$(MKDIR)
 	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)$(EXT) ./cmd/api
 
-build-worker:
-	@echo "Building telemetry-worker..."
-	$(MKDIR)
-	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/telemetry-worker$(EXT) ./cmd/telemetry-worker
-
 # Run the application (build first)
-run: build build-worker
-	@echo "Starting $(BINARY_NAME) and telemetry-worker..."
-	@trap 'kill $$WORKER_PID 2>/dev/null || true' EXIT; \
-	$(BINARY_DIR)/telemetry-worker$(EXT) & WORKER_PID=$$!; \
+run: build
+	@echo "Starting $(BINARY_NAME)..."
 	$(BINARY_DIR)/$(BINARY_NAME)$(EXT)
 
 # Run tests
