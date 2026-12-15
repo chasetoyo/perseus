@@ -75,17 +75,29 @@ func main() {
 	progressRepo := repository.NewProgressRepository(database, logger)
 	progressSvc := service.NewProgressService(progressRepo, vehicleSvc, logger)
 	summaryComputer := service.NewSummaryComputer(
-		telemetryRepo, segmentRepo, cornerRepo, progressSvc, redisClient, logger)
+		telemetryRepo, segmentRepo, cornerRepo, progressSvc, logger)
+	// The worker runs the same job loop as the API. Jobs are claimed with
+	// SKIP LOCKED, so the two never take the same one.
+	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
+		Jobs:     repository.NewJobRepository(database, logger),
+		Rollups:  repository.NewRollupRepository(database, logger),
+		Sessions: telemetryRepo,
+		Computer: summaryComputer,
+		Progress: progressSvc,
+		Log:      logger,
+	})
+	go jobRunner.Run(ctx)
 	telemetrySvc := service.NewTelemetryService(service.TelemetryServiceDeps{
 		Repo:     telemetryRepo,
 		Segments: segmentRepo,
 		Corners:  cornerRepo,
 		Computer: summaryComputer,
+		Queue:    jobRunner,
 		Vehicles: vehicleSvc,
 		Progress: progressSvc,
 		Log:      logger,
 	})
-	sessionMgr := session.NewSessionManager(telemetryRepo, trackRepo, redisClient, summaryComputer, vehicleSvc, logger)
+	sessionMgr := session.NewSessionManager(telemetryRepo, trackRepo, redisClient, jobRunner, vehicleSvc, logger)
 
 	// Start background sweeper
 	sessionMgr.RunSweeper(ctx)

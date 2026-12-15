@@ -1,7 +1,7 @@
 # Deploying Perseus to Google Cloud
 
 Runbook for the production deploy: Cloud Run (the API, with a small Redis sidecar
-for rate limiting and summary locks), Cloud SQL (Postgres), Secret Manager, and
+for rate limiting), Cloud SQL (Postgres), Secret Manager, and
 GitHub Actions for deploys. The telemetry worker and EMQX are **not** deployed; the
 API doesn't depend on them.
 
@@ -22,7 +22,7 @@ No secret is ever in an image, in the repo, or in GitHub. Images are private in
 Artifact Registry and tags are immutable.
 
 **Why only one instance:** each instance has its own private Redis, so two instances
-would each count rate limits separately and wouldn't share locks. The service is
+would each count rate limits separately. The service is
 pinned to one instance so those stay correct. See "Scaling up" before changing that.
 
 ## Before you start

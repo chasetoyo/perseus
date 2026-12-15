@@ -59,10 +59,20 @@ type TelemetryRepository interface {
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	DeleteSession(ctx context.Context, id uuid.UUID) error
+
+	// ListSessionChanges returns a user's sessions, deleted ones included,
+	// whose (updated_at, id) is after the cursor and whose updated_at is before
+	// settledBefore, oldest change first. A nil since starts from the beginning.
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, settledBefore time.Time, limit int) ([]model.Session, error)
+
+	// ListSummaryBriefs returns the list-row slice of each session's summary,
+	// for those that have one.
+	ListSummaryBriefs(ctx context.Context, sessionIDs []uuid.UUID) ([]model.SessionSummaryBrief, error)
 }
 
 const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id,
-	accel_rotation_rad, accel_rotation_confidence, deleted, deleted_at, created_at, updated_at`
+	accel_rotation_rad, accel_rotation_confidence, summary_status, summary_attempts,
+	deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, created_at`
 
@@ -208,7 +218,8 @@ func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, s
 }
 
 // DeleteSession soft-deletes a session and, in the same transaction, re-elects
-// every personal best it held from the laps that remain.
+// every personal best it held from the laps that remain and enqueues a
+// re-score of the layout from the session's day on.
 //
 // One transaction because the two halves only make sense together. Run apart,
 // a recompute that failed after a delete that succeeded left the deleted
@@ -221,11 +232,15 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	var trackConfigID *uuid.UUID
+	var (
+		userID        uuid.UUID
+		trackConfigID *uuid.UUID
+		startedAt     time.Time
+	)
 	err = tx.QueryRowxContext(ctx, `
 		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND deleted = false
-		RETURNING track_config_id`, id).Scan(&trackConfigID)
+		RETURNING user_id, track_config_id, started_at`, id).Scan(&userID, &trackConfigID, &startedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ErrNotFound
 	}
@@ -235,6 +250,15 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 
 	if _, err := tx.ExecContext(ctx, recomputeBestsForSessionSQL, id); err != nil {
 		return fmt.Errorf("delete session: recompute personal bests: %w", err)
+	}
+	// Every later session at the layout may have been measured against this
+	// one's laps. The job is enqueued here, in the same transaction, so a
+	// delete can never commit without the re-score that follows from it.
+	if trackConfigID != nil {
+		if _, err := tx.ExecContext(ctx, enqueueRescoreSQL,
+			userID, *trackConfigID, utcDay(startedAt)); err != nil {
+			return fmt.Errorf("delete session: enqueue rescore: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete session: commit: %w", err)
@@ -771,4 +795,55 @@ func (r *telemetryRepository) GetAllSamplesForSession(ctx context.Context, sessi
 		return nil, fmt.Errorf("get all samples: %w", err)
 	}
 	return samples, nil
+}
+
+// ListSessionChanges walks (updated_at, id) as a keyset so a page boundary that
+// falls inside a run of identical timestamps — a bulk re-score stamps many rows
+// with the same now() — neither repeats nor skips rows.
+//
+// settledBefore keeps rows written in the last few seconds out of the page. A
+// transaction stamps updated_at when it starts and becomes visible when it
+// commits; a cursor taken past a row that has not committed yet would step over
+// it for good. Holding the newest few seconds back gives those time to land.
+func (r *telemetryRepository) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, afterID *uuid.UUID, settledBefore time.Time, limit int) ([]model.Session, error) {
+	var from time.Time
+	if since != nil {
+		from = *since
+	}
+	after := uuid.Nil
+	if afterID != nil {
+		after = *afterID
+	}
+	var out []model.Session
+	err := r.db.SelectContext(ctx, &out, `
+		SELECT `+sessionColumns+`
+		FROM sessions
+		WHERE user_id = $1
+		  AND (updated_at, id) > ($2, $3)
+		  AND updated_at < $4
+		ORDER BY updated_at, id
+		LIMIT $5`,
+		userID, from, after, settledBefore, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list session changes: %w", err)
+	}
+	return out, nil
+}
+
+func (r *telemetryRepository) ListSummaryBriefs(ctx context.Context, sessionIDs []uuid.UUID) ([]model.SessionSummaryBrief, error) {
+	if len(sessionIDs) == 0 {
+		return nil, nil
+	}
+	query, args, err := sqlx.In(`
+		SELECT session_id, best_lap_ms, lap_count, total_time_ms, top_speed_mph,
+		       score_overall, score_confidence, computed_at
+		FROM session_summaries WHERE session_id IN (?)`, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list summary briefs: %w", err)
+	}
+	var out []model.SessionSummaryBrief
+	if err := r.db.SelectContext(ctx, &out, r.db.Rebind(query), args...); err != nil {
+		return nil, fmt.Errorf("list summary briefs: %w", err)
+	}
+	return out, nil
 }

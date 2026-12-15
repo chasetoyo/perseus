@@ -830,6 +830,71 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/sessions/changes": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The authenticated user's sessions created, changed or deleted since the cursor, oldest change first. A session's scores being recalculated counts as a change. Deleted sessions come back as tombstones so a client can drop its cached copy. Omit since for every session from the beginning. Page with next_since and next_after_id while has_more is true; keep the last pair as the cursor for the next sync.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Telemetry"
+                ],
+                "summary": "Session changes since a cursor",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "RFC3339 cursor (next_since from the previous page)",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Session ID tie-break for the cursor (next_after_id)",
+                        "name": "after_id",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SessionChangesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sessions/{sessionID}": {
             "get": {
                 "security": [
@@ -3489,6 +3554,21 @@ const docTemplate = `{
                 "status": {
                     "$ref": "#/definitions/model.SessionStatus"
                 },
+                "summary": {
+                    "description": "Summary is the brief a list row needs, joined in by the list and change\nfeed endpoints; nil until the session has been summarised.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.SessionSummaryBrief"
+                        }
+                    ]
+                },
+                "summary_attempts": {
+                    "type": "integer"
+                },
+                "summary_status": {
+                    "description": "SummaryStatus is where the session's analysis job stands: pending,\nprocessing, ready or failed. SummaryAttempts counts failed runs.",
+                    "type": "string"
+                },
                 "track_config_id": {
                     "type": "string"
                 },
@@ -3504,6 +3584,32 @@ const docTemplate = `{
                 "vehicle_id": {
                     "description": "VehicleID is the car this session was run in, or nil for a session\nrecorded without one.",
                     "type": "string"
+                }
+            }
+        },
+        "model.SessionChangesResponse": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.SessionTombstone"
+                    }
+                },
+                "has_more": {
+                    "type": "boolean"
+                },
+                "next_after_id": {
+                    "type": "string"
+                },
+                "next_since": {
+                    "type": "string"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.Session"
+                    }
                 }
             }
         },
@@ -3706,6 +3812,43 @@ const docTemplate = `{
                 },
                 "total_time_ms": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.SessionSummaryBrief": {
+            "type": "object",
+            "properties": {
+                "best_lap_ms": {
+                    "type": "integer"
+                },
+                "computed_at": {
+                    "type": "string"
+                },
+                "lap_count": {
+                    "type": "integer"
+                },
+                "score_confidence": {
+                    "type": "number"
+                },
+                "score_overall": {
+                    "type": "number"
+                },
+                "top_speed_mph": {
+                    "type": "number"
+                },
+                "total_time_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.SessionTombstone": {
+            "type": "object",
+            "properties": {
+                "deleted_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
                 }
             }
         },

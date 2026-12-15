@@ -99,13 +99,13 @@ func (f *fakeRedis) Del(_ context.Context, keys ...string) *redis.IntCmd {
 	return cmd
 }
 
-// fakeSummaryDispatcher records DispatchIfAbsent calls.
+// fakeSummaryDispatcher records EnqueueSummary calls.
 type fakeSummaryDispatcher struct {
 	mu         sync.Mutex
 	dispatched []uuid.UUID
 }
 
-func (f *fakeSummaryDispatcher) DispatchIfAbsent(_ context.Context, id uuid.UUID) error {
+func (f *fakeSummaryDispatcher) EnqueueSummary(_ context.Context, _, id uuid.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dispatched = append(f.dispatched, id)

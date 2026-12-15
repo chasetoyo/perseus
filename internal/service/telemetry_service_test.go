@@ -72,6 +72,12 @@ func (f *fakeTelemetryRepo) DeleteSession(_ context.Context, id uuid.UUID) error
 func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
 	return nil, 0, nil
 }
+func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ *time.Time, _ *uuid.UUID, _ time.Time, _ int) ([]model.Session, error) {
+	return nil, nil
+}
+func (f *fakeTelemetryRepo) ListSummaryBriefs(_ context.Context, _ []uuid.UUID) ([]model.SessionSummaryBrief, error) {
+	return nil, nil
+}
 func (f *fakeTelemetryRepo) FindOverlappingSession(_ context.Context, _ uuid.UUID, _, _ time.Time) (*model.Session, error) {
 	if f.overlapSess != nil {
 		return f.overlapSess, nil
@@ -412,14 +418,16 @@ func TestBackfill_ClosesLapsUsingMaxSampleTimestamp(t *testing.T) {
 	t.Fatal("lap 1 not found")
 }
 
-// Backfill dispatches the summary rather than computing it inline. Scoring
+// Backfill enqueues the summary rather than computing it inline. Scoring
 // reads back every sample just inserted, and holding the request open for that
 // is what forced a five-minute client timeout on large uploads.
-func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
+func TestBackfill_EnqueuesSummary(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo: repo, Computer: &fakeComputer{repo: repo}, Queue: queue,
+	})
 	userID := uuid.New()
 	now := time.Now()
 
@@ -431,8 +439,8 @@ func TestBackfill_DispatchesSummaryWhenComputerProvided(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, []uuid.UUID{sess.ID}, computer.dispatched,
-		"the summary should be dispatched for background computation")
+	assert.Equal(t, []uuid.UUID{sess.ID}, queue.summaries,
+		"the summary should be enqueued for the job runner")
 	_, err = repo.GetSummaryBySessionID(context.Background(), sess.ID)
 	assert.ErrorIs(t, err, model.ErrNotFound,
 		"the request must not wait on scoring before returning")
@@ -566,8 +574,7 @@ func TestComputeSummary_NilComputer_ReturnsNotImplemented(t *testing.T) {
 }
 
 type fakeComputer struct {
-	repo       *fakeTelemetryRepo
-	dispatched []uuid.UUID
+	repo *fakeTelemetryRepo
 }
 
 func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error {
@@ -576,12 +583,24 @@ func (fc *fakeComputer) Compute(ctx context.Context, sessionID uuid.UUID) error 
 	return fc.repo.UpsertSummary(ctx, s)
 }
 
-// DispatchIfAbsent records the request without computing, standing in for the
-// real one's redis lock and background goroutine.
-func (fc *fakeComputer) DispatchIfAbsent(_ context.Context, sessionID uuid.UUID) error {
-	fc.dispatched = append(fc.dispatched, sessionID)
+// fakeQueue records analysis requests without running them, standing in for
+// the job runner.
+type fakeQueue struct {
+	summaries []uuid.UUID
+	woken     int
+}
+
+func (q *fakeQueue) EnqueueSummary(_ context.Context, _, sessionID uuid.UUID) error {
+	q.summaries = append(q.summaries, sessionID)
 	return nil
 }
+
+func (q *fakeQueue) EnqueueRescore(context.Context, uuid.UUID, uuid.UUID, *time.Time) error {
+	return nil
+}
+
+func (q *fakeQueue) Wake()            { q.woken++ }
+func (q *fakeQueue) MaxAttempts() int { return 3 }
 
 func TestComputeSummary_WithComputer_ReturnsSummary(t *testing.T) {
 	t.Parallel()
@@ -685,8 +704,10 @@ func TestBackfill_WithoutUploadIDKeepsOverlapBehaviour(t *testing.T) {
 func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
-	computer := &fakeComputer{repo: repo}
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Computer: computer})
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{
+		Repo: repo, Computer: &fakeComputer{repo: repo}, Queue: queue,
+	})
 	userID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 	uploadID := "recording-chunked"
@@ -708,7 +729,7 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 		sampleAt(1, base), sampleAt(1, base.Add(20*time.Second))))
 	require.NoError(t, err)
 
-	require.Empty(t, computer.dispatched, "a non-final chunk must not trigger scoring")
+	require.Empty(t, queue.summaries, "a non-final chunk must not trigger scoring")
 	for _, l := range repo.laps {
 		assert.Nil(t, l.EndedAt, "laps stay open until the upload completes")
 	}
@@ -719,7 +740,7 @@ func TestBackfill_ChunkedUploadFinalizesOnlyOnTheLastChunk(t *testing.T) {
 
 	assert.Equal(t, first.ID, second.ID, "every chunk belongs to one session")
 	assert.Len(t, repo.sessions, 1)
-	assert.Equal(t, []uuid.UUID{first.ID}, computer.dispatched)
+	assert.Equal(t, []uuid.UUID{first.ID}, queue.summaries)
 
 	// The whole point of deriving bounds from stored samples: lap 1 ran from
 	// the first chunk's earliest sample to the second chunk's latest, so its

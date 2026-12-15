@@ -740,6 +740,19 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/model.SessionStatus'
+      summary:
+        allOf:
+        - $ref: '#/definitions/model.SessionSummaryBrief'
+        description: |-
+          Summary is the brief a list row needs, joined in by the list and change
+          feed endpoints; nil until the session has been summarised.
+      summary_attempts:
+        type: integer
+      summary_status:
+        description: |-
+          SummaryStatus is where the session's analysis job stands: pending,
+          processing, ready or failed. SummaryAttempts counts failed runs.
+        type: string
       track_config_id:
         type: string
       updated_at:
@@ -753,6 +766,23 @@ definitions:
           VehicleID is the car this session was run in, or nil for a session
           recorded without one.
         type: string
+    type: object
+  model.SessionChangesResponse:
+    properties:
+      deleted:
+        items:
+          $ref: '#/definitions/model.SessionTombstone'
+        type: array
+      has_more:
+        type: boolean
+      next_after_id:
+        type: string
+      next_since:
+        type: string
+      sessions:
+        items:
+          $ref: '#/definitions/model.Session'
+        type: array
     type: object
   model.SessionCornersResponse:
     properties:
@@ -932,6 +962,30 @@ definitions:
         type: number
       total_time_ms:
         type: integer
+    type: object
+  model.SessionSummaryBrief:
+    properties:
+      best_lap_ms:
+        type: integer
+      computed_at:
+        type: string
+      lap_count:
+        type: integer
+      score_confidence:
+        type: number
+      score_overall:
+        type: number
+      top_speed_mph:
+        type: number
+      total_time_ms:
+        type: integer
+    type: object
+  model.SessionTombstone:
+    properties:
+      deleted_at:
+        type: string
+      id:
+        type: string
     type: object
   model.SessionType:
     enum:
@@ -2413,6 +2467,53 @@ paths:
       security:
       - OAuth2Password: []
       summary: Backfill an offline session
+      tags:
+      - Telemetry
+  /api/v1/sessions/changes:
+    get:
+      description: The authenticated user's sessions created, changed or deleted since
+        the cursor, oldest change first. A session's scores being recalculated counts
+        as a change. Deleted sessions come back as tombstones so a client can drop
+        its cached copy. Omit since for every session from the beginning. Page with
+        next_since and next_after_id while has_more is true; keep the last pair as
+        the cursor for the next sync.
+      parameters:
+      - description: RFC3339 cursor (next_since from the previous page)
+        in: query
+        name: since
+        type: string
+      - description: Session ID tie-break for the cursor (next_after_id)
+        in: query
+        name: after_id
+        type: string
+      - description: Page size
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionChangesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Session changes since a cursor
       tags:
       - Telemetry
   /api/v1/tracks:

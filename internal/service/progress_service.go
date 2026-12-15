@@ -112,7 +112,10 @@ func (s *progressService) RecordSessionBests(ctx context.Context, sess *model.Se
 	return nil
 }
 
-// ResolvePaceReference walks the reference ladder, first match winning.
+// ResolvePaceReference walks the reference ladder, first match winning. Every
+// rung reads only sessions that started before this one, so a session is
+// measured against what the driver had already done, and re-scoring it later
+// gives the same answer unless that history itself changed.
 //
 //  1. The driver's own best clean lap at this configuration in this same
 //     vehicle. No assumptions in it at all.
@@ -133,7 +136,7 @@ func (s *progressService) ResolvePaceReference(ctx context.Context, sess *model.
 		return nil
 	}
 
-	bests, err := s.repo.ListConfigBestsExcludingSession(ctx, sess.UserID, *sess.TrackConfigID, sess.ID)
+	bests, err := s.repo.ListConfigBestsBefore(ctx, sess.UserID, *sess.TrackConfigID, sess.ID, sess.StartedAt)
 	if err != nil {
 		s.log.Warn("resolve pace reference failed",
 			zap.String("session_id", sess.ID.String()), zap.Error(err))

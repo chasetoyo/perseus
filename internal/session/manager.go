@@ -44,10 +44,11 @@ type TrackBoundsQuerier interface {
 	FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error)
 }
 
-// summaryDispatcher is satisfied by service.SummaryComputer.
-// Defined here as a narrow interface to avoid an import cycle.
+// summaryDispatcher is satisfied by service.AnalysisQueue: a closed session
+// is enqueued for summary, not computed in-process. Defined here as a narrow
+// interface to avoid an import cycle.
 type summaryDispatcher interface {
-	DispatchIfAbsent(ctx context.Context, sessionID uuid.UUID) error
+	EnqueueSummary(ctx context.Context, userID, sessionID uuid.UUID) error
 }
 
 // vehicleResolver is satisfied by service.VehicleService. Narrow, for the
@@ -243,8 +244,8 @@ func (m *sessionManager) CloseSession(ctx context.Context, userID string) error 
 	}
 	m.rdb.Del(ctx, cacheKey(userID)) //nolint:errcheck
 	if m.dispatcher != nil {
-		if err := m.dispatcher.DispatchIfAbsent(ctx, sess.ID); err != nil {
-			m.log.Error("dispatch summary on close failed",
+		if err := m.dispatcher.EnqueueSummary(ctx, sess.UserID, sess.ID); err != nil {
+			m.log.Error("enqueue summary on close failed",
 				zap.String("session_id", sess.ID.String()), zap.Error(err))
 		}
 	}
@@ -297,8 +298,8 @@ func (m *sessionManager) sweep(ctx context.Context) {
 		}
 		m.log.Info("sweeper: closed expired session", zap.String("session_id", sess.ID.String()))
 		if m.dispatcher != nil {
-			if err := m.dispatcher.DispatchIfAbsent(ctx, sess.ID); err != nil {
-				m.log.Error("sweeper: dispatch summary failed",
+			if err := m.dispatcher.EnqueueSummary(ctx, sess.UserID, sess.ID); err != nil {
+				m.log.Error("sweeper: enqueue summary failed",
 					zap.String("session_id", sess.ID.String()), zap.Error(err))
 			}
 		}

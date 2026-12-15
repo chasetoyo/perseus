@@ -198,6 +198,18 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	); err != nil {
 		return fmt.Errorf("cascade personal bests: %w", err)
 	}
+	// The rollups they are built from, and any analysis still queued for them,
+	// go the same way.
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM daily_lap_rollups WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade rollups: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM analysis_jobs WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade analysis jobs: %w", err)
+	}
 
 	if _, err = tx.ExecContext(ctx,
 		`UPDATE tracks SET deleted = true, deleted_at = $1, updated_at = $1 WHERE user_id = $2 AND deleted = false`,
