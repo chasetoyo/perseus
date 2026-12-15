@@ -30,7 +30,7 @@ import (
 )
 
 // @title           Perseus Track Manager API
-// @version         1.0
+// @version         0.1.0
 // @description     APIs for managing race tracks, configurations, and user linking.
 // @termsOfService  https://github.com/chasetoyo/perseus
 
@@ -52,6 +52,7 @@ import (
 type versionResponse struct {
 	Service string `json:"service"`
 	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
 }
 
 type healthResponse struct {
@@ -71,14 +72,14 @@ func healthHandler(c *gin.Context) {
 
 // Version godoc
 // @Summary      Service version
-// @Description  Returns the service name and version metadata
+// @Description  Returns the service name, semantic version, and (when deployed) the commit SHA
 // @Tags         Diagnostics
 // @Produce      json
 // @Success      200  {object}  versionResponse
 // @Router       /version [get]
-func versionHandler(serviceName, serviceVersion string) gin.HandlerFunc {
+func versionHandler(serviceName, serviceVersion, commit string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, versionResponse{Service: serviceName, Version: serviceVersion})
+		c.JSON(http.StatusOK, versionResponse{Service: serviceName, Version: serviceVersion, Commit: commit})
 	}
 }
 
@@ -165,7 +166,7 @@ func main() {
 	router.Use(middleware.RejectNUL())
 
 	router.GET("/health", healthHandler)
-	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion))
+	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion, cfg.CommitSHA))
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	router.GET("/oauth2-redirect.html", func(c *gin.Context) {
 		c.File("./docs/oauth2-redirect.html")

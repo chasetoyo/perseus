@@ -7,6 +7,8 @@ definitions:
     type: object
   main.versionResponse:
     properties:
+      commit:
+        type: string
       service:
         type: string
       version:
@@ -19,6 +21,8 @@ definitions:
           ChunkIndex is this request's position in the upload, zero-based. Ignored
           unless UploadID is set, since without one there is nothing to group
           chunks by. Re-sending a chunk already accepted is a no-op.
+        maximum: 100000
+        minimum: 0
         type: integer
       ended_at:
         type: string
@@ -30,8 +34,12 @@ definitions:
           which is what makes a single-request upload complete on arrival.
         type: boolean
       samples:
+        description: |-
+          At most 50,000 samples per request (about 17.5 MB). A longer recording is
+          uploaded as several chunks; see ChunkIndex.
         items:
           $ref: '#/definitions/model.IngestSampleInput'
+        maxItems: 50000
         minItems: 1
         type: array
       session_type:
@@ -54,6 +62,7 @@ definitions:
           it and a repeated request returns the session already created rather than
           creating a second one; omit it and the server falls back to matching on
           overlapping time ranges, which cannot see historical sessions.
+        maxLength: 128
         type: string
       vehicle_id:
         description: |-
@@ -110,6 +119,7 @@ definitions:
       device_type:
         $ref: '#/definitions/model.DeviceType'
       mac_address:
+        maxLength: 64
         type: string
     required:
     - device_name
@@ -119,20 +129,29 @@ definitions:
   model.CreateProfileInput:
     properties:
       birthday:
+        maxLength: 10
         type: string
       first_name:
+        maxLength: 100
         type: string
       gender:
+        description: gender column is varchar(10)
+        maxLength: 10
         type: string
       height_cm:
+        maximum: 300
+        minimum: 0
         type: number
       last_name:
+        maxLength: 100
         type: string
       username:
         maxLength: 30
         minLength: 3
         type: string
       weight_kg:
+        maximum: 700
+        minimum: 0
         type: number
     required:
     - first_name
@@ -178,6 +197,7 @@ definitions:
       center:
         $ref: '#/definitions/model.TrackCenter'
       country:
+        maxLength: 100
         type: string
       length_m:
         type: integer
@@ -1154,30 +1174,41 @@ definitions:
       device_type:
         $ref: '#/definitions/model.DeviceType'
       mac_address:
+        maxLength: 64
         type: string
     type: object
   model.UpdateProfileInput:
     properties:
       birthday:
+        maxLength: 10
         type: string
       first_name:
+        maxLength: 100
         type: string
       gender:
+        description: gender column is varchar(10)
+        maxLength: 10
         type: string
       height_cm:
+        maximum: 300
+        minimum: 0
         type: number
       last_name:
+        maxLength: 100
         type: string
       username:
         maxLength: 30
         minLength: 3
         type: string
       weight_kg:
+        maximum: 700
+        minimum: 0
         type: number
     type: object
   model.UpdateProfilePhotoInput:
     properties:
       profile_photo_url:
+        maxLength: 2048
         type: string
     required:
     - profile_photo_url
@@ -1201,6 +1232,7 @@ definitions:
       length_m:
         type: number
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -1220,10 +1252,12 @@ definitions:
       center:
         $ref: '#/definitions/model.TrackCenter'
       country:
+        maxLength: 100
         type: string
       length_m:
         type: integer
       name:
+        maxLength: 255
         type: string
       official:
         type: boolean
@@ -1314,7 +1348,7 @@ info:
     url: http://www.apache.org/licenses/LICENSE-2.0.html
   termsOfService: https://github.com/chasetoyo/perseus
   title: Perseus Track Manager API
-  version: "1.0"
+  version: 0.1.0
 paths:
   /api/v1/auth/login:
     post:
@@ -3046,7 +3080,8 @@ paths:
       - Diagnostics
   /version:
     get:
-      description: Returns the service name and version metadata
+      description: Returns the service name, semantic version, and (when deployed)
+        the commit SHA
       produces:
       - application/json
       responses:
