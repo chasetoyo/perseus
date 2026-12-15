@@ -292,6 +292,30 @@ func TestControl_RoundEnvelopeOutscoresXShaped(t *testing.T) {
 	assert.Greater(t, *round, *xShaped)
 }
 
+// The components are what the app shows under the score, so they have to be
+// the exact inputs the score was built from: recombining them with the
+// weights gives the score back, and a missing score carries no components.
+func TestScoreControl_ComponentsRecombineToScore(t *testing.T) {
+	t.Parallel()
+	p := params()
+
+	r := scoring.ScoreControl(gSamples(allAngles(32), 1.0, 10), p)
+	require.NotNil(t, r.Score)
+	require.NotNil(t, r.Grip)
+	require.NotNil(t, r.Smoothness)
+	assert.InDelta(t, 10*r.Envelope.Roundness, *r.Grip, 1e-9)
+	assert.InDelta(t, *r.Score, p.ControlGripWeight**r.Grip+p.ControlSmoothWeight**r.Smoothness, 1e-9)
+	for _, v := range []float64{*r.Grip, *r.Smoothness} {
+		assert.GreaterOrEqual(t, v, 0.0)
+		assert.LessOrEqual(t, v, 10.0)
+	}
+
+	missing := scoring.ScoreControl(gSamples(allAngles(4), 1.0, 2), p)
+	assert.Nil(t, missing.Score)
+	assert.Nil(t, missing.Grip)
+	assert.Nil(t, missing.Smoothness)
+}
+
 // Smoothness divides by elapsed time, which is what makes it invariant to the
 // device's sample rate — the defect that made the v1.5 handling score punish a
 // 20 Hz phone for the driving a 10 Hz phone got away with.

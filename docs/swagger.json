@@ -3726,6 +3726,13 @@
                 "computed_at": {
                     "type": "string"
                 },
+                "control_grip_score": {
+                    "description": "ControlGripScore and ControlSmoothScore are the two halves of\nScoreControl, each 0–10: how much of the friction circle was used (10 ×\nits roundness) and how gently load went on. ScoreControl is their\nweighted sum. Sent so a client can show the split without a copy of the\nscorer's weights; both null whenever ScoreControl is, and on rows scored\nbefore they existed.",
+                    "type": "number"
+                },
+                "control_smooth_score": {
+                    "type": "number"
+                },
                 "corner_count": {
                     "description": "CornerCount is how many corners the config offered this session, or null\nwhen it carried none.",
                     "type": "integer"

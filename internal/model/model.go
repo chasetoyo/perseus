@@ -821,6 +821,15 @@ type SessionSummary struct {
 	ScoreControl     *float64 `db:"score_control"     json:"score_control,omitempty"`
 	ScoreImprovement *float64 `db:"score_improvement" json:"score_improvement,omitempty"`
 
+	// ControlGripScore and ControlSmoothScore are the two halves of
+	// ScoreControl, each 0–10: how much of the friction circle was used (10 ×
+	// its roundness) and how gently load went on. ScoreControl is their
+	// weighted sum. Sent so a client can show the split without a copy of the
+	// scorer's weights; both null whenever ScoreControl is, and on rows scored
+	// before they existed.
+	ControlGripScore   *float64 `db:"control_grip_score"   json:"control_grip_score,omitempty"`
+	ControlSmoothScore *float64 `db:"control_smooth_score" json:"control_smooth_score,omitempty"`
+
 	// ScoreConfidence is 0–1 and says how much the rest of the scores should
 	// be trusted, from clean lap count, GPS accuracy and sample rate. Below
 	// the floor ScoreOverall is null however many sub-scores survived.

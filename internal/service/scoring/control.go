@@ -159,8 +159,21 @@ func Smoothness(samples []model.TelemetrySample, peakG float64, p Params) (float
 	return clamp(10*(1-(normalised-p.SmoothnessFloorJN)/p.SmoothnessRangeJN), 0, 10), true
 }
 
-// Control scores how much of the available grip the driver used, and how
-// smoothly they used it.
+// ControlResult is the Control score with the two halves it is made of.
+//
+// The halves are returned, not just the total, so that the app can show "grip
+// used" and "smoothness" without re-deriving them from the score with its own
+// copy of the weights. Grip and Smoothness are nil exactly when Score is.
+type ControlResult struct {
+	Score      *float64
+	Grip       *float64
+	Smoothness *float64
+	Reason     string
+	Envelope   GripEnvelope
+}
+
+// ScoreControl scores how much of the available grip the driver used, and how
+// smoothly they used it, and reports both components.
 //
 // Both components are dimensionless, which is the point: neither moves when the
 // driver switches phones, cars, or tracks. Grip utilisation asks whether the
@@ -170,21 +183,32 @@ func Smoothness(samples []model.TelemetrySample, peakG float64, p Params) (float
 //
 // This is the only sub-score a free drive can earn, and the reason a free-drive
 // summary is worth computing at all.
-func Control(samples []model.TelemetrySample, p Params) (*float64, string, GripEnvelope) {
+func ScoreControl(samples []model.TelemetrySample, p Params) ControlResult {
 	envelope := ComputeGripEnvelope(samples, p)
 	if !envelope.OK {
-		return nil, envelope.Reason, envelope
+		return ControlResult{Reason: envelope.Reason, Envelope: envelope}
 	}
 
 	smooth, ok := Smoothness(samples, envelope.PeakG, p)
 	if !ok {
-		return nil, model.ReasonInsufficientSamples, envelope
+		return ControlResult{Reason: model.ReasonInsufficientSamples, Envelope: envelope}
 	}
 
-	score := clamp(
-		p.ControlGripWeight*(10*envelope.Roundness)+p.ControlSmoothWeight*smooth,
-		0, 10)
-	return &score, "", envelope
+	grip := clamp(10*envelope.Roundness, 0, 10)
+	score := clamp(p.ControlGripWeight*grip+p.ControlSmoothWeight*smooth, 0, 10)
+	return ControlResult{
+		Score:      &score,
+		Grip:       &grip,
+		Smoothness: &smooth,
+		Envelope:   envelope,
+	}
+}
+
+// Control is ScoreControl without the components, for callers that only need
+// the total and the envelope.
+func Control(samples []model.TelemetrySample, p Params) (*float64, string, GripEnvelope) {
+	r := ScoreControl(samples, p)
+	return r.Score, r.Reason, r.Envelope
 }
 
 func sameLap(a, b model.TelemetrySample) bool {

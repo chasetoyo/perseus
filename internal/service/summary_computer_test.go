@@ -617,6 +617,8 @@ func TestCompute_NoScorableInputs_AllScoresNull(t *testing.T) {
 	assert.Nil(t, s.ScoreConsistency)
 	assert.Nil(t, s.ScorePace)
 	assert.Nil(t, s.ScoreControl)
+	assert.Nil(t, s.ControlGripScore, "no Control, so no halves of it")
+	assert.Nil(t, s.ControlSmoothScore)
 	assert.Nil(t, s.ScoreImprovement)
 	assert.Nil(t, s.ScoreHandling)
 	assert.Nil(t, s.ScoreOverall, "overall with no inputs is null, never a middle value")
@@ -702,6 +704,13 @@ func TestCompute_OverallRenormalisesOverNonNullSubscores(t *testing.T) {
 	require.NotNil(t, s.ScoreOverall)
 	assert.InDelta(t, weighted/total, *s.ScoreOverall, 0.001,
 		"the overall is the mean over surviving weights, not over all four")
+
+	// The halves of Control travel with it, and recombine to it.
+	require.NotNil(t, s.ScoreControl)
+	require.NotNil(t, s.ControlGripScore)
+	require.NotNil(t, s.ControlSmoothScore)
+	assert.InDelta(t, *s.ScoreControl,
+		p.ControlGripWeight**s.ControlGripScore+p.ControlSmoothWeight**s.ControlSmoothScore, 1e-9)
 }
 
 // ── Compute — handling is sample-rate invariant ───────────────────────────────
