@@ -84,7 +84,7 @@ deployer account.
 
 Deploys are manual, so a merge to `main` does not by itself change production. Still, in GitHub go to Settings > Branches
 and add a rule for `main`: require a pull request and require the `Test` check (the job in the `Go` workflow).
-Without this, anyone with push access can ship straight to production.
+Without this, anyone with push access can put unreviewed code on `main`, which the next manual deploy would ship.
 
 ## 5. Deploy
 
