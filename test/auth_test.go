@@ -114,6 +114,19 @@ func setupTestEnv(t *testing.T) *testEnv {
 	progressService := service.NewProgressService(progressRepo, vehicleService, log)
 	summaryComputer := service.NewSummaryComputer(
 		telemetryRepo, segmentRepo, cornerRepo, progressService, log)
+	// Analysis is a job in Postgres, processed by a runner; without one the
+	// summary endpoint would answer 202 forever.
+	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
+		Jobs:     repository.NewJobRepository(database, log),
+		Rollups:  repository.NewRollupRepository(database, log),
+		Sessions: telemetryRepo,
+		Computer: summaryComputer,
+		Progress: progressService,
+		Log:      log,
+	})
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	t.Cleanup(stopJobs)
+	go jobRunner.Run(jobsCtx)
 	telemetryService := service.NewTelemetryService(service.TelemetryServiceDeps{
 		Repo:     telemetryRepo,
 		Segments: segmentRepo,
@@ -121,12 +134,14 @@ func setupTestEnv(t *testing.T) *testEnv {
 		Computer: summaryComputer,
 		Vehicles: vehicleService,
 		Progress: progressService,
+		Queue:    jobRunner,
 		Log:      log,
 	})
 	telemetryHandler := handler.NewTelemetryHandler(handler.TelemetryHandlerDeps{
 		Service:  telemetryService,
 		Delta:    service.NewDeltaService(telemetryRepo, progressRepo, log),
 		Analysis: service.NewAnalysisService(telemetryRepo, log),
+		Queue:    jobRunner,
 		Log:      log,
 	})
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
