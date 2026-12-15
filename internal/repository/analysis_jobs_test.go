@@ -243,6 +243,44 @@ func TestListConfigBestsBefore_OnlyEarlierSessions(t *testing.T) {
 	assert.Empty(t, first, "nothing came before the first visit")
 }
 
+// A page boundary inside a run of identical timestamps — a bulk re-score stamps
+// many rows with the same now() — neither repeats nor skips a row.
+func TestListSessionChanges_KeysetSurvivesIdenticalTimestamps(t *testing.T) {
+	db := testDB(t)
+	telemetry := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+
+	want := map[uuid.UUID]bool{}
+	for i := 0; i < 5; i++ {
+		s := sessionAt(t, db, telemetry, userID, configID, day(2026, 8, 3+i), 91_000)
+		want[s.ID] = true
+	}
+	_, err := db.Exec(`UPDATE sessions SET updated_at = '2026-10-01T00:00:00Z' WHERE user_id = $1`, userID)
+	require.NoError(t, err)
+
+	seen := map[uuid.UUID]int{}
+	afterUpdated, afterID := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), uuid.Nil
+	for {
+		page, err := telemetry.ListSessionChanges(ctx, userID, afterUpdated, afterID, 2)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		for _, row := range page {
+			seen[row.ID]++
+		}
+		last := page[len(page)-1]
+		afterUpdated, afterID = last.UpdatedAt, last.ID
+	}
+	assert.Len(t, seen, 5)
+	for id, n := range seen {
+		assert.True(t, want[id])
+		assert.Equal(t, 1, n, "no row repeated")
+	}
+}
+
 // The feed lists live sessions changed after a time, and deletions as ids from a
 // table of their own, which a purge empties once they are past retention.
 func TestSessionChanges_LiveRowsAndDeletionIDs(t *testing.T) {
@@ -257,7 +295,7 @@ func TestSessionChanges_LiveRowsAndDeletionIDs(t *testing.T) {
 	require.NoError(t, telemetry.DeleteSession(ctx, a.ID))
 
 	epoch := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	changed, err := telemetry.ListSessionChanges(ctx, userID, epoch, 10)
+	changed, err := telemetry.ListSessionChanges(ctx, userID, epoch, uuid.Nil, 10)
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, b.ID, changed[0].ID, "a deleted session is never sent again, only its id")
@@ -273,7 +311,7 @@ func TestSessionChanges_LiveRowsAndDeletionIDs(t *testing.T) {
 	assert.Empty(t, none)
 
 	future := time.Now().Add(time.Hour)
-	later, err := telemetry.ListSessionChanges(ctx, userID, future, 10)
+	later, err := telemetry.ListSessionChanges(ctx, userID, future, uuid.Nil, 10)
 	require.NoError(t, err)
 	assert.Empty(t, later, "nothing changed after the given time")
 }

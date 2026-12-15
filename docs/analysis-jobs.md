@@ -85,14 +85,20 @@ one point per session.
 
 ## Change feed
 
-`GET /api/v1/sessions/changes?since=<server_time>` is one response, never pages:
+`GET /api/v1/sessions/changes?since=<server_time>` returns what changed since
+the client's last sync, in pages:
 
-* `sessions`: live sessions changed since `since`, each with its summary brief
-  (including `computed_at`). A re-scored session counts as changed;
+* `sessions`: live sessions changed since `since`, 200 per page, each with its
+  summary brief (including `computed_at`). A re-scored session counts as changed;
 * `deleted_ids`: ids of sessions the user deleted since `since`, and nothing
-  else about them;
-* `server_time`: the server's clock. The client stores it and sends it back as
-  the next `since`. The phone's clock is never used, so a wrong one cannot skip
+  else about them. They arrive on the first page only;
+* `next_cursor`: set while more pages remain. The client asks again with the
+  same `since` and this `cursor`. It is opaque: a position in `(updated_at,
+  id)`, so a bulk re-score that stamps many rows with one time neither repeats
+  nor skips a row at a page boundary;
+* `server_time`: the server's clock, **the same on every page of one walk**.
+  The client keeps it and sends it back as the next `since` once the walk has
+  finished. The phone's clock is never used, so a wrong one cannot skip
   changes;
 * `resync_required`: the server cannot vouch for a delta. `sessions` and
   `deleted_ids` are empty and the client rebuilds from `GET /sessions`.
@@ -102,14 +108,14 @@ asked: the only state is the `since` the client sends. It authenticates the user
 and returns that user's rows.
 
 `resync_required` is true when `since` is missing (first install, fresh
-sign-in), older than 30 days, in the future, or when more than 500 sessions
-changed or were deleted. That last rule is why there is no paging: a device
-that far behind is cheaper to rebuild than to walk.
+sign-in), older than 30 days, in the future, or when more than 10,000 sessions
+were deleted. There is no cap on changed sessions; they page.
 
-The feed looks one minute before `since`. A transaction stamps `updated_at`
-when it starts and is visible when it commits, so a sync in between would
-otherwise step past a row that lands a moment later. Re-sending a row is
-harmless; the app applies it again.
+The first page looks one minute before `since`. A transaction stamps
+`updated_at` when it starts and is visible when it commits, so a sync in
+between would otherwise step past a row that lands a moment later. Re-sending a
+row is harmless; the app applies it again. A row that changes while the pages
+are being read lands after `server_time`, so the next sync picks it up.
 
 ### Deletion records
 
@@ -130,11 +136,12 @@ The session list (`GET /sessions`) carries the same `summary` brief and
 
 ## App side
 
-* **Sync** stores the `server_time` from each response and sends it back. It
-  applies changed sessions and `deleted_ids` locally. With nothing stored, or on
-  `resync_required`, it replaces its synced sessions with the full list. There
-  is no periodic rebuild: deletions inside the window arrive as ids, and
-  anything older rebuilds.
+* **Sync** follows `next_cursor` until it ends, applying each page, then saves
+  the `server_time`. An interrupted walk saves nothing, so the next sync repeats
+  it. With nothing stored, or on `resync_required`, it replaces its synced
+  sessions with the full list, paged by offset and checked against the reported
+  total; a walk that never agrees saves no time, so the next sync rebuilds
+  again. There is no periodic rebuild.
 * **Triggers:** app start, return to the foreground, and opening the sessions
   tab or pulling to refresh. A delete on this device also refreshes personal
   bests and progress.

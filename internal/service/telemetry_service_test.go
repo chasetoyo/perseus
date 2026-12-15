@@ -74,8 +74,20 @@ func (f *fakeTelemetryRepo) DeleteSession(_ context.Context, id uuid.UUID) error
 func (f *fakeTelemetryRepo) ListSessionsByUserID(_ context.Context, _ uuid.UUID, _ model.SessionQueryParams) ([]model.Session, int, error) {
 	return nil, 0, nil
 }
-func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]model.Session, error) {
-	return f.changes, nil
+func (f *fakeTelemetryRepo) ListSessionChanges(_ context.Context, _ uuid.UUID, _ time.Time, afterID uuid.UUID, limit int) ([]model.Session, error) {
+	rows := f.changes
+	if afterID != uuid.Nil {
+		for i, row := range rows {
+			if row.ID == afterID {
+				rows = rows[i+1:]
+				break
+			}
+		}
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
 }
 func (f *fakeTelemetryRepo) ListSessionDeletions(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]uuid.UUID, error) {
 	return f.deletions, nil
@@ -801,7 +813,7 @@ func TestListSessionChanges_ResyncWhenTheServerCannotVouchForADelta(t *testing.T
 		"older than 30 d": &tooOld,
 		"in the future":   &future,
 	} {
-		resp, err := svc.ListSessionChanges(context.Background(), user, since)
+		resp, err := svc.ListSessionChanges(context.Background(), user, since, "")
 		require.NoError(t, err, name)
 		assert.True(t, resp.ResyncRequired, name)
 		assert.Empty(t, resp.Sessions, name)
@@ -818,7 +830,7 @@ func TestListSessionChanges_ReturnsTheDeltaAndServerTime(t *testing.T) {
 	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	since := time.Now().Add(-48 * time.Hour)
 
-	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since)
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since, "")
 
 	require.NoError(t, err)
 	assert.False(t, resp.ResyncRequired)
@@ -827,17 +839,57 @@ func TestListSessionChanges_ReturnsTheDeltaAndServerTime(t *testing.T) {
 	assert.True(t, resp.ServerTime.After(since))
 }
 
-func TestListSessionChanges_ResyncWhenMoreChangedThanOneResponseCarries(t *testing.T) {
+func TestListSessionChanges_PagesAndKeepsOneServerTimeAcrossThem(t *testing.T) {
 	repo := newFakeRepo()
-	for i := 0; i < 501; i++ {
-		repo.changes = append(repo.changes, model.Session{ID: uuid.New()})
+	for i := 0; i < 450; i++ {
+		repo.changes = append(repo.changes, model.Session{ID: uuid.New(), UpdatedAt: time.Now()})
+	}
+	repo.deletions = []uuid.UUID{uuid.New()}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	since := time.Now().Add(-time.Hour)
+	ctx := context.Background()
+
+	first, err := svc.ListSessionChanges(ctx, uuid.New(), &since, "")
+	require.NoError(t, err)
+	require.False(t, first.ResyncRequired)
+	assert.Len(t, first.Sessions, 200)
+	assert.Len(t, first.DeletedIDs, 1, "deletions come with the first page")
+	require.NotEmpty(t, first.NextCursor)
+
+	second, err := svc.ListSessionChanges(ctx, uuid.New(), &since, first.NextCursor)
+	require.NoError(t, err)
+	assert.Len(t, second.Sessions, 200)
+	assert.Empty(t, second.DeletedIDs, "and only with the first")
+	assert.Equal(t, first.ServerTime, second.ServerTime, "one walk reports one server time")
+	assert.Equal(t, repo.changes[200].ID, second.Sessions[0].ID, "no row repeated or skipped at the boundary")
+	require.NotEmpty(t, second.NextCursor)
+
+	third, err := svc.ListSessionChanges(ctx, uuid.New(), &since, second.NextCursor)
+	require.NoError(t, err)
+	assert.Len(t, third.Sessions, 50)
+	assert.Empty(t, third.NextCursor, "the last page says there is no more")
+	assert.Equal(t, first.ServerTime, third.ServerTime)
+}
+
+func TestListSessionChanges_AnUnreadableCursorIsABadRequest(t *testing.T) {
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
+
+	_, err := svc.ListSessionChanges(context.Background(), uuid.New(), nil, "not-a-cursor")
+
+	assert.ErrorIs(t, err, model.ErrBadRequest)
+}
+
+func TestListSessionChanges_ResyncWhenTooManyWereDeletedForOneResponse(t *testing.T) {
+	repo := newFakeRepo()
+	for i := 0; i < 10001; i++ {
+		repo.deletions = append(repo.deletions, uuid.New())
 	}
 	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
 	since := time.Now().Add(-time.Hour)
 
-	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since)
+	resp, err := svc.ListSessionChanges(context.Background(), uuid.New(), &since, "")
 
 	require.NoError(t, err)
 	assert.True(t, resp.ResyncRequired)
-	assert.Empty(t, resp.Sessions, "a device that far behind rebuilds instead of paging")
+	assert.Empty(t, resp.DeletedIDs)
 }

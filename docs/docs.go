@@ -837,7 +837,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted. since is the server_time of the previous response; the server keeps no record of past syncs. When the server cannot vouch for a delta — since is missing, older than 30 days, or more changed than one response carries — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.",
+                "description": "The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted, which arrive on the first page only. since is the server_time of the previous sync; the server keeps no record of past syncs. A walk is paged: while next_cursor is set, ask again with the same since and that cursor. server_time is the same on every page; keep it and send it as since next time. When the server cannot vouch for a delta — since is missing, older than 30 days, in the future, or more than 10000 sessions were deleted — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.",
                 "produces": [
                     "application/json"
                 ],
@@ -848,8 +848,14 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "RFC3339 server_time from the previous response",
+                        "description": "RFC3339 server_time from the previous sync",
                         "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page of this walk",
+                        "name": "cursor",
                         "in": "query"
                     }
                 ],
@@ -3581,6 +3587,9 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "next_cursor": {
+                    "type": "string"
                 },
                 "resync_required": {
                     "type": "boolean"

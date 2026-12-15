@@ -60,9 +60,11 @@ type TelemetryRepository interface {
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	DeleteSession(ctx context.Context, id uuid.UUID) error
 
-	// ListSessionChanges returns a user's live sessions changed after the given
-	// time, oldest first, at most limit of them.
-	ListSessionChanges(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]model.Session, error)
+	// ListSessionChanges returns a user's live sessions whose (updated_at, id)
+	// is after the given pair, oldest first, at most limit of them. Keyed on the
+	// pair, not the time alone, so a bulk re-score that stamps many rows with
+	// the same now() neither repeats nor skips rows across a page boundary.
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, afterUpdated time.Time, afterID uuid.UUID, limit int) ([]model.Session, error)
 
 	// ListSessionDeletions returns the ids of sessions the user deleted after
 	// the given time, oldest first, at most limit of them.
@@ -811,18 +813,18 @@ func (r *telemetryRepository) GetAllSamplesForSession(ctx context.Context, sessi
 	return samples, nil
 }
 
-// ListSessionChanges is a plain "changed after" read. Deleted sessions are not
-// here — their ids come from ListSessionDeletions, so nothing of a deleted
+// ListSessionChanges walks (updated_at, id) as a keyset. Deleted sessions are
+// not here — their ids come from ListSessionDeletions, so nothing of a deleted
 // session is ever sent again.
-func (r *telemetryRepository) ListSessionChanges(ctx context.Context, userID uuid.UUID, after time.Time, limit int) ([]model.Session, error) {
+func (r *telemetryRepository) ListSessionChanges(ctx context.Context, userID uuid.UUID, afterUpdated time.Time, afterID uuid.UUID, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := r.db.SelectContext(ctx, &out, `
 		SELECT `+sessionColumns+`
 		FROM sessions
-		WHERE user_id = $1 AND deleted = false AND updated_at > $2
+		WHERE user_id = $1 AND deleted = false AND (updated_at, id) > ($2, $3)
 		ORDER BY updated_at, id
-		LIMIT $3`,
-		userID, after, limit)
+		LIMIT $4`,
+		userID, afterUpdated, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list session changes: %w", err)
 	}

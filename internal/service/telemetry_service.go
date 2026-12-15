@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ type TelemetryService interface {
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error)
 	ListLaps(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	ListSessions(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) (*model.SessionListResponse, error)
-	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time) (*model.SessionChangesResponse, error)
+	ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, cursor string) (*model.SessionChangesResponse, error)
 	GetSessionByID(ctx context.Context, sessionID, userID uuid.UUID) (*model.Session, error)
 	GetSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
 	ComputeSummary(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
@@ -629,10 +630,37 @@ func validateSessionType(t model.SessionType) error {
 // lands a moment later. Re-sending a row is harmless; missing one is not.
 const changeOverlap = time.Minute
 
-// maxFeedChanges is the most the feed will carry in one response. A device
-// further behind than this is cheaper to rebuild than to page through, and not
-// paging is what keeps the feed from needing a cursor of its own.
-const maxFeedChanges = 500
+const (
+	// changesPageSize is how many sessions one feed response carries.
+	changesPageSize = 200
+	// maxFeedDeletions is how many deleted ids the first page will carry. They
+	// are bare ids, so this is generous; past it a rebuild is the cheaper way.
+	maxFeedDeletions = 10000
+)
+
+// feedCursor is where one walk of the feed resumes. It carries the walk's
+// ServerTime so every page reports the same one: the client saves it as its
+// next since, and a row that changes while the pages are being read has to land
+// after it.
+type feedCursor struct {
+	ServerTime time.Time `json:"s"`
+	UpdatedAt  time.Time `json:"u"`
+	ID         uuid.UUID `json:"i"`
+}
+
+func (c feedCursor) encode() string {
+	raw, _ := json.Marshal(c) // fixed-shape struct; cannot fail
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeFeedCursor(s string) (feedCursor, error) {
+	var c feedCursor
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.ServerTime.IsZero() {
+		return feedCursor{}, fmt.Errorf("%w: invalid cursor", model.ErrBadRequest)
+	}
+	return c, nil
+}
 
 // ListSessionChanges is the incremental half of session sync: what was
 // created, changed or deleted since the client's last sync. A device that
@@ -640,40 +668,63 @@ const maxFeedChanges = 500
 // for every other device signed in to the account.
 //
 // The server keeps no record of who synced when. since is the ServerTime this
-// returned last time, handed back by the client.
-func (s *telemetryService) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time) (*model.SessionChangesResponse, error) {
+// returned last time, handed back by the client; cursor, when set, continues
+// the walk that since started.
+func (s *telemetryService) ListSessionChanges(ctx context.Context, userID uuid.UUID, since *time.Time, cursor string) (*model.SessionChangesResponse, error) {
 	now := time.Now().UTC()
 	resp := &model.SessionChangesResponse{
 		ServerTime: now,
 		Sessions:   []model.Session{},
 		DeletedIDs: []uuid.UUID{},
 	}
-	// No since, one older than deletions are kept for, or one from the future
-	// all mean the same thing: this server cannot say what the client missed.
-	if since == nil || since.Before(now.Add(-model.SessionDeletionRetention)) || since.After(now) {
-		resp.ResyncRequired = true
-		return resp, nil
+
+	var (
+		from      time.Time
+		afterID   uuid.UUID
+		firstPage = cursor == ""
+	)
+	if firstPage {
+		// No since, one older than deletions are kept for, or one from the
+		// future all mean the same thing: this server cannot say what the
+		// client missed.
+		if since == nil || since.Before(now.Add(-model.SessionDeletionRetention)) || since.After(now) {
+			resp.ResyncRequired = true
+			return resp, nil
+		}
+		from = since.Add(-changeOverlap)
+	} else {
+		c, err := decodeFeedCursor(cursor)
+		if err != nil {
+			return nil, err
+		}
+		resp.ServerTime, from, afterID = c.ServerTime, c.UpdatedAt, c.ID
 	}
 
-	after := since.Add(-changeOverlap)
-	rows, err := s.repo.ListSessionChanges(ctx, userID, after, maxFeedChanges+1)
+	if firstPage {
+		deleted, err := s.repo.ListSessionDeletions(ctx, userID, from, maxFeedDeletions+1)
+		if err != nil {
+			return nil, fmt.Errorf("list session changes: %w", err)
+		}
+		if len(deleted) > maxFeedDeletions {
+			resp.ResyncRequired = true
+			return resp, nil
+		}
+		if len(deleted) > 0 {
+			resp.DeletedIDs = deleted
+		}
+	}
+
+	rows, err := s.repo.ListSessionChanges(ctx, userID, from, afterID, changesPageSize+1)
 	if err != nil {
 		return nil, fmt.Errorf("list session changes: %w", err)
 	}
-	deleted, err := s.repo.ListSessionDeletions(ctx, userID, after, maxFeedChanges+1)
-	if err != nil {
-		return nil, fmt.Errorf("list session changes: %w", err)
+	if len(rows) > changesPageSize {
+		rows = rows[:changesPageSize]
+		last := rows[len(rows)-1]
+		resp.NextCursor = feedCursor{ServerTime: resp.ServerTime, UpdatedAt: last.UpdatedAt, ID: last.ID}.encode()
 	}
-	if len(rows) > maxFeedChanges || len(deleted) > maxFeedChanges {
-		resp.ResyncRequired = true
-		return resp, nil
-	}
-
 	if len(rows) > 0 {
 		resp.Sessions = rows
-	}
-	if len(deleted) > 0 {
-		resp.DeletedIDs = deleted
 	}
 	if err := s.attachBriefs(ctx, resp.Sessions); err != nil {
 		return nil, err

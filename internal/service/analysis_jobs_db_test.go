@@ -163,7 +163,7 @@ func TestJobs_DeletingAnEarlierSessionRescoresTheLaterOne(t *testing.T) {
 
 	// The other device: its last server_time was taken before the delete. The
 	// feed shows the delete as an id and the re-scored session as changed.
-	feed, err := f.svc.ListSessionChanges(ctx, f.userID, &cursor)
+	feed, err := f.svc.ListSessionChanges(ctx, f.userID, &cursor, "")
 	require.NoError(t, err)
 	assert.False(t, feed.ResyncRequired)
 	assert.Equal(t, []uuid.UUID{early.ID}, feed.DeletedIDs, "the deleted session is an id and nothing else")
