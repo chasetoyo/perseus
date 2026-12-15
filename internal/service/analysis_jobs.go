@@ -15,12 +15,13 @@ import (
 )
 
 // AnalysisQueue is how the rest of the service asks for analysis work. Both
-// calls only record the request; the runner does the work.
+// calls only record the request and ring the doorbell (see JobDispatcher); a
+// run of the job endpoint does the work.
 type AnalysisQueue interface {
 	EnqueueSummary(ctx context.Context, userID, sessionID uuid.UUID) error
 	EnqueueRescore(ctx context.Context, userID, trackConfigID uuid.UUID, fromDay *time.Time) error
-	// Wake tells the runner in this process that a job was enqueued some other
-	// way — inside a repository transaction — so it need not wait for a poll.
+	// Wake rings the doorbell for a job that was enqueued some other way —
+	// inside a repository transaction — so it need not wait for the sweeper.
 	Wake()
 	// MaxAttempts is how many times a job runs before it is failed for good,
 	// which the summary endpoint reports so a client can tell "retrying" from
@@ -28,24 +29,40 @@ type AnalysisQueue interface {
 	MaxAttempts() int
 }
 
+// JobDispatcher is the doorbell: it asks for a run of the job endpoint, after
+// delay. It carries no work. The jobs live in Postgres, so a doorbell that is
+// lost or rung twice costs nothing: an extra run finds nothing due, and the
+// sweeper that calls the endpoint on a schedule picks up anything missed.
+type JobDispatcher interface {
+	Dispatch(ctx context.Context, delay time.Duration) error
+}
+
+// RunResult reports one run of the job endpoint.
+type RunResult struct {
+	// Processed is how many jobs the run took, whether they succeeded or not.
+	Processed int `json:"processed"`
+	// More is true when the run stopped because its budget ran out with work
+	// possibly left; the caller rings the doorbell again.
+	More bool `json:"more"`
+}
+
 // AnalysisJobRunner processes analysis jobs. It is an AnalysisQueue too, so
-// that enqueuing from a request can wake it immediately.
+// that enqueuing from a request can ring the doorbell.
 type AnalysisJobRunner interface {
 	AnalysisQueue
-	// Run processes jobs until ctx is cancelled: on every poll tick, and
-	// straight away when something is enqueued in this process.
-	Run(ctx context.Context)
+	// RunFor claims and processes jobs, one at a time, until none are due or
+	// budget has passed. It runs inside a request — the job endpoint — which is
+	// what gives it CPU on a platform that only grants it per request.
+	RunFor(ctx context.Context, budget time.Duration) (RunResult, error)
 	// RunOnce claims and processes one batch, reporting how many jobs it took.
 	RunOnce(ctx context.Context) (int, error)
 }
 
 // JobRunnerConfig tunes the runner. Zero values take the defaults.
 type JobRunnerConfig struct {
-	// PollInterval is how often the runner looks for due jobs when nothing in
-	// this process has asked it to. It is also what picks up jobs left behind
-	// by an instance that stopped mid-run, once their lease expires.
-	PollInterval time.Duration
-	// BatchSize is how many jobs one claim takes.
+	// BatchSize is how many jobs one claim takes. A run checks its budget
+	// between claims, and a claimed job is held until its lease runs out, so
+	// the default is one.
 	BatchSize int
 	// Lease is how long a claimed job is held before another runner may take
 	// it. Longer than the slowest summary, or a slow job runs twice.
@@ -57,11 +74,8 @@ type JobRunnerConfig struct {
 }
 
 func (c JobRunnerConfig) withDefaults() JobRunnerConfig {
-	if c.PollInterval <= 0 {
-		c.PollInterval = 15 * time.Second
-	}
 	if c.BatchSize <= 0 {
-		c.BatchSize = 4
+		c.BatchSize = 1
 	}
 	if c.Lease <= 0 {
 		c.Lease = 5 * time.Minute
@@ -115,8 +129,12 @@ type AnalysisJobRunnerDeps struct {
 	Sessions sessionReader
 	Computer SummaryComputer
 	Progress paceReferenceResolver
-	Config   JobRunnerConfig
-	Log      *zap.Logger
+	// Dispatcher rings the doorbell after a job is enqueued or scheduled to
+	// retry. Nil rings nothing: jobs then wait for the next call of the job
+	// endpoint, which is what tests and a bare local run want.
+	Dispatcher JobDispatcher
+	Config     JobRunnerConfig
+	Log        *zap.Logger
 }
 
 type analysisJobRunner struct {
@@ -129,8 +147,9 @@ type analysisJobRunner struct {
 	cfg      JobRunnerConfig
 	log      *zap.Logger
 
-	wake    chan struct{}
-	running sync.Mutex
+	dispatcher JobDispatcher
+	running    sync.Mutex
+	lastPurge  time.Time
 }
 
 // NewAnalysisJobRunner constructs an AnalysisJobRunner.
@@ -148,7 +167,8 @@ func NewAnalysisJobRunner(deps AnalysisJobRunnerDeps) AnalysisJobRunner {
 		params:   DefaultAnalysisParams(),
 		cfg:      deps.Config.withDefaults(),
 		log:      log,
-		wake:     make(chan struct{}, 1),
+
+		dispatcher: deps.Dispatcher,
 	}
 }
 
@@ -158,7 +178,7 @@ func (r *analysisJobRunner) EnqueueSummary(ctx context.Context, userID, sessionI
 	if err := r.jobs.EnqueueSummary(ctx, userID, sessionID); err != nil {
 		return err
 	}
-	r.kick()
+	r.ring(0)
 	return nil
 }
 
@@ -166,17 +186,27 @@ func (r *analysisJobRunner) EnqueueRescore(ctx context.Context, userID, trackCon
 	if err := r.jobs.EnqueueRescore(ctx, userID, trackConfigID, fromDay); err != nil {
 		return err
 	}
-	r.kick()
+	r.ring(0)
 	return nil
 }
 
-func (r *analysisJobRunner) Wake() { r.kick() }
+func (r *analysisJobRunner) Wake() { r.ring(0) }
 
-// kick wakes Run without blocking; one pending wake is enough.
-func (r *analysisJobRunner) kick() {
-	select {
-	case r.wake <- struct{}{}:
-	default:
+// ringTimeout bounds a doorbell. It is rung from inside a request, and on a
+// platform that throttles CPU between requests it has to finish before the
+// response does, so it is not left to a goroutine.
+const ringTimeout = 3 * time.Second
+
+// ring asks for a run after delay. A failure is logged and swallowed: the job
+// is already saved, and the sweeper finds it on its next visit.
+func (r *analysisJobRunner) ring(delay time.Duration) {
+	if r.dispatcher == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ringTimeout)
+	defer cancel()
+	if err := r.dispatcher.Dispatch(ctx, delay); err != nil {
+		r.log.Warn("analysis jobs: doorbell failed; the sweeper will find the job", zap.Error(err))
 	}
 }
 
@@ -185,46 +215,45 @@ func (r *analysisJobRunner) kick() {
 // how soon after it a record is actually gone.
 const deletionPurgeInterval = time.Hour
 
-func (r *analysisJobRunner) Run(ctx context.Context) {
-	ticker := time.NewTicker(r.cfg.PollInterval)
-	defer ticker.Stop()
-	purge := time.NewTicker(deletionPurgeInterval)
-	defer purge.Stop()
-	r.purgeDeletions(ctx)
-	r.drain(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-purge.C:
-			r.purgeDeletions(ctx)
-			continue
-		case <-ticker.C:
-		case <-r.wake:
-		}
-		r.drain(ctx)
-	}
-}
-
 func (r *analysisJobRunner) purgeDeletions(ctx context.Context) {
+	r.running.Lock()
+	due := time.Since(r.lastPurge) >= deletionPurgeInterval
+	if due {
+		r.lastPurge = time.Now()
+	}
+	r.running.Unlock()
+	if !due {
+		return
+	}
 	cutoff := time.Now().Add(-model.SessionDeletionRetention)
 	if _, err := r.sessions.PurgeSessionDeletions(ctx, cutoff); err != nil {
 		r.log.Error("analysis jobs: purge session deletions failed", zap.Error(err))
 	}
 }
 
-// drain runs batches until a claim comes back empty.
-func (r *analysisJobRunner) drain(ctx context.Context) {
+// RunFor takes due jobs until there are none or budget has passed. The budget
+// is checked between claims, not inside a job, so a run can overshoot by one
+// job; the caller's context is the hard stop.
+func (r *analysisJobRunner) RunFor(ctx context.Context, budget time.Duration) (RunResult, error) {
+	r.purgeDeletions(ctx)
+
+	var res RunResult
+	deadline := time.Now().Add(budget)
 	for ctx.Err() == nil {
+		if !time.Now().Before(deadline) {
+			res.More = true
+			return res, nil
+		}
 		n, err := r.RunOnce(ctx)
 		if err != nil {
-			r.log.Error("analysis jobs: claim failed", zap.Error(err))
-			return
+			return res, err
 		}
 		if n == 0 {
-			return
+			return res, nil
 		}
+		res.Processed += n
 	}
+	return res, ctx.Err()
 }
 
 func (r *analysisJobRunner) RunOnce(ctx context.Context) (int, error) {
@@ -272,6 +301,11 @@ func (r *analysisJobRunner) process(ctx context.Context, job model.AnalysisJob) 
 	r.log.Warn("analysis job failed",
 		zap.Int64("job_id", job.ID), zap.String("kind", string(job.Kind)),
 		zap.Int("attempt", job.Attempts), zap.Bool("gave_up", gaveUp), zap.Error(err))
+	if !gaveUp {
+		// The retry is not due until the backoff has passed, and nothing else
+		// would call back then.
+		r.ring(backoff)
+	}
 
 	if job.Kind == model.JobSummarizeSession && job.SessionID != nil {
 		status := model.SummaryStatusPending
@@ -313,7 +347,7 @@ func (r *analysisJobRunner) summarize(ctx context.Context, job model.AnalysisJob
 		if err := r.jobs.EnqueueRescore(ctx, sess.UserID, *sess.TrackConfigID, &day); err != nil {
 			return fmt.Errorf("enqueue rescore: %w", err)
 		}
-		r.kick()
+		// Due now, so the claim that follows in this run takes it.
 	}
 	return nil
 }

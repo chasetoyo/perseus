@@ -116,17 +116,20 @@ func setupTestEnv(t *testing.T) *testEnv {
 		telemetryRepo, segmentRepo, cornerRepo, progressService, log)
 	// Analysis is a job in Postgres, processed by a runner; without one the
 	// summary endpoint would answer 202 forever.
+	doorbell := &testDoorbell{}
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
-		Jobs:     repository.NewJobRepository(database, log),
-		Rollups:  repository.NewRollupRepository(database, log),
-		Sessions: telemetryRepo,
-		Computer: summaryComputer,
-		Progress: progressService,
-		Log:      log,
+		Jobs:       repository.NewJobRepository(database, log),
+		Rollups:    repository.NewRollupRepository(database, log),
+		Sessions:   telemetryRepo,
+		Computer:   summaryComputer,
+		Progress:   progressService,
+		Dispatcher: doorbell,
+		Log:        log,
 	})
+	doorbell.runner = jobRunner
 	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	doorbell.ctx = jobsCtx
 	t.Cleanup(stopJobs)
-	go jobRunner.Run(jobsCtx)
 	telemetryService := service.NewTelemetryService(service.TelemetryServiceDeps{
 		Repo:     telemetryRepo,
 		Segments: segmentRepo,
@@ -624,4 +627,21 @@ func TestCreateTrack_WithValidAuth(t *testing.T) {
 		_, _ = env.firebaseDB.ExecContext(context.Background(),
 			"DELETE FROM tracks WHERE id = $1", created.ID)
 	})
+}
+
+// testDoorbell stands in for Cloud Tasks: when a job is enqueued it runs the
+// job endpoint's work in the background, as the task's request would.
+type testDoorbell struct {
+	runner service.AnalysisJobRunner
+	ctx    context.Context
+}
+
+func (d *testDoorbell) Dispatch(_ context.Context, delay time.Duration) error {
+	run := func() { _, _ = d.runner.RunFor(d.ctx, 20*time.Second) }
+	if delay > 0 {
+		time.AfterFunc(delay, run)
+		return nil
+	}
+	go run()
+	return nil
 }

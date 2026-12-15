@@ -1,2 +1,0 @@
-# False positive: a literal dummy token in a smoke test ("Bearer not-a-real-token").
-5dcc835c9d78447835f26011dd4d4322c70a8bd7:deploy/gcp/verify.sh:curl-auth-header:16

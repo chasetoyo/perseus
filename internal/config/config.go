@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"perseus"
 
@@ -34,6 +37,31 @@ type Config struct {
 	// DBMaxConns caps the connection pool. Cloud SQL's smallest tiers allow only 25
 	// connections in total, so production sets this lower (see docs/deploy-gcp.md).
 	DBMaxConns int
+
+	// Analysis jobs live in Postgres and run inside calls to
+	// POST /internal/jobs/run. These say how that call is requested and who may
+	// make it; see docs/analysis-jobs.md.
+	//
+	// JobsDispatcher is "cloudtasks" (production), "http" (a local run, which
+	// calls the endpoint directly) or empty (nothing rings the doorbell; call
+	// the endpoint yourself).
+	JobsDispatcher string
+	// JobsURL is the full URL of the job endpoint, as Cloud Tasks or the local
+	// dispatcher will call it.
+	JobsURL string
+	// JobsQueue is the full Cloud Tasks queue name.
+	JobsQueue string
+	// JobsServiceAccount signs the tasks' OIDC tokens and is the only account
+	// the endpoint accepts. Setting it turns OIDC verification on.
+	JobsServiceAccount string
+	// JobsAudience is the token audience; it defaults to JobsURL's origin.
+	JobsAudience string
+	// JobsLocalToken is a shared secret for local runs. Refused in production.
+	JobsLocalToken string
+	// JobsRunBudget is how long one run takes new jobs before handing the rest
+	// to another. It must leave room under the platform's request timeout:
+	// Cloud Run's default is five minutes.
+	JobsRunBudget time.Duration
 }
 
 // Load reads configuration values from environment variables, optionally loading
@@ -70,6 +98,10 @@ func Load() (*Config, error) {
 	}
 	cfg.DBMaxConns = maxConns
 
+	if err := cfg.loadJobs(); err != nil {
+		return nil, err
+	}
+
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL must be provided")
 	}
@@ -87,4 +119,43 @@ func getEnv(key, fallback string) string {
 		return fallback
 	}
 	return val
+}
+
+func (c *Config) loadJobs() error {
+	c.JobsDispatcher = strings.ToLower(os.Getenv("JOBS_DISPATCHER"))
+	c.JobsURL = os.Getenv("JOBS_URL")
+	c.JobsQueue = os.Getenv("JOBS_QUEUE")
+	c.JobsServiceAccount = os.Getenv("JOBS_SERVICE_ACCOUNT")
+	c.JobsAudience = os.Getenv("JOBS_AUDIENCE")
+	c.JobsLocalToken = os.Getenv("JOBS_LOCAL_TOKEN")
+
+	budget, err := time.ParseDuration(getEnv("JOBS_RUN_BUDGET", "4m"))
+	if err != nil || budget <= 0 || budget > 4*time.Minute+30*time.Second {
+		return fmt.Errorf("JOBS_RUN_BUDGET must be a duration up to 4m30s, so a run ends inside Cloud Run's five-minute request timeout")
+	}
+	c.JobsRunBudget = budget
+
+	if c.JobsAudience == "" && c.JobsURL != "" {
+		if u, err := url.Parse(c.JobsURL); err == nil && u.Scheme != "" && u.Host != "" {
+			c.JobsAudience = u.Scheme + "://" + u.Host
+		}
+	}
+
+	if c.JobsLocalToken != "" && strings.EqualFold(c.Environment, "production") {
+		return fmt.Errorf("JOBS_LOCAL_TOKEN must not be set when APP_ENV is production")
+	}
+	switch c.JobsDispatcher {
+	case "":
+	case "cloudtasks":
+		if c.JobsURL == "" || c.JobsQueue == "" || c.JobsServiceAccount == "" {
+			return fmt.Errorf("JOBS_DISPATCHER=cloudtasks needs JOBS_URL, JOBS_QUEUE and JOBS_SERVICE_ACCOUNT")
+		}
+	case "http":
+		if c.JobsURL == "" || c.JobsLocalToken == "" {
+			return fmt.Errorf("JOBS_DISPATCHER=http needs JOBS_URL and JOBS_LOCAL_TOKEN")
+		}
+	default:
+		return fmt.Errorf("JOBS_DISPATCHER must be cloudtasks, http or empty")
+	}
+	return nil
 }

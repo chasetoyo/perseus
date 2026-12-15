@@ -337,7 +337,7 @@ func TestTrackRepository_HasSessionsReflectsLiveSessions(t *testing.T) {
 	require.Len(t, got.Configs, 1)
 	assert.True(t, got.Configs[0].HasSessions)
 
-	listed, err := repo.ListWithConfigs(ctx, owner, model.TrackQueryParams{Limit: 500})
+	listed, err := repo.ListWithConfigs(ctx, owner, model.TrackQueryParams{Name: &track.Name, Limit: 100})
 	require.NoError(t, err)
 	found := false
 	for _, tw := range listed {

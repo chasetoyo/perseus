@@ -21,6 +21,7 @@ import (
 	"perseus/internal/config"
 	"perseus/internal/db"
 	"perseus/internal/handler"
+	"perseus/internal/jobs"
 	"perseus/internal/middleware"
 	"perseus/internal/repository"
 	"perseus/internal/service"
@@ -200,21 +201,24 @@ func main() {
 	summaryComputer := service.NewSummaryComputer(
 		telemetryRepo, segmentRepo, cornerRepo, progressService, logger)
 
-	// Analysis runs as durable jobs in Postgres, processed in this process:
-	// the API is the only thing deployed. Jobs survive the instance scaling to
-	// zero and are picked up on the next start; a request that enqueues one
-	// wakes the loop so it starts straight away.
+	// Analysis runs as durable jobs in Postgres. Nothing here loops in the
+	// background: Cloud Run only gives an instance CPU while it serves a
+	// request, so a job is run by a request to POST /internal/jobs/run, which
+	// Cloud Tasks makes when one is enqueued and Cloud Scheduler makes on a
+	// timer as a sweeper.
+	jobDispatcher, jobVerifier, err := jobs.FromConfig(ctx, cfg)
+	if err != nil {
+		logger.Fatal("failed to set up the job dispatcher", zap.Error(err))
+	}
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
-		Jobs:     repository.NewJobRepository(database, logger),
-		Rollups:  repository.NewRollupRepository(database, logger),
-		Sessions: telemetryRepo,
-		Computer: summaryComputer,
-		Progress: progressService,
-		Log:      logger,
+		Jobs:       repository.NewJobRepository(database, logger),
+		Rollups:    repository.NewRollupRepository(database, logger),
+		Sessions:   telemetryRepo,
+		Computer:   summaryComputer,
+		Progress:   progressService,
+		Dispatcher: jobDispatcher,
+		Log:        logger,
 	})
-	jobsCtx, stopJobs := context.WithCancel(context.Background())
-	defer stopJobs()
-	go jobRunner.Run(jobsCtx)
 	deltaService := service.NewDeltaService(telemetryRepo, progressRepo, logger)
 	analysisService := service.NewAnalysisService(telemetryRepo, logger)
 
@@ -241,6 +245,13 @@ func main() {
 	progressHandler := handler.NewProgressHandler(progressService, logger)
 	progressHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
+	if jobVerifier != nil {
+		handler.NewJobsHandler(jobRunner, jobDispatcher, cfg.JobsRunBudget, logger).
+			RegisterRoutes(router, jobs.Middleware(jobVerifier, logger))
+	} else {
+		logger.Warn("job endpoint disabled: set JOBS_SERVICE_ACCOUNT (production) or JOBS_LOCAL_TOKEN (local); queued jobs will not run")
+	}
+
 	// Without these, a client that opens a connection and then sends bytes slowly
 	// (or not at all) holds it, and a goroutine, forever.
 	srv := &http.Server{
@@ -264,7 +275,6 @@ func main() {
 
 	sig := <-shutdownCh
 	logger.Info("shutdown signal received", zap.String("signal", sig.String()))
-	stopJobs()
 
 	ctxShutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
