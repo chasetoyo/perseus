@@ -5,7 +5,7 @@ RUN go mod download
 COPY . .
 RUN go build -o /bin/telemetry-worker ./cmd/telemetry-worker
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk --no-cache add ca-certificates
 COPY --from=builder /bin/telemetry-worker /bin/telemetry-worker
 ENTRYPOINT ["/bin/telemetry-worker"]
