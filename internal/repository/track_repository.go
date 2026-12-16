@@ -33,6 +33,8 @@ type TrackRepository interface {
 	// FindTrackConfigByLocation it returns all layouts rather than the default,
 	// because telling sibling layouts apart is the caller's job.
 	CandidateConfigsNear(ctx context.Context, callerID uuid.UUID, lat, lng, padDeg float64) ([]ConfigCandidate, error)
+	// ConfigVisibleTo reports whether the caller may see the layout.
+	ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error)
 	// Owner returns the parent track's owner (nil for an unowned/official row)
 	// and its official flag, so the service can authorize a mutation before
 	// touching Update/Delete/CreateConfig/etc. Returns model.ErrNotFound when
@@ -704,6 +706,11 @@ func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, callerI
 type ConfigCandidate struct {
 	model.TrackConfig
 	TrackName string `db:"track_name"`
+}
+
+// ConfigVisibleTo implements TrackRepository.
+func (r *trackRepository) ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error) {
+	return (&telemetryRepository{db: r.db, log: r.log}).configVisibleTo(ctx, callerID, configID)
 }
 
 // maxCandidateConfigs bounds the result: a point inside many overlapping

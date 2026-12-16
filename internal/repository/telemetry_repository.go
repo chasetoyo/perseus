@@ -124,6 +124,19 @@ func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUI
 // upload id. Separate from CreateSession because only backfill has an upload to
 // identify — live sessions are matched by user and recency instead.
 func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
+	// A client names the layout, so it is checked here, where every route that
+	// creates a backfill session passes. Without this a driver could file a
+	// session under another driver's private layout — which locks that layout
+	// against its owner's edits — or under a layout that does not exist.
+	if trackConfigID != nil {
+		visible, err := r.configVisibleTo(ctx, userID, *trackConfigID)
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
+			return nil, model.ErrNotFound
+		}
+	}
 	var s model.Session
 	err := r.db.QueryRowxContext(ctx, `
 		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, created_at, updated_at)
@@ -136,6 +149,29 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 	}
 	r.touchTrackForConfig(ctx, trackConfigID)
 	return &s, nil
+}
+
+// configVisibleTo reports whether a layout exists and the user may see it: not
+// deleted, and both layout and track official or the user's own. It is the
+// predicate TrackRepository.CandidateConfigsNear applies, and the two must
+// agree or an import could create a layout it then cannot file a session under.
+func (r *telemetryRepository) configVisibleTo(ctx context.Context, userID, configID uuid.UUID) (bool, error) {
+	var visible bool
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM track_configs tc
+			JOIN tracks t ON t.id = tc.track_id
+			WHERE tc.id = $1
+			  AND tc.deleted = false
+			  AND t.deleted  = false
+			  AND (t.official  = true OR t.user_id    = $2)
+			  AND (tc.official = true OR tc.created_by = $2)
+		)`, configID, userID).Scan(&visible)
+	if err != nil {
+		return false, fmt.Errorf("check track config visibility: %w", err)
+	}
+	return visible, nil
 }
 
 // FindSessionByUploadID returns the session already created for this upload, if

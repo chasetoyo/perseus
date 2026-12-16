@@ -36,6 +36,19 @@ const (
 
 	maxLineBytes = 1 << 20
 
+	// MaxOBDColumns is how many engine channels are kept per sample. Real
+	// loggers export a dozen or so; the model allows 256 but a map that size
+	// on every row of a 300,000-row file is gigabytes.
+	MaxOBDColumns = 64
+
+	// MaxSplits is how many split points are read from the header. Circuits
+	// have a handful; the cap bounds work and storage for a hostile file.
+	MaxSplits = 32
+
+	// maxCommentLines bounds the header. Comment lines carry no samples, so
+	// they would otherwise be free to repeat without limit.
+	maxCommentLines = 1000
+
 	kmhPerMPH = 1.609344
 	mpsPerMPH = 0.44704
 	ktsPerMPH = 0.868976
@@ -118,6 +131,9 @@ func Parse(r io.Reader, opts Options) (*Recording, error) {
 		rawUTC  []float64
 		elapsed []float64
 		lineNo  int
+		// comments counts # lines, which carry no samples and so are not
+		// bounded by the row limit.
+		comments int
 	)
 
 	for sc.Scan() {
@@ -131,6 +147,9 @@ func Parse(r io.Reader, opts Options) (*Recording, error) {
 			continue
 		}
 		if line[0] == '#' {
+			if comments++; comments > maxCommentLines {
+				return nil, fmt.Errorf("more than %d comment lines: %w", maxCommentLines, model.ErrBadRequest)
+			}
 			rec.Meta.readComment(line)
 			continue
 		}
@@ -288,7 +307,9 @@ func (m *Metadata) readComment(line string) {
 	}
 	switch {
 	case strings.HasPrefix(g[1], "Split"):
-		m.Splits = append(m.Splits, p)
+		if len(m.Splits) < MaxSplits {
+			m.Splits = append(m.Splits, p)
+		}
 	case g[1] == "Start Point":
 		m.Start = &p
 	default:

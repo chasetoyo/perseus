@@ -50,6 +50,12 @@ func resolveColumns(header []string) (*columns, error) {
 		key := normalize(name)
 
 		if isOBD {
+			// Extra channels are dropped, not refused: they are decoration, and
+			// a file with hundreds of them would otherwise build a map that
+			// large for every row.
+			if len(c.obd) >= MaxOBDColumns {
+				continue
+			}
 			if label := obdLabel(name); label != "" {
 				c.obd = append(c.obd, obdColumn{idx: i, name: label})
 			}

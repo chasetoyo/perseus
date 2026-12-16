@@ -31,6 +31,16 @@ func (s *importService) resolveTrack(
 	analysis *Circuit,
 ) (*uuid.UUID, model.ImportTrackResolution, []string, error) {
 	if opts.TrackConfigID != nil {
+		// Checked before any work, so a dry run and a real import agree and a
+		// layout that is not the caller's is indistinguishable from one that
+		// does not exist.
+		visible, err := s.Tracks.ConfigVisibleTo(ctx, userID, *opts.TrackConfigID)
+		if err != nil {
+			return nil, model.ImportTrackResolution{}, nil, fmt.Errorf("check layout: %w", err)
+		}
+		if !visible {
+			return nil, model.ImportTrackResolution{}, nil, model.ErrNotFound
+		}
 		return opts.TrackConfigID, model.ImportTrackResolution{
 			Outcome: model.TrackOutcomeProvided, ConfigID: opts.TrackConfigID,
 		}, nil, nil

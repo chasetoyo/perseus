@@ -44,6 +44,7 @@ type ImportService interface {
 // importTracks is the slice of the track repository an import reads.
 type importTracks interface {
 	CandidateConfigsNear(ctx context.Context, callerID uuid.UUID, lat, lng, padDeg float64) ([]repository.ConfigCandidate, error)
+	ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error)
 }
 
 // importTrackWriter is the slice of TrackService an import writes through.

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -16,8 +17,13 @@ import (
 // ── fakes ────────────────────────────────────────────────────────────────────
 
 type fakeImportTracks struct {
-	cands []repository.ConfigCandidate
-	err   error
+	cands     []repository.ConfigCandidate
+	err       error
+	invisible bool
+}
+
+func (f *fakeImportTracks) ConfigVisibleTo(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return !f.invisible, nil
 }
 
 func (f *fakeImportTracks) CandidateConfigsNear(context.Context, uuid.UUID, float64, float64, float64) ([]repository.ConfigCandidate, error) {
@@ -301,4 +307,20 @@ func isBadRequest(err error) bool {
 		e = u.Unwrap()
 	}
 	return false
+}
+
+func TestNamedLayoutTheCallerCannotSeeIsNotFound(t *testing.T) {
+	h := newImportHarness()
+	h.tracks.invisible = true
+	id := uuid.New()
+
+	_, err := h.svc.ImportRaceRender(context.Background(), uuid.New(),
+		model.ImportOptions{TrackConfigID: &id}, strings.NewReader(ovalCSV()))
+
+	if !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound for another driver's layout", err)
+	}
+	if len(h.uploader.calls) != 0 {
+		t.Error("samples were uploaded against a layout the caller cannot see")
+	}
 }

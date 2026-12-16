@@ -2,6 +2,7 @@ package racerender
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -205,4 +206,35 @@ func BenchmarkParse(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestHostileHeadersAreBounded(t *testing.T) {
+	t.Run("obd columns", func(t *testing.T) {
+		var h strings.Builder
+		h.WriteString("Time,Latitude,Longitude,OBD_Update")
+		for i := 0; i < 500; i++ {
+			fmt.Fprintf(&h, ",Chan%d *OBD", i)
+		}
+		row := "0,35,139,1" + strings.Repeat(",1", 500)
+		rec := parse(t, h.String()+"\n"+row+"\n", Options{})
+		if len(rec.OBDColumns) != MaxOBDColumns || len(rec.Samples[0].OBD) != MaxOBDColumns {
+			t.Errorf("kept %d channels, want %d", len(rec.Samples[0].OBD), MaxOBDColumns)
+		}
+	})
+	t.Run("split points", func(t *testing.T) {
+		var b strings.Builder
+		for i := 1; i <= 200; i++ {
+			fmt.Fprintf(&b, "# Split Point %d: 35.0, 139.0 @ -1.00 deg\n", i)
+		}
+		rec := parse(t, b.String()+"Time,Latitude,Longitude\n0,35,139\n", Options{})
+		if len(rec.Meta.Splits) != MaxSplits {
+			t.Errorf("splits = %d, want %d", len(rec.Meta.Splits), MaxSplits)
+		}
+	})
+	t.Run("comment lines", func(t *testing.T) {
+		csv := strings.Repeat("# note\n", maxCommentLines+1) + "Time,Latitude,Longitude\n0,35,139\n"
+		if _, err := Parse(strings.NewReader(csv), Options{}); !errors.Is(err, model.ErrBadRequest) {
+			t.Errorf("err = %v, want ErrBadRequest", err)
+		}
+	})
 }
