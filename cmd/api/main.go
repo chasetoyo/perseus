@@ -242,6 +242,16 @@ func main() {
 	})
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
+	importService := service.NewImportService(service.ImportServiceDeps{
+		Tracks:      trackRepo,
+		TrackWriter: trackService,
+		Sessions:    telemetryRepo,
+		Uploader:    telemetryService,
+		Log:         logger,
+	})
+	handler.NewImportHandler(importService, logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
 	progressHandler := handler.NewProgressHandler(progressService, logger)
 	progressHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 

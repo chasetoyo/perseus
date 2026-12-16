@@ -208,6 +208,10 @@ func (f *fakeTrackRepo) DeleteConfig(_ context.Context, _, configID string) erro
 	return nil
 }
 
+func (f *fakeTrackRepo) CandidateConfigsNear(_ context.Context, _ uuid.UUID, _, _, _ float64) ([]repository.ConfigCandidate, error) {
+	return nil, nil
+}
+
 func (f *fakeTrackRepo) FindTrackConfigByLocation(_ context.Context, _ uuid.UUID, _, _ float64) (*model.TrackConfig, error) {
 	return nil, model.ErrNotFound
 }

@@ -19,12 +19,18 @@ const (
 	// BackfillMaxBodyBytes covers an uploaded recording. 50,000 samples at roughly
 	// 350 bytes each is about 17.5 MB, so this admits the largest accepted request.
 	BackfillMaxBodyBytes int64 = 20 << 20 // 20 MiB
+
+	// ImportMaxBodyBytes covers an uploaded RaceRender CSV. A file runs about
+	// 150 bytes a row, so 300,000 rows (the parser's limit, roughly eight hours
+	// at 10 Hz) is under 50 MB; this leaves room for loggers with wide rows.
+	ImportMaxBodyBytes int64 = 64 << 20 // 64 MiB
 )
 
 // RouteBodyLimits raises the cap for routes that legitimately carry more data.
 // Keys are Gin route templates (c.FullPath()), not concrete URLs.
 var RouteBodyLimits = map[string]int64{
 	"/api/v1/sessions/backfill": BackfillMaxBodyBytes,
+	"/api/v1/sessions/import":   ImportMaxBodyBytes,
 }
 
 // BodyLimit rejects request bodies over the route's limit. A declared
