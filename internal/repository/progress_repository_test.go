@@ -63,6 +63,13 @@ func closedSession(t *testing.T, db *sqlx.DB, repo repository.TelemetryRepositor
 	return sess, *stored
 }
 
+// endOfTodayUTC is "later today" without ever being tomorrow. Benchmarks read
+// the session's own UTC day from laps and earlier days from rollups, so a test
+// that uses now+1h silently switches branches when it runs near midnight UTC.
+func endOfTodayUTC() time.Time {
+	return time.Now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour - time.Nanosecond)
+}
+
 func bestFor(userID, configID uuid.UUID, vehicleID *uuid.UUID, lap model.Lap, sessionID uuid.UUID, durationMS int) model.PersonalBest {
 	return model.PersonalBest{
 		ID:            uuid.New(),
@@ -170,7 +177,7 @@ func TestListConfigBestsIgnoresLapsThatAreNotClean(t *testing.T) {
 	closedSession(t, db, telemetry, userID, configID, nil, 70_000, model.LapQualityIncident)
 	closedSession(t, db, telemetry, userID, configID, nil, 90_000, model.LapQualityClean)
 
-	bests, err := repo.ListConfigBestsBefore(ctx, userID, configID, uuid.New(), time.Now().Add(time.Hour))
+	bests, err := repo.ListConfigBestsBefore(ctx, userID, configID, uuid.New(), endOfTodayUTC())
 	require.NoError(t, err)
 	require.Len(t, bests, 1)
 	assert.Equal(t, 90_000, bests[0].DurationMS,

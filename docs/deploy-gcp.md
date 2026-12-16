@@ -92,6 +92,64 @@ Merge the PRs, or run **Actions > Deploy > Run workflow** on `main`. It builds b
 images, runs migrations as a Cloud Run Job, deploys, and smoke-tests `/health`.
 From then on, deploy by running the workflow again; merges do not deploy by themselves.
 
+## 5a. Background jobs: Cloud Tasks and Cloud Scheduler
+
+Summary scoring runs inside `POST /internal/jobs/run`. Create the queue and the
+sweeper once. These commands are not in `setup.sh`.
+
+```sh
+export REGION=us-west1
+export PROJECT_ID=your-gcp-project-id
+export SERVICE_URL="$(gcloud run services describe perseus-api --region $REGION --format='value(status.url)')"
+export JOBS_SA=perseus-jobs@${PROJECT_ID}.iam.gserviceaccount.com
+
+gcloud services enable cloudtasks.googleapis.com cloudscheduler.googleapis.com
+
+# The identity whose OIDC token the endpoint accepts.
+gcloud iam service-accounts create perseus-jobs --display-name "Perseus job runner"
+gcloud run services add-iam-policy-binding perseus-api --region $REGION \
+  --member serviceAccount:$JOBS_SA --role roles/run.invoker
+
+# Queue: one run at a time, so two instances don't both start the same work.
+gcloud tasks queues create perseus-jobs --location $REGION \
+  --max-concurrent-dispatches=2 --max-dispatches-per-second=1 --max-attempts=5
+
+# The API's runtime service account creates tasks and may act as $JOBS_SA.
+export API_SA=$(gcloud run services describe perseus-api --region $REGION --format='value(spec.template.spec.serviceAccountName)')
+gcloud projects add-iam-policy-binding $PROJECT_ID \
+  --member serviceAccount:$API_SA --role roles/cloudtasks.enqueuer
+gcloud iam service-accounts add-iam-policy-binding $JOBS_SA \
+  --member serviceAccount:$API_SA --role roles/iam.serviceAccountUser
+
+# Sweeper every 5 minutes.
+gcloud scheduler jobs create http perseus-jobs-sweeper --location $REGION \
+  --schedule "*/5 * * * *" --http-method POST \
+  --uri "$SERVICE_URL/internal/jobs/run" \
+  --oidc-service-account-email $JOBS_SA --oidc-token-audience "$SERVICE_URL"
+
+# Configure the API (request timeout must stay at 300s, the default).
+gcloud run services update perseus-api --region $REGION --timeout 300 \
+  --update-env-vars "JOBS_DISPATCHER=cloudtasks,JOBS_URL=$SERVICE_URL/internal/jobs/run,JOBS_QUEUE=projects/$PROJECT_ID/locations/$REGION/queues/perseus-jobs,JOBS_SERVICE_ACCOUNT=$JOBS_SA,JOBS_AUDIENCE=$SERVICE_URL,JOBS_RUN_BUDGET=4m"
+```
+
+| Variable | Meaning |
+|---|---|
+| `JOBS_DISPATCHER` | `cloudtasks` in production, `http` for local dev, empty to disable |
+| `JOBS_URL` | Full URL of `/internal/jobs/run` |
+| `JOBS_QUEUE` | `projects/<p>/locations/<r>/queues/<q>` |
+| `JOBS_SERVICE_ACCOUNT` | Service account the OIDC token is minted for and the endpoint accepts |
+| `JOBS_AUDIENCE` | Defaults to the origin of `JOBS_URL`; must equal the audience used above |
+| `JOBS_RUN_BUDGET` | Per-run time, default `4m`, at most `4m30s` |
+| `JOBS_LOCAL_TOKEN` | Dev only. Refused when `APP_ENV=production` |
+
+Verify: upload a session, then `gcloud tasks queues describe perseus-jobs
+--location $REGION` and the Cloud Run logs for `/internal/jobs/run`. A call
+without a valid token must return 404. Cloud Scheduler can be run on demand with
+`gcloud scheduler jobs run perseus-jobs-sweeper --location $REGION`.
+
+The telemetry worker no longer runs jobs; it only enqueues, so it needs
+`JOBS_DISPATCHER` and `JOBS_QUEUE` too if it is deployed.
+
 ## 6. Verify (and prove the security basics)
 
 ```sh

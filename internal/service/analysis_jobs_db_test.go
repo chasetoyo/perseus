@@ -27,6 +27,7 @@ type jobsFixture struct {
 	telemetry repository.TelemetryRepository
 	progress  repository.ProgressRepository
 	runner    service.AnalysisJobRunner
+	bell      *spyDoorbell
 	svc       service.TelemetryService
 	userID    uuid.UUID
 	configID  uuid.UUID
@@ -47,17 +48,19 @@ func newJobsFixture(t *testing.T) *jobsFixture {
 	progressRepo := repository.NewProgressRepository(db, log)
 	progress := service.NewProgressService(progressRepo, nil, log)
 	computer := service.NewSummaryComputer(telemetry, nil, nil, progress, log)
+	bell := &spyDoorbell{}
 	runner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
-		Jobs:     repository.NewJobRepository(db, log),
-		Rollups:  repository.NewRollupRepository(db, log),
-		Sessions: telemetry,
-		Computer: computer,
-		Progress: progress,
-		Log:      log,
+		Jobs:       repository.NewJobRepository(db, log),
+		Rollups:    repository.NewRollupRepository(db, log),
+		Sessions:   telemetry,
+		Computer:   computer,
+		Progress:   progress,
+		Dispatcher: bell,
+		Log:        log,
 	})
 
 	f := &jobsFixture{
-		db: db, telemetry: telemetry, progress: progressRepo, runner: runner,
+		db: db, telemetry: telemetry, progress: progressRepo, runner: runner, bell: bell,
 		svc: service.NewTelemetryService(service.TelemetryServiceDeps{
 			Repo: telemetry, Computer: computer, Queue: runner, Log: log,
 		}),
@@ -203,3 +206,22 @@ func TestJobs_ANewBestLeavesEarlierScoresAlone(t *testing.T) {
 	require.NotNil(t, newest.PaceReferenceMS)
 	assert.Equal(t, 90_000, *newest.PaceReferenceMS)
 }
+
+// spyDoorbell records how the runner asked for a run.
+type spyDoorbell struct {
+	delays []time.Duration
+	fail   bool
+}
+
+func (d *spyDoorbell) Dispatch(_ context.Context, delay time.Duration) error {
+	d.delays = append(d.delays, delay)
+	if d.fail {
+		return assert.AnError
+	}
+	return nil
+}
+
+// failingComputer fails every summary, to exercise the retry path.
+type failingComputer struct{}
+
+func (failingComputer) Compute(context.Context, uuid.UUID) error { return assert.AnError }

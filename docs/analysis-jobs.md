@@ -22,7 +22,7 @@ or deleted, and how a second device finds out.
 |---|---|
 | Pace benchmark | The driver's best from sessions that **started before** this one. A score only moves when that earlier history changes, and a re-score always gives the same answer. Setting a new best no longer lowers older sessions' Pace. |
 | Where jobs live | A Postgres table, `analysis_jobs`. A job is enqueued in the same transaction as the change that needs it. The Redis lock and the goroutine are gone; Redis is now only for rate limiting. |
-| Where jobs run | In the API process, because it is the only thing deployed. The telemetry worker runs the same loop when it is deployed; `FOR UPDATE SKIP LOCKED` keeps them from taking the same job. |
+| Where jobs run | Inside an HTTP request to the API, `POST /internal/jobs/run`. There is no background loop. Cloud Tasks rings that endpoint whenever a job is enqueued, and Cloud Scheduler rings it every few minutes as a sweeper. Because the work happens inside a request, Cloud Run gives it CPU with no `--no-cpu-throttling`. |
 | Rollups | One row per driver × layout × vehicle × UTC day: that day's quickest clean lap, plus session and lap counts. |
 | Other devices | A change feed, `GET /api/v1/sessions/changes?since=`, that the app polls when it opens, returns to the foreground, or opens the sessions list. No push for now. |
 
@@ -61,16 +61,37 @@ Mechanics:
   `MaxAttempts` (3) the job is marked `failed` and the session's
   `summary_status` becomes `failed`. Reading the summary does not re-enqueue a
   failed session; a new upload for it does.
-* **Wake-ups.** Enqueuing from a request wakes the runner immediately. It also
-  polls every 15 s, which is what picks up jobs after a restart.
+* **Doorbell.** Enqueuing a job (and scheduling a retry) creates a Cloud Task
+  that POSTs `/internal/jobs/run`. The table is the source of truth, so a task
+  is only a nudge: extra, late or duplicate tasks find nothing due and return.
+  If creating the task fails, the error is logged and swallowed; the sweeper
+  picks the job up.
+* **A run** claims jobs one at a time until none are due or the budget
+  (`JOBS_RUN_BUDGET`, default 4 min, at most 4m30s) is spent. If time ran out
+  with work left it rings the doorbell again and returns 200. Cloud Run's
+  request timeout is 5 minutes, hence the cap. An error returns 500 and Cloud
+  Tasks retries.
+* **Sweeper.** Cloud Scheduler calls the same endpoint every few minutes. It
+  recovers expired leases, lost doorbells and jobs whose retry task was never
+  created.
+* **Auth.** The endpoint is not a Firebase route. It accepts only a Google
+  OIDC token for the configured service account and audience, and answers 404
+  to anything else. Locally, `JOBS_DISPATCHER=http` uses a shared token, which
+  is refused when `APP_ENV=production`.
 
-### Cloud Run note
+### Running jobs locally
 
-The API scales to zero and, by default, only has CPU while serving a request.
-Jobs are durable, so nothing is lost while the instance sleeps: they are picked
-up when it next starts or handles a request. If summaries should finish
-promptly even when nobody is using the app, deploy with CPU always allocated
-(`--no-cpu-throttling`), which costs more.
+Set `JOBS_LOCAL_TOKEN` (any random string) to mount the endpoint. Add
+`JOBS_DISPATCHER=http` and `JOBS_URL=http://localhost:8080/internal/jobs/run`
+and enqueuing POSTs to your own API automatically. Without the dispatcher
+nothing rings, so run by hand:
+
+```sh
+curl -X POST -H "Authorization: Bearer $JOBS_LOCAL_TOKEN" http://localhost:8080/internal/jobs/run
+```
+
+The Cloud Tasks dispatcher always talks to Google's API, so a community
+emulator is not wired up; the HTTP dispatcher covers local use.
 
 ## Rollups
 

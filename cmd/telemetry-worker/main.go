@@ -16,6 +16,7 @@ import (
 
 	"perseus/internal/config"
 	"perseus/internal/db"
+	"perseus/internal/jobs"
 	"perseus/internal/model"
 	"perseus/internal/repository"
 	"perseus/internal/service"
@@ -76,17 +77,22 @@ func main() {
 	progressSvc := service.NewProgressService(progressRepo, vehicleSvc, logger)
 	summaryComputer := service.NewSummaryComputer(
 		telemetryRepo, segmentRepo, cornerRepo, progressSvc, logger)
-	// The worker runs the same job loop as the API. Jobs are claimed with
-	// SKIP LOCKED, so the two never take the same one.
+	// The worker only enqueues: a session that closes over MQTT queues its
+	// summary and rings the same doorbell the API does. The API runs the jobs,
+	// when that call arrives at POST /internal/jobs/run.
+	jobDispatcher, _, err := jobs.FromConfig(ctx, cfg)
+	if err != nil {
+		logger.Fatal("failed to set up the job dispatcher", zap.Error(err))
+	}
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
-		Jobs:     repository.NewJobRepository(database, logger),
-		Rollups:  repository.NewRollupRepository(database, logger),
-		Sessions: telemetryRepo,
-		Computer: summaryComputer,
-		Progress: progressSvc,
-		Log:      logger,
+		Jobs:       repository.NewJobRepository(database, logger),
+		Rollups:    repository.NewRollupRepository(database, logger),
+		Sessions:   telemetryRepo,
+		Computer:   summaryComputer,
+		Progress:   progressSvc,
+		Dispatcher: jobDispatcher,
+		Log:        logger,
 	})
-	go jobRunner.Run(ctx)
 	telemetrySvc := service.NewTelemetryService(service.TelemetryServiceDeps{
 		Repo:     telemetryRepo,
 		Segments: segmentRepo,
