@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           # Newest 1.26.x patch (matches the golang:1.26 Docker base), so stdlib
           # fixes count. An exact version from go.mod would pin stale stdlib.
