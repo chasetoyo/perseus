@@ -14,7 +14,7 @@ jobs:
     name: Gitleaks (secrets)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # scan the full history, not just the PR
       # Known false positives are listed in .gitleaksignore.
@@ -27,7 +27,7 @@ jobs:
     name: Go (gosec + govulncheck)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           # Newest 1.26.x patch (matches the golang:1.26 Docker base), so stdlib
@@ -55,7 +55,7 @@ jobs:
     container:
       image: semgrep/semgrep
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # Excluded: the throwaway service account go.yml generates for tests, and
       # the dev-only seeder (weak RNG is fine there).
       - run: >-
@@ -67,7 +67,7 @@ jobs:
     name: Trivy (deps + config)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
