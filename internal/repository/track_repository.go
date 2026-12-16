@@ -28,6 +28,13 @@ type TrackRepository interface {
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
 	FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error)
+	// CandidateConfigsNear returns every layout the caller can see on a track
+	// whose bounds, grown by padDeg, contain the point. Unlike
+	// FindTrackConfigByLocation it returns all layouts rather than the default,
+	// because telling sibling layouts apart is the caller's job.
+	CandidateConfigsNear(ctx context.Context, callerID uuid.UUID, lat, lng, padDeg float64) ([]ConfigCandidate, error)
+	// ConfigVisibleTo reports whether the caller may see the layout.
+	ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error)
 	// Owner returns the parent track's owner (nil for an unowned/official row)
 	// and its official flag, so the service can authorize a mutation before
 	// touching Update/Delete/CreateConfig/etc. Returns model.ErrNotFound when
@@ -693,6 +700,46 @@ func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, callerI
 		return nil, fmt.Errorf("find track config by location: %w", err)
 	}
 	return &cfg, nil
+}
+
+// ConfigCandidate is a layout together with the track it belongs to.
+type ConfigCandidate struct {
+	model.TrackConfig
+	TrackName string `db:"track_name"`
+}
+
+// ConfigVisibleTo implements TrackRepository.
+func (r *trackRepository) ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error) {
+	return (&telemetryRepository{db: r.db, log: r.log}).configVisibleTo(ctx, callerID, configID)
+}
+
+// maxCandidateConfigs bounds the result: a point inside many overlapping
+// bounds is a crowded metro area, and scoring more than this adds cost without
+// finding a better match.
+const maxCandidateConfigs = 100
+
+// CandidateConfigsNear implements TrackRepository.
+func (r *trackRepository) CandidateConfigsNear(ctx context.Context, callerID uuid.UUID, lat, lng, padDeg float64) ([]ConfigCandidate, error) {
+	var out []ConfigCandidate
+	err := r.db.SelectContext(ctx, &out, `
+		SELECT `+qualifiedConfigColumns+`, t.name AS track_name
+		FROM track_configs tc
+		JOIN tracks t ON t.id = tc.track_id
+		WHERE t.bounds_north + $4 >= $1
+		  AND t.bounds_south - $4 <= $1
+		  AND t.bounds_east  + $4 >= $2
+		  AND t.bounds_west  - $4 <= $2
+		  AND t.deleted  = false
+		  AND tc.deleted = false
+		  AND (t.official  = true OR t.user_id    = $3)
+		  AND (tc.official = true OR tc.created_by = $3)
+		ORDER BY t.official DESC, t.id, tc.is_default DESC, tc.id
+		LIMIT `+fmt.Sprint(maxCandidateConfigs),
+		lat, lng, callerID, padDeg)
+	if err != nil {
+		return nil, fmt.Errorf("candidate configs near point: %w", err)
+	}
+	return out, nil
 }
 
 func nullableJSON(raw interface{}) interface{} {

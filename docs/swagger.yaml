@@ -413,6 +413,79 @@ definitions:
         description: SampleCount is how many samples fell in this sector.
         type: integer
     type: object
+  model.ImportRecordingSummary:
+    properties:
+      duration_s:
+        type: number
+      ended_at:
+        type: string
+      laps:
+        type: integer
+      obd_channels:
+        items:
+          type: string
+        type: array
+      samples:
+        type: integer
+      sha256:
+        type: string
+      skipped_rows:
+        type: integer
+      source:
+        type: string
+      speed_unit:
+        type: string
+      started_at:
+        type: string
+      time_source:
+        type: string
+      vehicle:
+        type: string
+    type: object
+  model.ImportResult:
+    properties:
+      already_imported:
+        description: |-
+          AlreadyImported is true when this exact file was uploaded before and the
+          existing session was returned instead of a second one being created.
+        type: boolean
+      dry_run:
+        type: boolean
+      recording:
+        $ref: '#/definitions/model.ImportRecordingSummary'
+      session:
+        allOf:
+        - $ref: '#/definitions/model.Session'
+        description: Session is nil on a dry run.
+      track:
+        $ref: '#/definitions/model.ImportTrackResolution'
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  model.ImportTrackResolution:
+    properties:
+      candidates:
+        description: |-
+          Candidates is how many catalog layouts were considered. Zero with the
+          outcome new_track means the recording is somewhere we have no data.
+        type: integer
+      length_error_pct:
+        type: number
+      outcome:
+        type: string
+      start_line_distance_m:
+        type: number
+      track_config_id:
+        type: string
+      track_config_name:
+        type: string
+      track_id:
+        type: string
+      track_name:
+        type: string
+    type: object
   model.IngestSampleInput:
     properties:
       accel_x:
@@ -2516,6 +2589,103 @@ paths:
       security:
       - OAuth2Password: []
       summary: Session changes since the last sync
+      tags:
+      - Telemetry
+  /api/v1/sessions/import:
+    post:
+      consumes:
+      - multipart/form-data
+      - text/csv
+      description: |-
+        Upload a telemetry log in RaceRender format — what TrackAddict, RaceBox,
+        Harry's LapTimer and many other loggers export — and it appears as a
+        session in the driver's history.
+
+        Send multipart/form-data with the file in a part named "file", or the
+        raw CSV as the request body with Content-Type text/csv. Options may be
+        query parameters or, in multipart, text parts placed before the file.
+
+        Columns are found by name, so files from different apps and in different
+        units (mph, km/h, m/s, knots) are accepted. Only time, latitude and
+        longitude are required. Rows without a valid position are skipped and
+        counted rather than failing the import.
+
+        Which track the session belongs to is worked out from the file: the
+        logger's finish point, its split points and the lap length are compared
+        with every layout the driver can see. If one fits, the session is filed
+        under it. If the track is known but this layout is not, a private layout
+        is added to that track. If nothing nearby is known, a private track and
+        layout are created from the laps. The track object in the response says
+        which happened. Pass track_config_id to skip all of this.
+
+        Importing the same file again returns the first session with
+        already_imported=true; nothing is duplicated. With dry_run=true
+        nothing is written, and the response says what an import would do.
+
+        The session summary is computed in the background, so poll the session
+        until it appears.
+      parameters:
+      - description: RaceRender CSV
+        in: formData
+        name: file
+        required: true
+        type: file
+      - description: circuit (default), hill_climb, free_drive or drag. Only circuit
+          sessions are matched to a track.
+        in: query
+        name: session_type
+        type: string
+      - description: File the session under this layout instead of detecting one
+        in: query
+        name: track_config_id
+        type: string
+      - description: Vehicle the session was driven in; omit for the default vehicle,
+          or 'null' for none
+        in: query
+        name: vehicle_id
+        type: string
+      - description: Name for a track created by this import
+        in: query
+        name: track_name
+        type: string
+      - description: Name for a layout created by this import
+        in: query
+        name: layout_name
+        type: string
+      - description: Report what would happen without writing anything
+        in: query
+        name: dry_run
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ImportResult'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.ImportResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Import a RaceRender CSV as a session
       tags:
       - Telemetry
   /api/v1/tracks:
