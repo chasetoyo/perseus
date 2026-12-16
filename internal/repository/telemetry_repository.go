@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -633,6 +635,21 @@ func (r *telemetryRepository) GetConfigGeometryForSession(ctx context.Context, s
 
 // ── Samples ───────────────────────────────────────────────────────────────────
 
+// Samples are inserted sampleInsertBatch rows to a statement. One statement per
+// row made a 34,000-sample import cost 34,000 round trips; at this size it is
+// seventeen. The cap is Postgres's limit of 65,535 bind parameters per
+// statement: 2,000 rows of sampleInsertColumns parameters each stays well under.
+const (
+	sampleInsertBatch   = 2000
+	sampleInsertColumns = 19
+	sampleInsertHead    = `INSERT INTO telemetry_samples (
+		id, session_id, lap_id, elapsed_s, lap_number,
+		gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
+		speed_mph, heading, accel_x, accel_y, accel_z,
+		obd_update, obd, recorded_at
+	) VALUES `
+)
+
 func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error {
 	if len(samples) == 0 {
 		return nil
@@ -643,30 +660,45 @@ func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []m
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO telemetry_samples (
-			id, session_id, lap_id, elapsed_s, lap_number,
-			gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
-			speed_mph, heading, accel_x, accel_y, accel_z,
-			obd_update, obd, recorded_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`)
-	if err != nil {
-		return fmt.Errorf("prepare statement: %w", err)
+	for from := 0; from < len(samples); from += sampleInsertBatch {
+		to := min(from+sampleInsertBatch, len(samples))
+		query, args := buildSampleInsert(samples[from:to])
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("insert samples %d-%d: %w", from, to, err)
+		}
 	}
-	defer stmt.Close()
+	return tx.Commit()
+}
+
+// buildSampleInsert renders one multi-row INSERT for the samples.
+func buildSampleInsert(samples []model.TelemetrySample) (string, []interface{}) {
+	var sb strings.Builder
+	sb.Grow(len(sampleInsertHead) + len(samples)*sampleInsertColumns*6)
+	sb.WriteString(sampleInsertHead)
+	args := make([]interface{}, 0, len(samples)*sampleInsertColumns)
 
 	for i := range samples {
 		s := &samples[i]
-		if _, err := stmt.ExecContext(ctx,
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteByte('(')
+		for c := 1; c <= sampleInsertColumns; c++ {
+			if c > 1 {
+				sb.WriteByte(',')
+			}
+			sb.WriteByte('$')
+			sb.WriteString(strconv.Itoa(i*sampleInsertColumns + c))
+		}
+		sb.WriteByte(')')
+		args = append(args,
 			s.ID, s.SessionID, s.LapID, s.ElapsedS, s.LapNumber,
 			s.GPSUpdate, s.GPSDelayS, s.AccuracyM, s.Lat, s.Lng, s.AltitudeM,
 			s.SpeedMPH, s.Heading, s.AccelX, s.AccelY, s.AccelZ,
 			s.OBDUpdate, s.OBD, s.RecordedAt,
-		); err != nil {
-			return fmt.Errorf("insert sample %d: %w", i, err)
-		}
+		)
 	}
-	return tx.Commit()
+	return sb.String(), args
 }
 
 func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
