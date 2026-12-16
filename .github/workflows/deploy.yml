@@ -32,7 +32,7 @@ jobs:
       REGION: ${{ vars.GCP_REGION }}
       SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.SHA }}
           persist-credentials: false
