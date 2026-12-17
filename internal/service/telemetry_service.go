@@ -136,19 +136,35 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 		lapCache[sample.LapNumber] = lap
 	}
 
+	rows, err := buildSampleRows(sessionID, samples, func(n int) *uuid.UUID {
+		if lap := lapCache[n]; lap != nil {
+			return &lap.ID
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return s.repo.BulkInsertSamples(ctx, rows)
+}
+
+// buildSampleRows maps wire samples to storage rows. lapID names the lap row
+// for a lap number, or is nil when the caller does not have lap ids yet — the
+// backfill path, where the repository creates the laps in the same transaction
+// as the samples and fills them in.
+func buildSampleRows(sessionID uuid.UUID, samples []model.IngestSampleInput, lapID func(lapNumber int) *uuid.UUID) ([]model.TelemetrySample, error) {
 	rows := make([]model.TelemetrySample, len(samples))
 	for i, inp := range samples {
-		lap := lapCache[inp.LapNumber]
-		var lapID *uuid.UUID
-		if lap != nil {
-			lapID = &lap.ID
+		var id *uuid.UUID
+		if lapID != nil {
+			id = lapID(inp.LapNumber)
 		}
 
 		var obd *json.RawMessage
 		if len(inp.OBD) > 0 {
 			raw, err := json.Marshal(inp.OBD)
 			if err != nil {
-				return fmt.Errorf("marshal obd: %w", err)
+				return nil, fmt.Errorf("marshal obd: %w", err)
 			}
 			rm := json.RawMessage(raw)
 			obd = &rm
@@ -158,7 +174,7 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 		rows[i] = model.TelemetrySample{
 			ID:         uuid.New(),
 			SessionID:  sessionID,
-			LapID:      lapID,
+			LapID:      id,
 			ElapsedS:   inp.ElapsedS,
 			LapNumber:  &lapNum,
 			GPSUpdate:  inp.GPSUpdate,
@@ -177,9 +193,15 @@ func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUI
 			RecordedAt: inp.RecordedAt,
 		}
 	}
-	return s.repo.BulkInsertSamples(ctx, rows)
+	return rows, nil
 }
 
+// Backfill uploads one chunk of a recorded session.
+//
+// With an upload id the call is idempotent: a repeat finds the original session
+// and its already-landed chunks, so a client may retry freely after a timeout.
+// A session the user deleted is not found again, so re-uploading that recording
+// creates a new session; that is intended, not an oversight.
 func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input model.BackfillSessionInput) (*model.Session, error) {
 	if err := validateSessionType(input.SessionType); err != nil {
 		return nil, err
@@ -203,15 +225,21 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	// Insert this chunk's samples exactly once. A retry after a timeout — the
 	// one failure where the client cannot tell whether the request landed —
 	// loses the race for the chunk row and skips straight to finalizing.
-	claimed, err := s.repo.ClaimBackfillChunk(ctx, sess.ID, input.Chunk())
+	//
+	// The claim, the lap rows and the samples land in one transaction. Were the
+	// claim its own commit, a request that died between it and the insert would
+	// leave the chunk marked done with nothing behind it, and the retry would
+	// report success for a session with no samples — after which the app
+	// deletes its only copy of the drive.
+	rows, err := buildSampleRows(sess.ID, input.Samples, nil)
 	if err != nil {
-		return nil, fmt.Errorf("claim backfill chunk: %w", err)
+		return nil, fmt.Errorf("build backfill samples: %w", err)
 	}
-	if claimed {
-		if err := s.IngestSamples(ctx, sess.ID, input.Samples); err != nil {
-			return nil, fmt.Errorf("ingest backfill samples: %w", err)
-		}
-	} else {
+	claimed, err := s.repo.IngestBackfillChunk(ctx, sess.ID, input.Chunk(), earliestPerLap(input.Samples), rows)
+	if err != nil {
+		return nil, fmt.Errorf("ingest backfill chunk: %w", err)
+	}
+	if !claimed {
 		s.log.Info("backfill: chunk already ingested, skipping",
 			zap.String("session_id", sess.ID.String()),
 			zap.Int("chunk_index", input.Chunk()))
@@ -251,6 +279,11 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 			return nil, err
 		}
 		sess, err = s.repo.CreateBackfillSession(ctx, userID, input.TrackConfigID, vehicleID, input.SessionType, input.StartedAt, input.UploadID)
+		if errors.Is(err, model.ErrConflict) {
+			// A concurrent request with the same upload id created it between
+			// our lookup and our insert. It is the same recording, so adopt it.
+			sess, err = s.repo.FindSessionByUploadID(ctx, userID, *input.UploadID)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("create session: %w", err)
 		}
@@ -278,6 +311,17 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 // finalizeBackfill closes the session and its laps once the last chunk lands,
 // then hands the summary off to be computed in the background.
 func (s *telemetryService) finalizeBackfill(ctx context.Context, sess *model.Session, endedAt time.Time) error {
+	// Never report success for a session that holds no samples. The app deletes
+	// its local recording on a 2xx, so an empty session answered with success is
+	// a drive lost for good. A 5xx makes it keep the recording and retry.
+	stored, err := s.repo.LapBoundsBySessionID(ctx, sess.ID)
+	if err != nil {
+		return fmt.Errorf("check stored samples: %w", err)
+	}
+	if len(stored) == 0 {
+		return fmt.Errorf("session %s has no stored samples after backfill", sess.ID)
+	}
+
 	if sess.EndedAt == nil {
 		if err := s.repo.UpdateSession(ctx, sess.ID, model.SessionStatusHistorical, &endedAt); err != nil {
 			return fmt.Errorf("set session ended_at: %w", err)
