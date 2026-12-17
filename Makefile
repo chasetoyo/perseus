@@ -38,7 +38,7 @@ MIGRATE_CMD = docker compose run --rm dbmate
 # The version comes from the VERSION file, embedded by version.go (no ldflags needed).
 BUILD_FLAGS = -v
 
-.PHONY: check-version set-version all build clean test run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
+.PHONY: check-version set-version all build clean test test-db run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
 
 # Version: VERSION is the single source of truth.
 check-version:
@@ -85,6 +85,15 @@ migrate-up:
 migrate-down:
 	@echo "Rolling back database migrations..."
 	$(MIGRATE_CMD) down
+
+# Database-backed tests (repository, jobs). They claim from one shared job
+# table, and Claim takes any user's job, so two packages running at once take
+# each other's work: run them one package at a time. Point TEST_DATABASE_URL at
+# a migrated database, for example:
+#   TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/perseus_test?sslmode=disable' make test-db
+test-db:
+	@test -n "$$TEST_DATABASE_URL" || (echo "TEST_DATABASE_URL is not set" && exit 1)
+	$(GOTEST) -p 1 -count=1 ./internal/repository/ ./internal/service/
 
 # Docker commands
 docker-build:

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,11 @@ const (
 // target while the job runs bumps it, and completing the job only deletes the
 // row if it is unchanged — otherwise the job runs again with the merged request.
 type AnalysisJob struct {
+	// LockedUntil is the lease this claim took. Completing or failing the job
+	// is conditional on the row still carrying exactly this value, which is how
+	// a runner whose lease ran out and was re-taken finds out it no longer owns
+	// the job instead of overwriting the new owner's work.
+	LockedUntil   *time.Time      `db:"locked_until"`
 	ID            int64           `db:"id"`
 	Kind          AnalysisJobKind `db:"kind"`
 	UserID        uuid.UUID       `db:"user_id"`
@@ -33,6 +39,12 @@ type AnalysisJob struct {
 	Attempts      int             `db:"attempts"`
 	UpdatedAt     time.Time       `db:"updated_at"`
 }
+
+// ErrLeaseLost is returned when a runner tries to complete or fail a job whose
+// lease it no longer holds: it ran past its lease and another runner claimed
+// the job. The new owner's run is the one that counts, so the stale runner
+// must leave the row, and the session's status, alone.
+var ErrLeaseLost = errors.New("job lease lost")
 
 // Summary lifecycle values for sessions.summary_status.
 const (

@@ -57,6 +57,19 @@ Mechanics:
 * **Completion** deletes the row only if `updated_at` is unchanged since the
   claim. If the work was requested again meanwhile, the job is released to run
   once more, so no request is lost.
+* **Timeouts and instances.** A job is cut off at the lease less a margin (a
+  tenth of the lease, at most 30 s), never at the lease itself: a job stopped at
+  the instant its lease expires is stopped at the instant another instance may
+  claim it, so a slow run would overlap its own retry. Completing or failing a
+  job is **fenced on the lease the claim took**. A runner that overstays its
+  lease while another instance claims the job gets `ErrLeaseLost` back, logs a
+  warning, and changes nothing: not the job row, not the session's
+  `summary_status`. The new owner's run is the one that counts. The lease is
+  compared rather than the attempt count because releasing a re-requested job
+  resets the count, so two claims can share one. Failures are recorded on a
+  context that survives the request being cancelled, so a hard stop releases the
+  job for retry at once instead of leaving it leased until the lease expires.
+  All of this assumes one writable Postgres: claims must never go to a replica.
 * **Failure** retries with doubling backoff (30 s, 60 s, …). After
   `MaxAttempts` (3) the job is marked `failed` and the session's
   `summary_status` becomes `failed`. Reading the summary does not re-enqueue a

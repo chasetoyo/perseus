@@ -89,6 +89,21 @@ func (c JobRunnerConfig) withDefaults() JobRunnerConfig {
 	return c
 }
 
+// bookkeepingTimeout bounds recording a job's outcome after the run itself has
+// ended, which must not depend on the run's own context: that is exactly what
+// is cancelled when a request is cut short.
+const bookkeepingTimeout = 10 * time.Second
+
+// jobTimeout is how long one job may run: the lease less a margin. The two
+// must differ. A job cut off at the instant its lease expires is cut off at the
+// instant another instance becomes entitled to claim it, so a slow run would
+// overlap its own retry. The margin is a tenth of the lease, up to 30 seconds,
+// which leaves a failure time to be recorded before anyone else can take over.
+func (c JobRunnerConfig) jobTimeout() time.Duration {
+	margin := min(c.Lease/10, 30*time.Second)
+	return c.Lease - margin
+}
+
 // jobStore is the slice of repository.JobRepository the runner uses.
 type jobStore interface {
 	EnqueueSummary(ctx context.Context, userID, sessionID uuid.UUID) error
@@ -273,7 +288,7 @@ func (r *analysisJobRunner) RunOnce(ctx context.Context) (int, error) {
 }
 
 func (r *analysisJobRunner) process(ctx context.Context, job model.AnalysisJob) {
-	jobCtx, cancel := context.WithTimeout(ctx, r.cfg.Lease)
+	jobCtx, cancel := context.WithTimeout(ctx, r.cfg.jobTimeout())
 	defer cancel()
 
 	var err error
@@ -286,21 +301,51 @@ func (r *analysisJobRunner) process(ctx context.Context, job model.AnalysisJob) 
 		err = fmt.Errorf("unknown job kind %q", job.Kind)
 	}
 
+	// Record the outcome on a context that survives the run's cancellation. A
+	// request cut short by the platform or the caller cancels ctx while a job is
+	// mid-flight; recording that failure on the same context would fail too,
+	// leaving the job leased until the lease ran out.
+	bctx, bcancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
+	defer bcancel()
+
 	if err == nil {
-		if _, cerr := r.jobs.Complete(ctx, job); cerr != nil {
-			r.log.Error("analysis jobs: complete failed", zap.Int64("job_id", job.ID), zap.Error(cerr))
-		}
+		r.complete(bctx, job)
 		return
 	}
+	r.fail(bctx, job, err)
+}
 
+// complete records a finished job. A runner that overstayed its lease finds the
+// job is no longer its own; that is not an error, only a reason to leave it be.
+func (r *analysisJobRunner) complete(ctx context.Context, job model.AnalysisJob) {
+	_, err := r.jobs.Complete(ctx, job)
+	switch {
+	case errors.Is(err, model.ErrLeaseLost):
+		r.log.Warn("analysis jobs: lease lost before completing; another runner owns the job",
+			zap.Int64("job_id", job.ID), zap.String("kind", string(job.Kind)))
+	case err != nil:
+		r.log.Error("analysis jobs: complete failed", zap.Int64("job_id", job.ID), zap.Error(err))
+	}
+}
+
+// fail records a failed run, schedules its retry and tells the session where
+// its summary stands.
+func (r *analysisJobRunner) fail(ctx context.Context, job model.AnalysisJob, cause error) {
 	backoff := r.cfg.Backoff << max(job.Attempts-1, 0)
-	gaveUp, ferr := r.jobs.Fail(ctx, job, err, r.cfg.MaxAttempts, backoff)
+	gaveUp, ferr := r.jobs.Fail(ctx, job, cause, r.cfg.MaxAttempts, backoff)
+	if errors.Is(ferr, model.ErrLeaseLost) {
+		// Another runner owns the job now. Its outcome is the one that counts:
+		// neither the retry nor the session's status is ours to set.
+		r.log.Warn("analysis jobs: lease lost before failing; another runner owns the job",
+			zap.Int64("job_id", job.ID), zap.String("kind", string(job.Kind)), zap.Error(cause))
+		return
+	}
 	if ferr != nil {
 		r.log.Error("analysis jobs: recording failure failed", zap.Int64("job_id", job.ID), zap.Error(ferr))
 	}
 	r.log.Warn("analysis job failed",
 		zap.Int64("job_id", job.ID), zap.String("kind", string(job.Kind)),
-		zap.Int("attempt", job.Attempts), zap.Bool("gave_up", gaveUp), zap.Error(err))
+		zap.Int("attempt", job.Attempts), zap.Bool("gave_up", gaveUp), zap.Error(cause))
 	if !gaveUp {
 		// The retry is not due until the backoff has passed, and nothing else
 		// would call back then.
