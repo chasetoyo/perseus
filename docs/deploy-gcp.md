@@ -35,6 +35,46 @@ pinned to one instance so those stay correct. See "Scaling up" before changing t
   * **General > Web API key**.
 * Run Terminal commands from the repo root.
 
+## Free option: an external Postgres instead of Cloud SQL
+
+Cloud SQL is the only part of this setup that costs real money (about $10 a month,
+whatever your traffic). Cloud Run, Cloud Tasks, Cloud Scheduler, Secret Manager and
+Artifact Registry all sit inside Google's free tiers at one-person scale. So for a
+personal or testing deploy, host Postgres somewhere with a free plan and run the setup
+script with `DB_MODE=external`:
+
+1. Create a Postgres project at [Neon](https://neon.com) (or Supabase). Pick a region
+   close to `REGION` (for `us-west1`, an AWS `us-west-2` region is nearest).
+2. Copy the **direct** connection string, not the pooled one (pooled endpoints use
+   transaction mode, which breaks prepared statements). It must end in
+   `?sslmode=require`. On Supabase the direct host is IPv6-only on the free plan, which
+   Cloud Run may not reach: use its session pooler (port 5432) instead.
+3. Run the setup with the mode set. You are asked for the connection string (hidden
+   input) and it goes straight into Secret Manager:
+
+   ```sh
+   export PROJECT_ID=your-gcp-project-id
+   export FIREBASE_SA_FILE=./firebase-sa.json
+   DB_MODE=external deploy/gcp/setup.sh
+   ```
+
+4. In step 3 below, also run the extra `gh variable set GCP_EXTERNAL_DB ... "true"` the
+   script prints. It tells the Deploy workflow not to put the migration job on the
+   private network, which does not exist in this mode. **Skip it and migrations cannot
+   start.**
+5. Skip step 1 below if you like (it is a local-only check), and everything else is the same.
+
+What you give up: the database is reached over the public internet (TLS only) instead
+of a private network, backups and restore are whatever the provider's free plan offers,
+and free plans are small (roughly 0.5 GB; telemetry is bulky, so measure how much a
+session takes before relying on it). A free database may also sleep when idle, so the
+first request after a quiet spell is slow. These limits are as I remember them, so
+check the provider's current plan. `DB_MAX_CONNS` defaults to 5 here, since free plans
+allow few connections.
+
+Cloud Run still needs billing enabled on the Google Cloud project, but at this scale it
+should not charge. Set the budget alert in step 8 anyway.
+
 ## 1. Test the migrations on an empty database (5 min, recommended)
 
 Production starts empty, so every migration runs from scratch. Prove that works first:

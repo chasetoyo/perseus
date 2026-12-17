@@ -31,6 +31,9 @@ jobs:
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
       SHA: ${{ github.sha }}
+      # "true" when the database is external (set by deploy/gcp/setup.sh with
+      # DB_MODE=external): nothing then lives on the private network.
+      EXTERNAL_DB: ${{ vars.GCP_EXTERNAL_DB }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,12 +64,13 @@ jobs:
       - name: Run database migrations
         run: |
           REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
+          NETWORK=(--network perseus-vpc --subnet perseus-subnet --vpc-egress private-ranges-only)
+          if [ "${EXTERNAL_DB:-}" = "true" ]; then NETWORK=(); fi
           gcloud run jobs deploy perseus-migrate \
             --region "${REGION}" \
             --image "${REPO}/migrate:${SHA}" \
             --service-account "perseus-run@${PROJECT}.iam.gserviceaccount.com" \
-            --network perseus-vpc --subnet perseus-subnet \
-            --vpc-egress private-ranges-only \
+            "${NETWORK[@]}" \
             --set-secrets DATABASE_URL=perseus-database-url:latest \
             --max-retries 0 --task-timeout 10m
           gcloud run jobs execute perseus-migrate --region "${REGION}" --wait
