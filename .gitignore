@@ -5,6 +5,14 @@ secrets
 # Binaries
 /perseus
 /bin
+# `go build ./cmd/<name>` drops a binary named <name> in the repo root.
+# (/api is deliberately not listed: it would also hide a top-level api/ package.)
+/seed-telemetry
+/telemetry-worker
+
+# Python
+__pycache__/
+*.pyc
 
 # IDE specific files
 .idea/
