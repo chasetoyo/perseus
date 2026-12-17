@@ -28,6 +28,14 @@ type fakeTelemetryRepo struct {
 	classifiedLaps  []model.Lap     // captured by UpdateLapQualities
 	changes         []model.Session // returned by ListSessionChanges
 	deletions       []uuid.UUID     // returned by ListSessionDeletions
+
+	// Fault injection for IngestBackfillChunk. beforeCommit runs after the
+	// claim, laps and samples have been staged but before they are made
+	// durable, which is the window a real request can die in.
+	beforeCommit func() error
+	// raceCreate makes the next CreateBackfillSession lose to a concurrent
+	// request: the winner's session is stored and ErrConflict is returned.
+	raceCreate bool
 }
 
 func newFakeRepo() *fakeTelemetryRepo {
@@ -116,6 +124,16 @@ func (f *fakeTelemetryRepo) FindSessionByUploadID(_ context.Context, userID uuid
 	return nil, model.ErrNotFound
 }
 func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
+	if f.raceCreate {
+		f.raceCreate = false
+		winner := &model.Session{
+			ID: uuid.New(), UserID: userID, TrackConfigID: trackConfigID, VehicleID: vehicleID,
+			SessionType: sessionType, Status: model.SessionStatusHistorical,
+			StartedAt: startedAt, UploadID: uploadID,
+		}
+		f.sessions[winner.ID] = winner
+		return nil, fmt.Errorf("create backfill session: %w", model.ErrConflict)
+	}
 	s := &model.Session{
 		ID:            uuid.New(),
 		UserID:        userID,
@@ -130,14 +148,49 @@ func (f *fakeTelemetryRepo) CreateBackfillSession(_ context.Context, userID uuid
 	return s, nil
 }
 
-// ClaimBackfillChunk mirrors the real INSERT ... ON CONFLICT DO NOTHING: the
-// first caller for a given (session, chunk) claims it, everyone after does not.
-func (f *fakeTelemetryRepo) ClaimBackfillChunk(_ context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error) {
+// IngestBackfillChunk mirrors the real transaction: the claim, the laps and the
+// samples become visible together or not at all. Everything is staged locally
+// and only published once nothing can fail, so an error or a cancelled context
+// leaves the fake exactly as it was found.
+func (f *fakeTelemetryRepo) IngestBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int, lapStarts map[int]time.Time, rows []model.TelemetrySample) (bool, error) {
 	key := fmt.Sprintf("%s:%d", sessionID, chunkIndex)
 	if f.chunks[key] {
 		return false, nil
 	}
+
+	stagedLaps := map[int]*model.Lap{}
+	for n, start := range lapStarts {
+		if existing, ok := f.laps[lapKey(sessionID, n)]; ok {
+			stagedLaps[n] = existing
+			continue
+		}
+		stagedLaps[n] = &model.Lap{ID: uuid.New(), SessionID: sessionID, LapNumber: n, StartedAt: start}
+	}
+	staged := make([]model.TelemetrySample, len(rows))
+	copy(staged, rows)
+	for i := range staged {
+		lap, ok := stagedLaps[*staged[i].LapNumber]
+		if !ok {
+			return false, fmt.Errorf("sample names undeclared lap %d", *staged[i].LapNumber)
+		}
+		id := lap.ID
+		staged[i].LapID = &id
+	}
+
+	if f.beforeCommit != nil {
+		if err := f.beforeCommit(); err != nil {
+			return false, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
 	f.chunks[key] = true
+	for n, lap := range stagedLaps {
+		f.laps[lapKey(sessionID, n)] = lap
+	}
+	f.samples = append(f.samples, staged...)
 	return true, nil
 }
 func (f *fakeTelemetryRepo) CreateLap(_ context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error) {
@@ -799,6 +852,117 @@ func TestBackfill_ReplayedChunkDoesNotDuplicateSamples(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Len(t, repo.samples, 2, "a replayed chunk must be a no-op, not a second insert")
+}
+
+// finalChunk builds a one-request upload (chunk 0, final) for upload id.
+func finalChunk(uploadID string, base time.Time, samples ...model.IngestSampleInput) model.BackfillSessionInput {
+	index, final := 0, true
+	return model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		UploadID:    &uploadID,
+		ChunkIndex:  &index,
+		Final:       &final,
+		StartedAt:   base,
+		EndedAt:     base.Add(time.Minute),
+		Samples:     samples,
+	}
+}
+
+// The bug this guards: a request that dies after claiming its chunk but before
+// inserting must not leave the chunk marked done. The app retries after a
+// timeout, and a retry that skips the insert reports success for a session with
+// no samples — whereupon the app deletes its only copy of the drive.
+func TestBackfill_FailureAfterClaimLeavesNothingClaimed(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Queue: queue})
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+	input := finalChunk("recording-crash", base, sampleAt(1, base), sampleAt(1, base.Add(time.Second)))
+
+	repo.beforeCommit = func() error { return errors.New("connection reset") }
+	_, err := svc.Backfill(context.Background(), userID, input)
+	require.Error(t, err)
+
+	assert.Empty(t, repo.chunks, "a failed ingest must not leave its chunk claimed")
+	assert.Empty(t, repo.samples)
+	assert.Empty(t, queue.summaries, "nothing landed, so nothing may be scored")
+
+	// The retry the app makes: same request, now healthy.
+	repo.beforeCommit = nil
+	sess, err := svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+
+	assert.Len(t, repo.samples, 2, "the retry inserts the samples exactly once")
+	assert.Equal(t, []uuid.UUID{sess.ID}, queue.summaries)
+}
+
+// Same failure, but the trigger is the client giving up: the request context is
+// cancelled while the chunk is being ingested.
+func TestBackfill_CancelledContextLeavesNothingClaimed(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Queue: queue})
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+	input := finalChunk("recording-cancel", base, sampleAt(1, base))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	repo.beforeCommit = func() error { cancel(); return nil }
+	_, err := svc.Backfill(ctx, userID, input)
+	require.ErrorIs(t, err, context.Canceled)
+
+	assert.Empty(t, repo.chunks)
+	assert.Empty(t, repo.samples)
+
+	repo.beforeCommit = nil
+	_, err = svc.Backfill(context.Background(), userID, input)
+	require.NoError(t, err)
+	assert.Len(t, repo.samples, 1)
+	assert.Len(t, queue.summaries, 1)
+}
+
+// Two requests carrying one upload id can both miss the lookup and race to
+// create the session. The loser must adopt the winner's session, not 500.
+func TestBackfill_LosingTheFirstSeenRaceAdoptsTheWinner(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+
+	repo.raceCreate = true
+	sess, err := svc.Backfill(context.Background(), userID,
+		finalChunk("recording-race", base, sampleAt(1, base)))
+	require.NoError(t, err)
+
+	assert.Len(t, repo.sessions, 1, "exactly one session for the one recording")
+	assert.Contains(t, repo.sessions, sess.ID)
+	assert.Len(t, repo.samples, 1)
+}
+
+// A session that has a claimed chunk but no samples is the damage the original
+// bug produced. Finalizing it must fail loudly so the app keeps its copy.
+func TestBackfill_FinalizingASessionWithNoSamplesFails(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	queue := &fakeQueue{}
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo, Queue: queue})
+	userID := uuid.New()
+	base := time.Now().Truncate(time.Second)
+	input := finalChunk("recording-hollow", base, sampleAt(1, base))
+
+	// Hand-build the damaged state: session and claimed chunk, no samples.
+	uploadID := "recording-hollow"
+	hollow, err := repo.CreateBackfillSession(context.Background(), userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+	repo.chunks[fmt.Sprintf("%s:%d", hollow.ID, 0)] = true
+
+	_, err = svc.Backfill(context.Background(), userID, input)
+	require.Error(t, err, "a 2xx here is what makes the app delete the drive")
+	assert.Empty(t, queue.summaries)
 }
 
 func TestListSessionChanges_ResyncWhenTheServerCannotVouchForADelta(t *testing.T) {

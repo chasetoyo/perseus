@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,12 +35,14 @@ type JobRepository interface {
 
 	// Complete removes a finished job. Reports false when the job was
 	// requested again while it ran, in which case it is released to run once
-	// more instead.
+	// more instead. Returns model.ErrLeaseLost, and changes nothing, when the
+	// caller's lease ran out and another runner took the job.
 	Complete(ctx context.Context, job model.AnalysisJob) (bool, error)
 
 	// Fail records a failed run and schedules a retry after backoff, or marks
 	// the job failed for good once it has used maxAttempts. Reports whether it
-	// is now failed for good.
+	// is now failed for good. Like Complete, it returns model.ErrLeaseLost and
+	// changes nothing when the caller no longer holds the job.
 	Fail(ctx context.Context, job model.AnalysisJob, cause error, maxAttempts int, backoff time.Duration) (bool, error)
 
 	// SetSummaryStatus records where a session's summary job stands, and bumps
@@ -142,7 +146,7 @@ func (r *jobRepository) Claim(ctx context.Context, limit int, lease time.Duratio
 		) due
 		WHERE j.id = due.id
 		RETURNING j.id, j.kind, j.user_id, j.session_id, j.track_config_id,
-		          j.from_day, j.attempts, j.updated_at`,
+		          j.from_day, j.attempts, j.updated_at, j.locked_until`,
 		limit, lease.Seconds(),
 	)
 	if err != nil {
@@ -151,9 +155,16 @@ func (r *jobRepository) Claim(ctx context.Context, limit int, lease time.Duratio
 	return out, nil
 }
 
+// Complete and Fail are fenced on the lease the claim took (locked_until). A
+// runner that outlives its lease while another instance claims the job would
+// otherwise delete, or fail for good, a job it no longer owns. The lease is
+// compared rather than the attempt count because a release resets the count,
+// so two different claims can share one; every claim's lease is a distinct
+// moment.
 func (r *jobRepository) Complete(ctx context.Context, job model.AnalysisJob) (bool, error) {
 	res, err := r.db.ExecContext(ctx,
-		`DELETE FROM analysis_jobs WHERE id = $1 AND updated_at = $2`, job.ID, job.UpdatedAt)
+		`DELETE FROM analysis_jobs WHERE id = $1 AND updated_at = $2 AND locked_until = $3`,
+		job.ID, job.UpdatedAt, job.LockedUntil)
 	if err != nil {
 		return false, fmt.Errorf("complete job: %w", err)
 	}
@@ -161,11 +172,16 @@ func (r *jobRepository) Complete(ctx context.Context, job model.AnalysisJob) (bo
 		return true, nil
 	}
 	// Requested again while it ran: run it again with the merged request. The
-	// attempt count restarts, because this run succeeded.
-	if _, err := r.db.ExecContext(ctx, `
+	// attempt count restarts, because this run succeeded. Still fenced, so a
+	// stale runner cannot release a job its successor is running.
+	res, err = r.db.ExecContext(ctx, `
 		UPDATE analysis_jobs SET locked_until = NULL, attempts = 0, run_after = now()
-		WHERE id = $1`, job.ID); err != nil {
+		WHERE id = $1 AND locked_until = $2`, job.ID, job.LockedUntil)
+	if err != nil {
 		return false, fmt.Errorf("release re-requested job: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, fmt.Errorf("complete job %d: %w", job.ID, model.ErrLeaseLost)
 	}
 	return false, nil
 }
@@ -178,10 +194,13 @@ func (r *jobRepository) Fail(ctx context.Context, job model.AnalysisJob, cause e
 		    locked_until = NULL,
 		    status       = CASE WHEN attempts >= $3 THEN 'failed' ELSE 'pending' END,
 		    run_after    = now() + make_interval(secs => $4)
-		WHERE id = $1
+		WHERE id = $1 AND locked_until = $5
 		RETURNING status`,
-		job.ID, cause.Error(), maxAttempts, backoff.Seconds(),
+		job.ID, cause.Error(), maxAttempts, backoff.Seconds(), job.LockedUntil,
 	).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("fail job %d: %w", job.ID, model.ErrLeaseLost)
+	}
 	if err != nil {
 		return false, fmt.Errorf("fail job: %w", err)
 	}

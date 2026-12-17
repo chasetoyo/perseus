@@ -3,6 +3,8 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +22,10 @@ import (
 // lives in constraints and locking — partial unique indexes, SKIP LOCKED, a
 // row version checked on completion — so they are tested against a migrated
 // database. Skipped without TEST_DATABASE_URL, like the rest.
+//
+// Claim takes any user's job, so these tests and the service package's job
+// tests take each other's work if they run against one database at the same
+// moment. Run them one package at a time: make test-db.
 
 // sessionAt creates a closed session at a layout that started at the given
 // moment, with one closed clean lap of the given length.
@@ -337,4 +343,319 @@ func TestPurgeSessionDeletions_DropsRecordsPastRetention(t *testing.T) {
 	left, err := telemetry.ListSessionDeletions(ctx, userID, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), 10)
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{recent.ID}, left)
+}
+
+// claimOwnFor is claimOwn with a lease of the caller's choosing, for tests that
+// need a lease to run out.
+func claimOwnFor(t *testing.T, jobs repository.JobRepository, userID uuid.UUID, lease time.Duration) []model.AnalysisJob {
+	t.Helper()
+	claimed, err := jobs.Claim(context.Background(), 100, lease)
+	require.NoError(t, err)
+	var own []model.AnalysisJob
+	for _, j := range claimed {
+		if j.UserID == userID {
+			own = append(own, j)
+		}
+	}
+	return own
+}
+
+func jobRow(t *testing.T, db *sqlx.DB, id int64) (status string, attempts int, locked bool, found bool) {
+	t.Helper()
+	var row struct {
+		Status   string     `db:"status"`
+		Attempts int        `db:"attempts"`
+		Locked   *time.Time `db:"locked_until"`
+	}
+	err := db.Get(&row, `SELECT status, attempts, locked_until FROM analysis_jobs WHERE id = $1`, id)
+	if err != nil {
+		return "", 0, false, false
+	}
+	return row.Status, row.Attempts, row.Locked != nil, true
+}
+
+// With several instances, a runner that outlives its lease while another claims
+// the job must not be able to finish it out from under the new owner.
+func TestComplete_AStaleHolderCannotCompleteAReclaimedJob(t *testing.T) {
+	db := testDB(t)
+	jobs := repository.NewJobRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+
+	require.NoError(t, jobs.EnqueueRescore(ctx, userID, configID, nil))
+	stale := claimOwnFor(t, jobs, userID, 100*time.Millisecond)
+	require.Len(t, stale, 1)
+	time.Sleep(250 * time.Millisecond) // the lease runs out
+
+	owner := claimOwnFor(t, jobs, userID, time.Minute)
+	require.Len(t, owner, 1, "an expired lease is claimable by another instance")
+	require.Equal(t, stale[0].ID, owner[0].ID)
+
+	done, err := jobs.Complete(ctx, stale[0])
+	assert.ErrorIs(t, err, model.ErrLeaseLost)
+	assert.False(t, done)
+	_, _, locked, found := jobRow(t, db, owner[0].ID)
+	assert.True(t, found, "the new owner's job must survive the stale completion")
+	assert.True(t, locked, "and stay leased to the new owner")
+
+	done, err = jobs.Complete(ctx, owner[0])
+	require.NoError(t, err)
+	assert.True(t, done, "the real owner still completes normally")
+}
+
+func TestFail_AStaleHolderCannotFailAReclaimedJob(t *testing.T) {
+	db := testDB(t)
+	jobs := repository.NewJobRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+
+	require.NoError(t, jobs.EnqueueRescore(ctx, userID, configID, nil))
+	stale := claimOwnFor(t, jobs, userID, 100*time.Millisecond)
+	require.Len(t, stale, 1)
+	time.Sleep(250 * time.Millisecond)
+	owner := claimOwnFor(t, jobs, userID, time.Minute)
+	require.Len(t, owner, 1)
+
+	// maxAttempts 1 would mark the job failed for good if the stale holder's
+	// report were accepted.
+	gaveUp, err := jobs.Fail(ctx, stale[0], errors.New("too slow"), 1, time.Second)
+	assert.ErrorIs(t, err, model.ErrLeaseLost)
+	assert.False(t, gaveUp)
+
+	status, attempts, locked, found := jobRow(t, db, owner[0].ID)
+	require.True(t, found)
+	assert.Equal(t, "pending", status, "the new owner's job must not be failed by the old one")
+	assert.Equal(t, 2, attempts)
+	assert.True(t, locked, "still leased to the new owner")
+}
+
+// The fence compares the lease itself, so a job released and claimed again
+// (which restarts the attempt count) cannot be mistaken for the stale claim.
+func TestComplete_AStaleHolderIsFencedEvenAfterAReleaseResetsAttempts(t *testing.T) {
+	db := testDB(t)
+	jobs := repository.NewJobRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+
+	require.NoError(t, jobs.EnqueueRescore(ctx, userID, configID, nil))
+	stale := claimOwnFor(t, jobs, userID, 100*time.Millisecond)
+	require.Len(t, stale, 1)
+	time.Sleep(250 * time.Millisecond)
+
+	second := claimOwnFor(t, jobs, userID, time.Minute)
+	require.Len(t, second, 1)
+	require.NoError(t, jobs.EnqueueRescore(ctx, userID, configID, nil)) // re-requested mid-run
+	done, err := jobs.Complete(ctx, second[0])                          // releases, attempts back to 0
+	require.NoError(t, err)
+	require.False(t, done)
+	third := claimOwnFor(t, jobs, userID, time.Minute)
+	require.Len(t, third, 1)
+	require.Equal(t, stale[0].Attempts, third[0].Attempts, "attempt counts collide, as they would under an attempts-based fence")
+
+	_, err = jobs.Complete(ctx, stale[0])
+	assert.ErrorIs(t, err, model.ErrLeaseLost)
+	_, _, _, found := jobRow(t, db, third[0].ID)
+	assert.True(t, found)
+}
+
+// Many instances polling at once: every job is taken by exactly one of them and
+// completed exactly once, with no job skipped or double-run. This is the
+// property SKIP LOCKED and the lease exist to give, so it is checked with real
+// concurrent connections rather than reasoned about.
+func TestClaim_ManyInstancesNeverShareAJob(t *testing.T) {
+	db := testDB(t)
+	jobs := repository.NewJobRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+
+	const total = 30
+	want := map[int64]bool{}
+	for i := 0; i < total; i++ {
+		require.NoError(t, jobs.EnqueueRescore(ctx, userID, newTrackConfig(t, db), nil))
+	}
+
+	var (
+		mu       sync.Mutex
+		claimed  = map[int64]int{}
+		finished = map[int64]int{}
+		wg       sync.WaitGroup
+	)
+	for instance := 0; instance < 8; instance++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idle := 0; idle < 3; {
+				got, err := jobs.Claim(ctx, 3, time.Minute)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var own []model.AnalysisJob
+				for _, j := range got {
+					if j.UserID == userID {
+						own = append(own, j)
+					} else {
+						// Another test's job, taken by accident: hand it back.
+						_, _ = jobs.Fail(ctx, j, errors.New("not mine"), 99, 0)
+					}
+				}
+				if len(own) == 0 {
+					idle++
+					time.Sleep(5 * time.Millisecond)
+					continue
+				}
+				idle = 0
+				for _, j := range own {
+					mu.Lock()
+					claimed[j.ID]++
+					mu.Unlock()
+					done, err := jobs.Complete(ctx, j)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if done {
+						mu.Lock()
+						finished[j.ID]++
+						mu.Unlock()
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.Len(t, claimed, total, "every job was taken")
+	for id, n := range claimed {
+		want[id] = true
+		assert.Equal(t, 1, n, "job %d was claimed by more than one instance", id)
+		assert.Equal(t, 1, finished[id], "job %d was not completed exactly once", id)
+	}
+	assert.Empty(t, ownJobs(t, db, userID), "nothing left behind")
+}
+
+// Two requests carrying one chunk arrive together — a client retry overlapping
+// its original. Exactly one lands it, the samples exist once, and the other
+// reports a replay rather than failing.
+func TestIngestBackfillChunk_ConcurrentReplaysLandExactlyOnce(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+
+	const racers = 8
+	var (
+		landedCount atomic.Int32
+		wg          sync.WaitGroup
+		start       = make(chan struct{})
+	)
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			landed, err := repo.IngestBackfillChunk(ctx, sess.ID, 0, map[int]time.Time{1: base, 2: base}, append(
+				ingestRows(sess.ID, 1, 50, base), ingestRows(sess.ID, 2, 50, base.Add(time.Minute))...))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if landed {
+				landedCount.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), landedCount.Load(), "exactly one racer lands the chunk")
+	assert.Equal(t, 100, countSamples(t, db, sess.ID), "and its samples exist once")
+	var lapRows int
+	require.NoError(t, db.Get(&lapRows, `SELECT COUNT(*) FROM laps WHERE session_id = $1`, sess.ID))
+	assert.Equal(t, 2, lapRows)
+}
+
+// Different chunks of one session landing together share lap rows. They must
+// neither deadlock nor create a lap twice.
+func TestIngestBackfillChunk_ConcurrentChunksShareLapsWithoutDeadlock(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+
+	const chunks = 8
+	var wg sync.WaitGroup
+	for c := 0; c < chunks; c++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Every chunk touches every lap, declared in the same map.
+			laps := map[int]time.Time{1: base, 2: base, 3: base, 4: base}
+			var rows []model.TelemetrySample
+			for lap := 1; lap <= 4; lap++ {
+				rows = append(rows, ingestRows(sess.ID, lap, 5, base.Add(time.Duration(c)*time.Minute))...)
+			}
+			if _, err := repo.IngestBackfillChunk(ctx, sess.ID, c, laps, rows); err != nil {
+				t.Errorf("chunk %d: %v", c, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, chunks*4*5, countSamples(t, db, sess.ID))
+	var lapRows int
+	require.NoError(t, db.Get(&lapRows, `SELECT COUNT(*) FROM laps WHERE session_id = $1`, sess.ID))
+	assert.Equal(t, 4, lapRows, "each lap exists once however many chunks touched it")
+}
+
+// The first-seen race, with real connections: many requests for one new upload
+// id. The unique index admits one; the rest are told they conflicted.
+func TestCreateBackfillSession_ConcurrentFirstUploadsConflictCleanly(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+
+	const racers = 8
+	var (
+		created, conflicted atomic.Int32
+		wg                  sync.WaitGroup
+		start               = make(chan struct{})
+	)
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
+			switch {
+			case err == nil:
+				created.Add(1)
+			case errors.Is(err, model.ErrConflict):
+				conflicted.Add(1)
+			default:
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), created.Load())
+	assert.Equal(t, int32(racers-1), conflicted.Load(), "every loser sees a conflict, never a raw database error")
+	found, err := repo.FindSessionByUploadID(ctx, userID, uploadID)
+	require.NoError(t, err, "and the winner is findable, so a loser can adopt it")
+	assert.NotNil(t, found)
 }

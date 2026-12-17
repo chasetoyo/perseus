@@ -75,29 +75,104 @@ func TestCreateAndFindBackfillSessionByUploadID(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrNotFound)
 }
 
-func TestClaimBackfillChunkIsOnceOnly(t *testing.T) {
+func ingestRows(sessionID uuid.UUID, lapNumber, n int, base time.Time) []model.TelemetrySample {
+	rows := make([]model.TelemetrySample, n)
+	for i := range rows {
+		ln := lapNumber
+		rows[i] = model.TelemetrySample{
+			ID: uuid.New(), SessionID: sessionID, LapNumber: &ln,
+			ElapsedS: float64(i), RecordedAt: base.Add(time.Duration(i) * time.Second),
+		}
+	}
+	return rows
+}
+
+func countSamples(t *testing.T, db *sqlx.DB, sessionID uuid.UUID) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.Get(&n, `SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`, sessionID))
+	return n
+}
+
+func TestIngestBackfillChunkIsOnceOnly(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+	laps := map[int]time.Time{1: base}
+
+	landed, err := repo.IngestBackfillChunk(ctx, sess.ID, 0, laps, ingestRows(sess.ID, 1, 3, base))
+	require.NoError(t, err)
+	assert.True(t, landed, "the first attempt lands the chunk")
+	assert.Equal(t, 3, countSamples(t, db, sess.ID))
+
+	// The retry a client makes when it cannot tell whether the request landed.
+	landed, err = repo.IngestBackfillChunk(ctx, sess.ID, 0, laps, ingestRows(sess.ID, 1, 3, base))
+	require.NoError(t, err)
+	assert.False(t, landed, "a replayed chunk must not land again")
+	assert.Equal(t, 3, countSamples(t, db, sess.ID), "and must not duplicate samples")
+
+	// A different chunk of the same upload is unrelated, and reuses the lap row
+	// the first chunk created rather than tripping the unique constraint.
+	landed, err = repo.IngestBackfillChunk(ctx, sess.ID, 1, laps, ingestRows(sess.ID, 1, 2, base.Add(time.Minute)))
+	require.NoError(t, err)
+	assert.True(t, landed)
+	assert.Equal(t, 5, countSamples(t, db, sess.ID))
+
+	var lapRows int
+	require.NoError(t, db.Get(&lapRows, `SELECT COUNT(*) FROM laps WHERE session_id = $1`, sess.ID))
+	assert.Equal(t, 1, lapRows)
+}
+
+// The regression test for the lost-drive bug. A chunk whose insert fails must
+// leave no claim behind, or the retry is told the chunk is already done.
+func TestIngestBackfillChunkRollsBackTheClaimOnFailure(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+
+	// A sample naming a lap the chunk did not declare fails after the claim and
+	// the lap upsert have both executed.
+	bad := ingestRows(sess.ID, 2, 2, base)
+	_, err = repo.IngestBackfillChunk(ctx, sess.ID, 0, map[int]time.Time{1: base}, bad)
+	require.Error(t, err)
+
+	var claims, lapRows int
+	require.NoError(t, db.Get(&claims, `SELECT COUNT(*) FROM backfill_chunks WHERE session_id = $1`, sess.ID))
+	require.NoError(t, db.Get(&lapRows, `SELECT COUNT(*) FROM laps WHERE session_id = $1`, sess.ID))
+	assert.Zero(t, claims, "a failed chunk must not stay claimed")
+	assert.Zero(t, lapRows, "nor leave lap rows behind")
+	assert.Zero(t, countSamples(t, db, sess.ID))
+
+	// So the retry lands.
+	landed, err := repo.IngestBackfillChunk(ctx, sess.ID, 0, map[int]time.Time{1: base}, ingestRows(sess.ID, 1, 2, base))
+	require.NoError(t, err)
+	assert.True(t, landed)
+	assert.Equal(t, 2, countSamples(t, db, sess.ID))
+}
+
+func TestCreateBackfillSessionReportsUploadIDConflict(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())
 	ctx := context.Background()
 	userID := newUser(t, db)
 	uploadID := "recording-" + uuid.NewString()
 
-	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
+	_, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
 	require.NoError(t, err)
-
-	claimed, err := repo.ClaimBackfillChunk(ctx, sess.ID, 0)
-	require.NoError(t, err)
-	assert.True(t, claimed, "the first attempt claims the chunk")
-
-	// The retry a client makes when it cannot tell whether the request landed.
-	claimed, err = repo.ClaimBackfillChunk(ctx, sess.ID, 0)
-	require.NoError(t, err)
-	assert.False(t, claimed, "a replayed chunk must not claim again")
-
-	// A different chunk of the same upload is unrelated.
-	claimed, err = repo.ClaimBackfillChunk(ctx, sess.ID, 1)
-	require.NoError(t, err)
-	assert.True(t, claimed)
+	_, err = repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, time.Now().UTC(), &uploadID)
+	assert.ErrorIs(t, err, model.ErrConflict)
 }
 
 func TestLapBoundsAndSetLapBounds(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,9 @@ import (
 
 	"perseus/internal/model"
 )
+
+// uploadIDIndex is the unique index on (user_id, upload_id) for live sessions.
+const uploadIDIndex = "idx_sessions_user_upload_id"
 
 // TelemetryRepository describes persistence operations for telemetry data.
 type TelemetryRepository interface {
@@ -31,7 +35,17 @@ type TelemetryRepository interface {
 	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
 
 	// Backfill chunks
-	ClaimBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error)
+	//
+	// IngestBackfillChunk claims a chunk, creates the laps its samples belong
+	// to, and inserts the samples, all in one transaction. It reports whether
+	// this call landed the chunk: false means an earlier call already did and
+	// nothing was written. A chunk is therefore either fully present with its
+	// claim or entirely absent, which is what lets a client retry after a
+	// timeout without ever being told "uploaded" for a session with no samples.
+	//
+	// rows must carry LapNumber; their LapID is filled in from lapStarts,
+	// which names each lap the chunk touches and when it began.
+	IngestBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int, lapStarts map[int]time.Time, rows []model.TelemetrySample) (bool, error)
 
 	// Laps
 	CreateLap(ctx context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error)
@@ -145,6 +159,13 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 		userID, trackConfigID, vehicleID, string(sessionType), string(model.SessionStatusHistorical), startedAt, uploadID,
 	).StructScan(&s)
 	if err != nil {
+		// Two requests with one upload id can both miss FindSessionByUploadID
+		// and race to here. The unique index lets exactly one in; the loser is
+		// told it conflicted so the caller can adopt the winner's session
+		// rather than fail an upload that is in fact fine.
+		if pgErrCode(err) == "23505" && pgErrConstraint(err) == uploadIDIndex {
+			return nil, fmt.Errorf("create backfill session: %w", model.ErrConflict)
+		}
 		return nil, fmt.Errorf("create backfill session: %w", err)
 	}
 	r.touchTrackForConfig(ctx, trackConfigID)
@@ -193,14 +214,26 @@ func (r *telemetryRepository) FindSessionByUploadID(ctx context.Context, userID 
 	return &s, nil
 }
 
-// ClaimBackfillChunk records that a chunk has been accepted, reporting whether
-// this call is the one that claimed it. A false return means the chunk already
-// landed and its samples must not be inserted again.
+// IngestBackfillChunk lands one backfill chunk atomically.
 //
-// The primary key does the work, so two concurrent retries of the same chunk
-// cannot both win.
-func (r *telemetryRepository) ClaimBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int) (bool, error) {
-	res, err := r.db.ExecContext(ctx, `
+// The claim is the first statement of the transaction, and it is what makes a
+// replay a no-op: the primary key admits one winner, and a concurrent retry of
+// the same chunk blocks on that row until the winner commits (then loses) or
+// rolls back (then wins, and ingests). If anything after the claim fails the
+// claim rolls back with it, so a retry starts clean instead of finding a chunk
+// marked done that has no samples behind it.
+//
+// This is deliberately not a claim followed by an insert with a cleanup on
+// error: cleanup does not run when the request context is cancelled or the
+// process dies, and those are exactly the failures a timeout retry follows.
+func (r *telemetryRepository) IngestBackfillChunk(ctx context.Context, sessionID uuid.UUID, chunkIndex int, lapStarts map[int]time.Time, rows []model.TelemetrySample) (bool, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin backfill chunk: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO backfill_chunks (session_id, chunk_index)
 		VALUES ($1, $2)
 		ON CONFLICT (session_id, chunk_index) DO NOTHING`,
@@ -213,7 +246,65 @@ func (r *telemetryRepository) ClaimBackfillChunk(ctx context.Context, sessionID 
 	if err != nil {
 		return false, fmt.Errorf("claim backfill chunk rows: %w", err)
 	}
-	return affected > 0, nil
+	if affected == 0 {
+		return false, nil
+	}
+
+	lapIDs, err := upsertLaps(ctx, tx, sessionID, lapStarts)
+	if err != nil {
+		return false, err
+	}
+	for i := range rows {
+		if rows[i].LapNumber == nil {
+			return false, fmt.Errorf("sample %d has no lap number: %w", i, model.ErrBadRequest)
+		}
+		id, ok := lapIDs[*rows[i].LapNumber]
+		if !ok {
+			return false, fmt.Errorf("sample %d names lap %d, which the chunk did not declare: %w", i, *rows[i].LapNumber, model.ErrBadRequest)
+		}
+		rows[i].LapID = &id
+	}
+	if err := insertSamples(ctx, tx, rows); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit backfill chunk: %w", err)
+	}
+	return true, nil
+}
+
+// upsertLaps makes sure a lap row exists for every lap number and returns their
+// ids. A lap that already exists keeps its started_at: it was created by an
+// earlier chunk, and closeBackfilledLaps rewrites the bounds from the stored
+// samples once the upload finishes.
+//
+// Laps are created in ascending order so two chunks of one session running
+// concurrently take their row locks in the same order and cannot deadlock.
+func upsertLaps(ctx context.Context, tx *sqlx.Tx, sessionID uuid.UUID, lapStarts map[int]time.Time) (map[int]uuid.UUID, error) {
+	numbers := make([]int, 0, len(lapStarts))
+	for n := range lapStarts {
+		numbers = append(numbers, n)
+	}
+	sort.Ints(numbers)
+
+	ids := make(map[int]uuid.UUID, len(numbers))
+	for _, n := range numbers {
+		var id uuid.UUID
+		// The no-op DO UPDATE is what makes RETURNING yield the existing row;
+		// DO NOTHING returns nothing on conflict.
+		err := tx.QueryRowxContext(ctx, `
+			INSERT INTO laps (id, session_id, lap_number, started_at, created_at)
+			VALUES (uuid_generate_v4(), $1, $2, $3, NOW())
+			ON CONFLICT (session_id, lap_number) DO UPDATE SET lap_number = EXCLUDED.lap_number
+			RETURNING id`,
+			sessionID, n, lapStarts[n],
+		).Scan(&id)
+		if err != nil {
+			return nil, fmt.Errorf("upsert lap %d: %w", n, err)
+		}
+		ids[n] = id
+	}
+	return ids, nil
 }
 
 func (r *telemetryRepository) GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error) {
@@ -696,6 +787,15 @@ func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []m
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	if err := insertSamples(ctx, tx, samples); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertSamples writes samples in batches on the caller's transaction, so the
+// caller decides what else commits or rolls back with them.
+func insertSamples(ctx context.Context, tx *sqlx.Tx, samples []model.TelemetrySample) error {
 	for from := 0; from < len(samples); from += sampleInsertBatch {
 		to := min(from+sampleInsertBatch, len(samples))
 		query, args := buildSampleInsert(samples[from:to])
@@ -703,7 +803,7 @@ func (r *telemetryRepository) BulkInsertSamples(ctx context.Context, samples []m
 			return fmt.Errorf("insert samples %d-%d: %w", from, to, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // buildSampleInsert renders one multi-row INSERT for the samples.
