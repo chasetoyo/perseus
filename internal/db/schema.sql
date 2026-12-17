@@ -59,6 +59,49 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: analysis_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analysis_jobs (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    user_id uuid NOT NULL,
+    session_id uuid,
+    track_config_id uuid,
+    from_day date,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    run_after timestamp with time zone DEFAULT now() NOT NULL,
+    locked_until timestamp with time zone,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analysis_jobs_check CHECK ((((kind = 'summarize_session'::text) AND (session_id IS NOT NULL)) OR ((kind = 'rescore_config'::text) AND (track_config_id IS NOT NULL)))),
+    CONSTRAINT analysis_jobs_kind_check CHECK ((kind = ANY (ARRAY['summarize_session'::text, 'rescore_config'::text]))),
+    CONSTRAINT analysis_jobs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: analysis_jobs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.analysis_jobs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: analysis_jobs_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.analysis_jobs_id_seq OWNED BY public.analysis_jobs.id;
+
+
+--
 -- Name: backfill_chunks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -85,6 +128,26 @@ CREATE TABLE public.cars (
     horsepower integer,
     created_at timestamp with time zone DEFAULT now(),
     updated_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- Name: daily_lap_rollups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.daily_lap_rollups (
+    user_id uuid NOT NULL,
+    track_config_id uuid NOT NULL,
+    vehicle_id uuid,
+    day date NOT NULL,
+    best_lap_ms integer NOT NULL,
+    best_lap_id uuid NOT NULL,
+    best_session_id uuid NOT NULL,
+    best_achieved_at timestamp with time zone NOT NULL,
+    session_count integer NOT NULL,
+    clean_lap_count integer NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT daily_lap_rollups_best_lap_ms_check CHECK ((best_lap_ms > 0))
 );
 
 
@@ -226,6 +289,17 @@ CREATE TABLE public.schema_migrations (
 
 
 --
+-- Name: session_deletions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_deletions (
+    session_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: session_summaries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -309,14 +383,14 @@ COMMENT ON COLUMN public.session_summaries.consistency_rmad IS 'Relative median 
 -- Name: COLUMN session_summaries.control_grip_score; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.session_summaries.control_grip_score IS 'Friction-circle utilisation, 0-10 before the ControlGripWeight blend. 10*control_roundness.';
+COMMENT ON COLUMN public.session_summaries.control_grip_score IS 'Grip-use half of score_control, 0-10. Null whenever score_control is.';
 
 
 --
 -- Name: COLUMN session_summaries.control_smooth_score; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.session_summaries.control_smooth_score IS 'Jerk smoothness, 0-10 before the ControlSmoothWeight blend.';
+COMMENT ON COLUMN public.session_summaries.control_smooth_score IS 'Smoothness half of score_control, 0-10. Null whenever score_control is.';
 
 
 --
@@ -502,6 +576,21 @@ CREATE TABLE public.vehicles (
 
 
 --
+-- Name: analysis_jobs id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analysis_jobs ALTER COLUMN id SET DEFAULT nextval('public.analysis_jobs_id_seq'::regclass);
+
+
+--
+-- Name: analysis_jobs analysis_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analysis_jobs
+    ADD CONSTRAINT analysis_jobs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: backfill_chunks backfill_chunks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -523,6 +612,14 @@ ALTER TABLE ONLY public.cars
 
 ALTER TABLE ONLY public.cars
     ADD CONSTRAINT cars_vin_key UNIQUE (vin);
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_user_id_track_config_id_vehicle_id_day_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_user_id_track_config_id_vehicle_id_day_key UNIQUE NULLS NOT DISTINCT (user_id, track_config_id, vehicle_id, day);
 
 
 --
@@ -630,6 +727,14 @@ ALTER TABLE ONLY public.schema_migrations
 
 
 --
+-- Name: session_deletions session_deletions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_deletions
+    ADD CONSTRAINT session_deletions_pkey PRIMARY KEY (session_id);
+
+
+--
 -- Name: session_summaries session_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -707,6 +812,27 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.vehicles
     ADD CONSTRAINT vehicles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analysis_jobs_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analysis_jobs_due ON public.analysis_jobs USING btree (run_after) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: analysis_jobs_one_rescore; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX analysis_jobs_one_rescore ON public.analysis_jobs USING btree (user_id, track_config_id) WHERE ((kind = 'rescore_config'::text) AND (status = 'pending'::text));
+
+
+--
+-- Name: analysis_jobs_one_summary; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX analysis_jobs_one_summary ON public.analysis_jobs USING btree (session_id) WHERE ((kind = 'summarize_session'::text) AND (status = 'pending'::text));
 
 
 --
@@ -819,6 +945,13 @@ CREATE INDEX idx_sessions_user_session_type ON public.sessions USING btree (user
 --
 
 CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, status);
+
+
+--
+-- Name: idx_sessions_user_updated; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_updated ON public.sessions USING btree (user_id, updated_at, id);
 
 
 --
@@ -955,6 +1088,44 @@ CREATE UNIQUE INDEX idx_vehicles_user_name ON public.vehicles USING btree (user_
 
 
 --
+-- Name: session_deletions_deleted_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_deletions_deleted_at ON public.session_deletions USING btree (deleted_at);
+
+
+--
+-- Name: session_deletions_user_deleted; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_deletions_user_deleted ON public.session_deletions USING btree (user_id, deleted_at);
+
+
+--
+-- Name: analysis_jobs analysis_jobs_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analysis_jobs
+    ADD CONSTRAINT analysis_jobs_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analysis_jobs analysis_jobs_track_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analysis_jobs
+    ADD CONSTRAINT analysis_jobs_track_config_id_fkey FOREIGN KEY (track_config_id) REFERENCES public.track_configs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analysis_jobs analysis_jobs_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analysis_jobs
+    ADD CONSTRAINT analysis_jobs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: backfill_chunks backfill_chunks_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -968,6 +1139,46 @@ ALTER TABLE ONLY public.backfill_chunks
 
 ALTER TABLE ONLY public.cars
     ADD CONSTRAINT cars_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_best_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_best_lap_id_fkey FOREIGN KEY (best_lap_id) REFERENCES public.laps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_best_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_best_session_id_fkey FOREIGN KEY (best_session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_track_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_track_config_id_fkey FOREIGN KEY (track_config_id) REFERENCES public.track_configs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: daily_lap_rollups daily_lap_rollups_vehicle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.daily_lap_rollups
+    ADD CONSTRAINT daily_lap_rollups_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE CASCADE;
 
 
 --
