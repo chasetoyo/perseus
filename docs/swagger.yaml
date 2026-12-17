@@ -1222,6 +1222,17 @@ definitions:
         type: string
       deleted:
         type: boolean
+      direction:
+        description: |-
+          Direction is which way the layout is driven: "cw" or "ccw". Derived by the
+          database from the order of Corners (a generated column), so it is correct
+          for any layout and cannot be set or drift. Absent when there are fewer
+          than three corners: unknown is not the same as either direction. Not read
+          from sample_driving_line, whose point order does not follow the lap.
+        enum:
+        - cw
+        - ccw
+        type: string
       finish_line:
         type: object
       geometry_source:

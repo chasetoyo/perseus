@@ -4280,6 +4280,14 @@ const docTemplate = `{
                 "deleted": {
                     "type": "boolean"
                 },
+                "direction": {
+                    "description": "Direction is which way the layout is driven: \"cw\" or \"ccw\". Derived by the\ndatabase from the order of Corners (a generated column), so it is correct\nfor any layout and cannot be set or drift. Absent when there are fewer\nthan three corners: unknown is not the same as either direction. Not read\nfrom sample_driving_line, whose point order does not follow the lap.",
+                    "type": "string",
+                    "enum": [
+                        "cw",
+                        "ccw"
+                    ]
+                },
                 "finish_line": {
                     "type": "object"
                 },
