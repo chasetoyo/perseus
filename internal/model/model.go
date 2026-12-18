@@ -279,6 +279,13 @@ type TrackConfig struct {
 	Corners               *json.RawMessage `db:"corners" json:"corners,omitempty" swaggertype:"object"`
 	SampleDrivingLine     *json.RawMessage `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
 
+	// Direction is which way the layout is driven: "cw" or "ccw". Derived by the
+	// database from the order of Corners (a generated column), so it is correct
+	// for any layout and cannot be set or drift. Absent when there are fewer
+	// than three corners: unknown is not the same as either direction. Not read
+	// from sample_driving_line, whose point order does not follow the lap.
+	Direction *string `db:"direction" json:"direction,omitempty" enums:"cw,ccw"`
+
 	// GeometrySource is where the geometry came from: seed, osm, derived or
 	// user. Server-assigned — a client cannot claim its submission is curated
 	// data, which is the whole point of recording it.
@@ -297,6 +304,12 @@ type TrackConfig struct {
 	// false bool under omitempty, and "absent" must not read as "unknown".
 	HasSessions bool `db:"has_sessions" json:"has_sessions"`
 }
+
+// Values for TrackConfig.Direction.
+const (
+	DirectionClockwise        = "cw"
+	DirectionCounterClockwise = "ccw"
+)
 
 // Geometry provenance values for TrackConfig.GeometrySource.
 const (

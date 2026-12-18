@@ -75,7 +75,7 @@ const trackColumns = `
 // configColumns is the standard SELECT column list for the track_configs table.
 const configColumns = `
 	id, track_id, name, is_default, official, deleted, bridge_to_gate, hill_climb, hill_climb_without_start,
-	length_m, start_line, split_lines, finish_line, corners, sample_driving_line,
+	length_m, start_line, split_lines, finish_line, corners, sample_driving_line, direction,
 	geometry_source, geometry_verified_at, geometry_verified_by, created_by, created_at, updated_at`
 
 // configHasSessionsColumn computes TrackConfig.HasSessions in any statement

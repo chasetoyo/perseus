@@ -54,6 +54,39 @@ CREATE TYPE public.track_type AS ENUM (
 );
 
 
+--
+-- Name: track_corners_direction(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.track_corners_direction(corners jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    WITH pts AS (
+        SELECT (e.v->>0)::float8 AS lat, (e.v->>1)::float8 AS lng, e.ord
+        FROM jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(corners) = 'array' THEN corners ELSE '[]'::jsonb END
+             ) WITH ORDINALITY AS e(v, ord)
+        WHERE jsonb_typeof(e.v) = 'array'
+          AND jsonb_array_length(e.v) = 2
+          AND jsonb_typeof(e.v->0) = 'number'
+          AND jsonb_typeof(e.v->1) = 'number'
+    ), flat AS (
+        SELECT lng * cos(radians(avg(lat) OVER ())) AS x, lat AS y, ord FROM pts
+    ), edges AS (
+        SELECT x * coalesce(lead(y) OVER w, first_value(y) OVER w)
+             - coalesce(lead(x) OVER w, first_value(x) OVER w) * y AS cross_term
+        FROM flat
+        WINDOW w AS (ORDER BY ord)
+    )
+    SELECT CASE
+        WHEN (SELECT count(*) FROM pts) < 3 THEN NULL
+        WHEN sum(cross_term) > 0 THEN 'ccw'
+        WHEN sum(cross_term) < 0 THEN 'cw'
+    END
+    FROM edges
+$$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -505,8 +538,17 @@ CREATE TABLE public.track_configs (
     geometry_source text DEFAULT 'user'::text NOT NULL,
     geometry_verified_at timestamp with time zone,
     geometry_verified_by uuid,
+    direction text GENERATED ALWAYS AS (public.track_corners_direction(corners)) STORED,
+    CONSTRAINT track_configs_direction_check CHECK ((direction = ANY (ARRAY['cw'::text, 'ccw'::text]))),
     CONSTRAINT track_configs_geometry_source_check CHECK ((geometry_source = ANY (ARRAY['seed'::text, 'osm'::text, 'derived'::text, 'user'::text])))
 );
+
+
+--
+-- Name: COLUMN track_configs.direction; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.track_configs.direction IS 'cw or ccw, derived from the order of corners. Null when there are fewer than three corners.';
 
 
 --
@@ -1398,4 +1440,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261214000001'),
     ('20261215000001'),
     ('20261215000002'),
-    ('20261215000003');
+    ('20261215000003'),
+    ('20261217000001');
