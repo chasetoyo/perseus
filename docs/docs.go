@@ -25,6 +25,11 @@ const docTemplate = `{
     "paths": {
         "/api/v1/auth/login": {
             "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Logs in a user with email/password or custom token",
                 "consumes": [
                     "application/json"
@@ -72,16 +77,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/devices": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns every device the authenticated user has paired",
                 "produces": [
                     "application/json"
@@ -112,14 +117,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the authenticated user's account. One device of each type per account.",
                 "consumes": [
                     "application/json"
@@ -173,16 +178,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/devices/{deviceID}": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -230,14 +235,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "put": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "put": {
+                ],
                 "description": "Partial update. Not called by the app itself — present for API completeness.",
                 "consumes": [
                     "application/json"
@@ -304,14 +309,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "delete": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "delete": {
+                ],
                 "tags": [
                     "Devices"
                 ],
@@ -353,16 +358,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/me/bests": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "The driver's quickest clean lap at every track configuration and\nvehicle they have recorded one for, newest first, with track,\nconfiguration and vehicle names joined in.\n\nClean laps only: a best set on a lap shortened by traffic or a\ntiming glitch becomes a benchmark the driver can never legitimately\nbeat, and one every future session at that configuration is scored\nagainst through the Pace reference.",
                 "produces": [
                     "application/json"
@@ -390,16 +395,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/me/progress": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "One point per session at a configuration: that session's quickest\nclean lap, oldest first. This is the \"1.2s faster at Laguna than in\nMay\" view.\n\nSessions with no clean lap are absent rather than zero — a session\nspent entirely in traffic is not evidence about pace, and plotting it\nwould show a regression the driver did not have.\n\nOmit vehicle_id to include every vehicle. Pass it to restrict the\nhistory to one car, which is the only comparison that is strictly\nlike-for-like; pass it empty to select sessions recorded without a\nvehicle at all.\n\nimprovement_ms compares the first session to the last — positive\nmeans faster now — and is null for a single session, where there is\nno progression to report.",
                 "produces": [
                     "application/json"
@@ -448,16 +453,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/profile": {
             "put": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Partial update of the authenticated user's profile (photo excluded)",
                 "consumes": [
                     "application/json"
@@ -517,14 +522,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "Creates the profile for the authenticated user",
                 "consumes": [
                     "application/json"
@@ -578,16 +583,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/profile/photo": {
             "put": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Sets the profile photo URL for the authenticated user",
                 "consumes": [
                     "application/json"
@@ -641,16 +646,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/profiles/{user_id}": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns the profile for the given internal user UUID",
                 "produces": [
                     "application/json"
@@ -699,16 +704,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns the authenticated user's sessions, paginated",
                 "produces": [
                     "application/json"
@@ -759,16 +764,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/backfill": {
             "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Upload a completed session recorded while the device was offline.\n\nSend upload_id to make the request retryable: it identifies one\nrecording, so a repeat after a timeout returns the session already\ncreated rather than creating a second one. A large session may be\nsplit across requests sharing that upload_id, numbered with\nchunk_index and with final=true on the last; laps are closed and the\nsummary dispatched only once that arrives. Omitting all three keeps\nthe original single-request behaviour.\n\nThe summary is computed in the background, so the returned session\nusually has none yet — poll the session until it appears.",
                 "consumes": [
                     "application/json"
@@ -822,16 +827,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/changes": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "The authenticated user's sessions created or changed since since — a session's scores being recalculated counts as a change — and the ids of those deleted, which arrive on the first page only. since is the server_time of the previous sync; the server keeps no record of past syncs. A walk is paged: while next_cursor is set, ask again with the same since and that cursor. server_time is the same on every page; keep it and send it as since next time. When the server cannot vouch for a delta — since is missing, older than 30 days, in the future, or more than 10000 sessions were deleted — resync_required is true and nothing else is returned: rebuild from GET /sessions and keep server_time for next time.",
                 "produces": [
                     "application/json"
@@ -879,16 +884,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/import": {
             "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Upload a telemetry log in RaceRender format — what TrackAddict, RaceBox,\nHarry's LapTimer and many other loggers export — and it appears as a\nsession in the driver's history.\n\nSend multipart/form-data with the file in a part named \"file\", or the\nraw CSV as the request body with Content-Type text/csv. Options may be\nquery parameters or, in multipart, text parts placed before the file.\n\nColumns are found by name, so files from different apps and in different\nunits (mph, km/h, m/s, knots) are accepted. Only time, latitude and\nlongitude are required. Rows without a valid position are skipped and\ncounted rather than failing the import.\n\nWhich track the session belongs to is worked out from the file: the\nlogger's finish point, its split points and the lap length are compared\nwith every layout the driver can see. If one fits, the session is filed\nunder it. If the track is known but this layout is not, a private layout\nis added to that track. If nothing nearby is known, a private track and\nlayout are created from the laps. The track object in the response says\nwhich happened. Pass track_config_id to skip all of this.\n\nImporting the same file again returns the first session with\nalready_imported=true; nothing is duplicated. With dry_run=true\nnothing is written, and the response says what an import would do.\n\nThe session summary is computed in the background, so poll the session\nuntil it appears.",
                 "consumes": [
                     "multipart/form-data",
@@ -983,16 +988,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -1034,14 +1039,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "delete": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "delete": {
+                ],
                 "tags": [
                     "Telemetry"
                 ],
@@ -1077,16 +1082,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/analysis/gg": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "The friction circle the driver actually used: a per-direction\nenvelope plus a downsampled scatter to draw beneath it.\n\nThis is the visual explanation of the Control score — the envelope\nreturned here is computed by the same function the score reads, so\nthe picture and the number cannot disagree. An X-shaped plot with\nempty diagonals is the classic finding: the driver brakes hard and\ncorners hard but never both at once.\n\naligned reports whether the accelerometer frame was rotated into the\nvehicle's. When false the axes are the device's own and the plot is\na rotated blob; say so rather than let a driver read a mounting\nangle as a driving flaw.",
                 "produces": [
                     "application/json"
@@ -1141,16 +1146,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/analysis/trace": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default) or lat_g; lat_g needs the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.",
                 "produces": [
                     "application/json"
@@ -1223,16 +1228,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/corners": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Per corner, per lap: minimum apex speed, entry and exit speed,\nwhere the driver actually apexed, the brake point as a distance\nbefore the apex, and time on the power out of it.\n\nsummaries ranks the corners by how much apex speed the driver is\nleaving — their best there against their median, over clean laps\nonly. Minimum corner speed is the most predictive single input to\nlap time and the most directly coachable: \"your apex speed in T3 is\n4 mph below your best lap of the day\" is an instruction, where a\nsector time is only a diagnosis.\n\nBrake points and exit acceleration read the longitudinal axis and\nare only meaningful once the accelerometer frame has been aligned;\napex speeds need no accelerometer at all.\n\nA config with no corners yields an empty matrix and a corner_count\nof 0 rather than an error.",
                 "produces": [
                     "application/json"
@@ -1281,16 +1286,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/delta": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Cumulative time gained or lost against a reference lap, sampled on\na shared distance grid. Negative delta_ms means faster than the\nreference.\n\nDistance, not time, is the x-axis: two laps compared by elapsed\ntime stop describing the same corner the moment they diverge, so\nevery array in the response is indexed by distance_m and index i is\nthe same place on the track in both laps.\n\nlap defaults to the session's last clean lap — the driving that just\nhappened — and reference to session_best. Set reference to\npersonal_best to compare against the driver's record at this\nconfiguration, which may live in an earlier session, or to a lap\nnumber to name one outright.\n\nRequires the track configuration to carry a racing line: without one\nthe samples have no distance and the laps cannot be aligned.",
                 "produces": [
                     "application/json"
@@ -1363,16 +1368,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/laps": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -1417,16 +1422,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/opportunities": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Where the driver is losing the most time, largest gap first.\n\nFor each segment the response gives the driver's best clean-lap\ntime there, their median, and the difference — time they have\nalready proved they can find, since both numbers are their own.\n\ntheoretical_best_ms is the sum of the best time in every segment:\nthe lap they had in them today. Compare it to best_lap_ms.\n\nReturns an empty ranking when the session has too few clean laps\nto distinguish a mistake from an ordinary lap, or when the config\ncarries no geometry to segment on.",
                 "produces": [
                     "application/json"
@@ -1475,16 +1480,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/samples": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Paginated sample list for a session; filter by lap with ?lap=N",
                 "produces": [
                     "application/json"
@@ -1545,16 +1550,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/segments": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns the lap x segment matrix: one row per segment per lap,\nwith the time through it and what the car did inside it.\n\nThe lap is divided at the config's split lines, or — for configs\nwithout them — at the midpoints between detected corners, so each\nsegment holds one corner. segment_source says which was used.\n\nA config with neither yields an empty matrix and a segment_count\nof 0 rather than an error: most track configs carry no geometry,\nand lap-level analysis still works for them.",
                 "produces": [
                     "application/json"
@@ -1603,16 +1608,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/sessions/{sessionID}/summary": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns computed stats and scores for a closed session. Returns 202 if computation is in progress.",
                 "produces": [
                     "application/json"
@@ -1664,16 +1669,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/tracks": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync.",
                 "produces": [
                     "application/json"
@@ -1742,14 +1747,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "Creates a track resource",
                 "consumes": [
                     "application/json"
@@ -1791,16 +1796,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/tracks/{trackID}": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns a track and all associated configurations",
                 "produces": [
                     "application/json"
@@ -1843,14 +1848,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "put": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "put": {
+                ],
                 "description": "Partially updates a track resource. Only a driver-created track with no sessions on any of its layouts can be edited; otherwise 409 {\"error\":\"locked\"}.",
                 "consumes": [
                     "application/json"
@@ -1917,14 +1922,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "delete": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "delete": {
+                ],
                 "description": "Deletes a track and associated configurations",
                 "tags": [
                     "Tracks"
@@ -1970,16 +1975,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/tracks/{trackID}/configs": {
             "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Creates a configuration for a given track",
                 "consumes": [
                     "application/json"
@@ -2040,16 +2045,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/tracks/{trackID}/configs/{configID}": {
             "put": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Partially updates a configuration for a track. Only a driver-created layout with no sessions can be edited; otherwise 409 {\"error\":\"locked\"}. An update carrying only sample_driving_line and/or deleted is exempt.",
                 "consumes": [
                     "application/json"
@@ -2123,14 +2128,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "delete": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "delete": {
+                ],
                 "description": "Removes a configuration from a track",
                 "tags": [
                     "TrackConfigs"
@@ -2183,16 +2188,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/users": {
             "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Admin-only. Called by the Google Cloud Function on Firebase user creation.",
                 "consumes": [
                     "application/json"
@@ -2252,16 +2257,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/users/me": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns the user record associated with the authenticated Firebase token.",
                 "produces": [
                     "application/json"
@@ -2295,16 +2300,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/users/{id}": {
             "delete": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Soft-deletes a user and cascades to their sessions and tracks. Caller must be the user themselves or an admin.",
                 "tags": [
                     "Users"
@@ -2353,16 +2358,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/vehicles": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "description": "Returns every vehicle in the authenticated driver's garage, default first.",
                 "produces": [
                     "application/json"
@@ -2393,14 +2398,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "post": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "post": {
+                ],
                 "description": "Adds a car to the authenticated driver's garage. Only name is required.\n\nNames are unique per driver, not globally: two drivers may both have a\n\"Miata\", one driver may not have two.\n\nis_default: omit it and the first vehicle in an empty garage becomes the\ndefault while later ones do not. Send true to promote this vehicle,\ndemoting whichever held it. Exactly one vehicle is the default while the\ndriver has any.",
                 "consumes": [
                     "application/json"
@@ -2454,16 +2459,16 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/api/v1/vehicles/{vehicleID}": {
             "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -2511,14 +2516,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "put": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "put": {
+                ],
                 "description": "Partial update; only the fields present are changed.\n\nis_default accepts true, which promotes this vehicle and demotes whichever\nheld it. false is rejected: a garage with vehicles always has exactly one\ndefault, so a vehicle is demoted by promoting another, not on its own.",
                 "consumes": [
                     "application/json"
@@ -2585,14 +2590,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
+                }
+            },
+            "delete": {
                 "security": [
                     {
                         "OAuth2Password": []
                     }
-                ]
-            },
-            "delete": {
+                ],
                 "description": "Removes a car from the driver's garage. Sessions already recorded keep the\nassociation, so past lap history still shows the car it was run in, and the\nname becomes available again immediately. If this vehicle was the default,\nthe driver's oldest remaining vehicle takes it.",
                 "tags": [
                     "Vehicles"
@@ -2635,12 +2640,7 @@ const docTemplate = `{
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
                     }
-                },
-                "security": [
-                    {
-                        "OAuth2Password": []
-                    }
-                ]
+                }
             }
         },
         "/health": {
