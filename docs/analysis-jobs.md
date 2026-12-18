@@ -103,6 +103,23 @@ nothing rings, so run by hand:
 curl -X POST -H "Authorization: Bearer $JOBS_LOCAL_TOKEN" http://localhost:8080/internal/jobs/run
 ```
 
+### A local sweeper (`jobs-worker`)
+
+`docker-compose.yml` has a `jobs-worker` service that stands in for Cloud
+Scheduler: it calls `POST /internal/jobs/run` every `JOBS_POLL_SECONDS` (default
+15), so pending sessions, retries and missed doorbells get picked up without you
+running curl. It is a tiny curl loop, so there is nothing extra to build.
+
+1. Put `JOBS_LOCAL_TOKEN=<any random string>` in `.env`. The API and the worker
+   read the same value.
+2. Restart the API (`make run`), then `make jobs-worker`. It logs only runs that
+   did work and any failure; `make jobs-worker-stop` stops it.
+
+It targets an API on your machine (`host.docker.internal:8080`). For the `app`
+container in the same compose file, set
+`JOBS_WORKER_URL=http://app:8080/internal/jobs/run`. Like the endpoint itself it
+is refused when `APP_ENV=production`.
+
 The Cloud Tasks dispatcher always talks to Google's API, so a community
 emulator is not wired up; the HTTP dispatcher covers local use.
 
