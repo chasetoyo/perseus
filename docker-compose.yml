@@ -45,6 +45,11 @@ services:
       - DB_NAME=${DB_NAME:-perseus}
       - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
       - REDIS_URL=redis://redis:6379
+      # Analysis jobs run when something calls POST /internal/jobs/run. Enqueuing
+      # rings it immediately; jobs-worker below sweeps for the rest.
+      - JOBS_LOCAL_TOKEN=${JOBS_LOCAL_TOKEN:-}
+      - JOBS_DISPATCHER=${JOBS_DISPATCHER:-}
+      - JOBS_URL=${JOBS_URL:-}
     ports:
       - "8080:8080"
     depends_on:
@@ -65,6 +70,45 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - perseus-network
+
+  # Stands in for Cloud Scheduler locally. The API has no background loop (on
+  # Cloud Run it would get no CPU between requests), so analysis jobs only run
+  # when POST /internal/jobs/run is called. This calls it every
+  # JOBS_POLL_SECONDS, which picks up pending sessions, retries and anything an
+  # enqueue's doorbell missed. Needs JOBS_LOCAL_TOKEN, the same value the API has.
+  #
+  # Default target is an API running on your machine (`make run`). For the app
+  # container in this file, set JOBS_WORKER_URL=http://app:8080/internal/jobs/run.
+  jobs-worker:
+    image: curlimages/curl:8.11.1
+    container_name: perseus-jobs-worker
+    environment:
+      JOBS_LOCAL_TOKEN: ${JOBS_LOCAL_TOKEN:-}
+      JOBS_WORKER_URL: ${JOBS_WORKER_URL:-http://host.docker.internal:8080/internal/jobs/run}
+      JOBS_POLL_SECONDS: ${JOBS_POLL_SECONDS:-15}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$JOBS_LOCAL_TOKEN" ]; then
+          echo "JOBS_LOCAL_TOKEN is not set; add the same value to .env for the API and this worker" >&2
+          exit 1
+        fi
+        echo "polling $$JOBS_WORKER_URL every $${JOBS_POLL_SECONDS}s"
+        while true; do
+          out=$$(curl -sS -m 330 -X POST -H "Authorization: Bearer $$JOBS_LOCAL_TOKEN" -w ' [http %{http_code}]' "$$JOBS_WORKER_URL" 2>&1)
+          # Stay quiet while idle; show a run that did work and anything that failed.
+          case "$$out" in
+            *'"processed":0'*'[http 200]'*) ;;
+            *) echo "$$(date -u +%H:%M:%S) $$out" ;;
+          esac
+          sleep "$$JOBS_POLL_SECONDS"
+        done
+    restart: unless-stopped
     networks:
       - perseus-network
 

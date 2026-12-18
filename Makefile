@@ -38,7 +38,7 @@ MIGRATE_CMD = docker compose run --rm dbmate
 # The version comes from the VERSION file, embedded by version.go (no ldflags needed).
 BUILD_FLAGS = -v
 
-.PHONY: check-version set-version all build clean test test-db run swagger migrate-up migrate-down docker-build docker-up docker-down docker-logs deps help
+.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop docker-build docker-up docker-down docker-logs deps help
 
 # Version: VERSION is the single source of truth.
 check-version:
@@ -66,10 +66,29 @@ build: clean swagger
 	$(MKDIR)
 	$(GOBUILD) $(BUILD_FLAGS) -o $(BINARY_DIR)/$(BINARY_NAME)$(EXT) ./cmd/api
 
-# Run the application (build first)
-run: build
+# Local analysis-job settings. The API and the jobs-worker container must share
+# the token; this default makes `make run` work with no .env entry (a value in
+# .env wins). It is refused when APP_ENV=production, so it cannot reach prod.
+JOBS_LOCAL_TOKEN ?= perseus-local-dev
+JOBS_DISPATCHER  ?= http
+JOBS_URL         ?= http://localhost:$(or $(PORT),8080)/internal/jobs/run
+export JOBS_LOCAL_TOKEN JOBS_DISPATCHER JOBS_URL
+
+# Everything the API needs that isn't the API: Postgres and Redis (waits until
+# healthy), pending migrations (schema.sql is left alone), and the jobs-worker
+# that scores pending sessions. All idempotent.
+deps-up:
+	@echo "Starting Postgres, Redis and the jobs worker..."
+	docker compose up -d --wait db redis
+	$(MIGRATE_CMD) --no-dump-schema up
+	docker compose up -d jobs-worker
+
+# Run the whole local stack: dependencies, then the API in the foreground.
+# Ctrl-C stops the API and the jobs worker; Postgres and Redis keep running
+# (`make docker-down` stops them).
+run: build deps-up
 	@echo "Starting $(BINARY_NAME)..."
-	$(BINARY_DIR)/$(BINARY_NAME)$(EXT)
+	@trap 'docker compose stop jobs-worker >/dev/null 2>&1' EXIT; $(BINARY_DIR)/$(BINARY_NAME)$(EXT)
 
 # Run tests
 test:
@@ -111,6 +130,15 @@ docker-down:
 docker-logs:
 	docker compose logs -f
 
+# Local stand-in for Cloud Scheduler: polls POST /internal/jobs/run so pending
+# sessions get scored. Needs JOBS_LOCAL_TOKEN in .env (same value for the API).
+jobs-worker:
+	docker compose up -d jobs-worker
+	docker compose logs -f jobs-worker
+
+jobs-worker-stop:
+	docker compose stop jobs-worker
+
 firebase-emulators:
 	cd firebase && firebase emulators:start --import=./seed-data --export-on-exit
 
@@ -122,7 +150,8 @@ deps:
 help:
 	@echo "Available commands:"
 	@echo "  build         : Build the application"
-	@echo "  run           : Build and run the application"
+	@echo "  run           : Start Postgres, Redis, migrations, the jobs worker and the API"
+	@echo "  deps-up       : Start everything except the API"
 	@echo "  test          : Run tests with coverage"
 	@echo "  clean         : Clean build artifacts"
 	@echo "  swagger       : Regenerate Swagger docs"
