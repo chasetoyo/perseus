@@ -373,7 +373,7 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 	s := &model.SessionSummary{
 		ID:           uuid.New(),
 		SessionID:    in.sessionID,
-		ScoreVersion: model.ScoreVersionV2,
+		ScoreVersion: model.ScoreVersionV3,
 		ScoreReasons: make(model.ScoreReasons),
 	}
 
@@ -430,15 +430,13 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 		lapReason = model.ReasonNoLaps
 	}
 
-	durations := make([]int, 0, len(clean))
 	lapTimes := make([]scoring.LapTime, 0, len(clean))
 	for _, l := range clean {
-		durations = append(durations, *l.DurationMS)
 		lapTimes = append(lapTimes, scoring.LapTime{LapNumber: l.LapNumber, DurationMS: *l.DurationMS})
 	}
 
-	consistency, consistencyReason := scoring.Consistency(durations, p)
-	controlResult := scoring.ScoreControl(in.samples, p)
+	consistency, consistencyReason := scoring.Consistency(lapTimes, p)
+	controlResult := scoring.ScoreControl(samplesForLaps(in.samples, clean), p)
 	control, controlReason := controlResult.Score, controlResult.Reason
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)
 
@@ -449,6 +447,8 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	handling, handlingReason := scoring.Handling(in.samples, p)
 
 	s.ScoreConsistency = consistency
+	execution, executionReason := scoring.Execution(bestCleanMS(s), s.TheoreticalBestMS, len(clean), p)
+	s.ScoreExecution = execution
 	s.ScoreControl = control
 	s.ControlGripScore = controlResult.Grip
 	s.ControlSmoothScore = controlResult.Smoothness
@@ -458,6 +458,7 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	applyPace(s, in.reference, lapReason, p)
 	recordReason(s, "score_consistency", consistency, overrideLapReason(consistencyReason, lapReason))
 	recordReason(s, "score_control", control, controlReason)
+	recordReason(s, "score_execution", execution, overrideLapReason(executionReason, lapReason))
 	recordReason(s, "score_improvement", improvement, overrideLapReason(improvementReason, lapReason))
 	recordReason(s, "score_handling", handling, handlingReason)
 
@@ -471,15 +472,19 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	applyOverall(s, p)
 }
 
+// bestCleanMS is the session's best clean lap, or 0 when it has none.
+func bestCleanMS(s *model.SessionSummary) int {
+	if s.BestLapMS == nil {
+		return 0
+	}
+	return *s.BestLapMS
+}
+
 // applyPace scores the session's best clean lap against reference and records
 // what it was measured against. Shared by the full pipeline and by RescorePace,
 // so a re-score is the same arithmetic as the first score and nothing else.
 func applyPace(s *model.SessionSummary, reference *scoring.Reference, lapReason string, p scoring.Params) {
-	bestCleanMS := 0
-	if s.BestLapMS != nil {
-		bestCleanMS = *s.BestLapMS
-	}
-	pace, reason := scoring.Pace(bestCleanMS, reference, p)
+	pace, reason := scoring.Pace(bestCleanMS(s), reference, p)
 	s.ScorePace = pace
 	s.PaceReferenceMS, s.PaceReferenceSource = nil, nil
 	if reference != nil {
@@ -500,7 +505,7 @@ func applyOverall(s *model.SessionSummary, p scoring.Params) {
 		{Score: s.ScorePace, Weight: p.WeightPace},
 		{Score: s.ScoreConsistency, Weight: p.WeightConsistency},
 		{Score: s.ScoreControl, Weight: p.WeightControl},
-		{Score: s.ScoreImprovement, Weight: p.WeightImprovement},
+		{Score: s.ScoreExecution, Weight: p.WeightExecution},
 	}, confidence, p)
 	s.ScoreOverall = overall
 	delete(s.ScoreReasons, "score_overall")
@@ -601,6 +606,26 @@ func cleanLaps(laps []model.Lap) []model.Lap {
 			if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil && *l.DurationMS > 0 {
 				out = append(out, l)
 			}
+		}
+	}
+	return out
+}
+
+// samplesForLaps keeps the samples driven on the given laps, so out-laps,
+// cool-downs and traffic cannot shape Control. With no laps at all (a free
+// drive) every sample is kept, since there is nothing to filter by.
+func samplesForLaps(samples []model.TelemetrySample, laps []model.Lap) []model.TelemetrySample {
+	if len(laps) == 0 {
+		return samples
+	}
+	keep := make(map[int]bool, len(laps))
+	for _, l := range laps {
+		keep[l.LapNumber] = true
+	}
+	var out []model.TelemetrySample
+	for _, smp := range samples {
+		if smp.LapNumber != nil && keep[*smp.LapNumber] {
+			out = append(out, smp)
 		}
 	}
 	return out

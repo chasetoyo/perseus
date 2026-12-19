@@ -52,6 +52,7 @@ type TelemetryRepository interface {
 	GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error)
 	CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error
 	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
+	SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error
 	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error)
@@ -571,6 +572,29 @@ func (r *telemetryRepository) SetLapBounds(ctx context.Context, lapID uuid.UUID,
 	return nil
 }
 
+// SetLapTiming writes timing the device measured itself, rather than deriving
+// it from the samples. Unlike SetLapBounds it does not compute the duration —
+// the device's own interval is more accurate than the difference of two
+// timestamps it also sent — and it accepts a nil end for a lap that never
+// crossed the finish line.
+//
+// Both are written unconditionally, nils included, so that re-sending the final
+// chunk of an upload lands on the same row twice with the same result.
+func (r *telemetryRepository) SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE laps
+		SET started_at  = $1::timestamptz,
+		    ended_at    = $2::timestamptz,
+		    duration_ms = $3::integer
+		WHERE id = $4`,
+		startedAt, endedAt, durationMS, lapID,
+	)
+	if err != nil {
+		return fmt.Errorf("set lap timing: %w", err)
+	}
+	return nil
+}
+
 // LapBoundsBySessionID returns the true first and last recorded_at per lap,
 // computed from the samples already stored. Asking the database rather than the
 // request body is what lets a lap split across two chunks come out with the
@@ -901,7 +925,7 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 		       segment_count, segment_source,
 		       score_pace, score_control, score_improvement, score_confidence,
-		       control_grip_score, control_smooth_score,
+		       score_execution, control_grip_score, control_smooth_score,
 		       pace_reference_ms, pace_reference_source, total_distance_m,
 		       corner_count, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
@@ -924,11 +948,11 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_version, score_reasons, theoretical_best_ms, clean_lap_count,
 			segment_count, segment_source,
 			score_pace, score_control, score_improvement, score_confidence,
-			control_grip_score, control_smooth_score,
+			score_execution, control_grip_score, control_smooth_score,
 			pace_reference_ms, pace_reference_source, total_distance_m,
 			corner_count, computed_at, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -950,6 +974,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_control         = EXCLUDED.score_control,
 			score_improvement     = EXCLUDED.score_improvement,
 			score_confidence      = EXCLUDED.score_confidence,
+			score_execution       = EXCLUDED.score_execution,
 			control_grip_score    = EXCLUDED.control_grip_score,
 			control_smooth_score  = EXCLUDED.control_smooth_score,
 			pace_reference_ms     = EXCLUDED.pace_reference_ms,
@@ -964,7 +989,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		s.ScoreVersion, s.ScoreReasons, s.TheoreticalBestMS, s.CleanLapCount,
 		s.SegmentCount, s.SegmentSource,
 		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,
-		s.ControlGripScore, s.ControlSmoothScore,
+		s.ScoreExecution, s.ControlGripScore, s.ControlSmoothScore,
 		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
 		s.CornerCount, s.ComputedAt,
 	)

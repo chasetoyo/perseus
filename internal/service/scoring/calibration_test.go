@@ -110,7 +110,7 @@ func TestCalibration_ConsistencySpreadsAcrossRealSpreads(t *testing.T) {
 			// from one lands close to the other.
 			durations = append(durations, int(90000*(1+rng.NormFloat64()*targetRMAD)))
 		}
-		score, _ := scoring.Consistency(durations, p)
+		score, _ := scoring.Consistency(laps(durations...), p)
 		require.NotNil(t, score)
 		scores = append(scores, *score)
 	}
@@ -236,4 +236,112 @@ func TestCalibration_ConfidenceSeparatesGoodSessionsFromBad(t *testing.T) {
 	t.Logf("confidence: %d sessions below the floor, %d above", below, above)
 	assert.Greater(t, below, 0, "the floor must exclude something or it is not a floor")
 	assert.Greater(t, above, 0, "a floor that excludes every session excludes the product")
+}
+
+func improverDurations(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		// ±50 ms: the plan's ±150 ms gives rMAD 0.0022, which scores 8.8 flat or not.
+		noise := 50
+		if i%2 == 1 {
+			noise = -50
+		}
+		out[i] = 102000 - 2000*i/(n-1) + noise
+	}
+	return out
+}
+
+func TestCalibration_ConsistencyIgnoresASteadyTrend(t *testing.T) {
+	t.Parallel()
+	p := params()
+
+	improver, _ := scoring.Consistency(laps(improverDurations(10)...), p)
+	flat := improverDurations(10)
+	for i := range flat {
+		flat[i] += 2000 * i / 9
+	}
+	flatScore, _ := scoring.Consistency(laps(flat...), p)
+	improvement, _ := scoring.Improvement(toLapTimes(improverDurations(10)), p)
+
+	require.NotNil(t, improver)
+	require.NotNil(t, flatScore)
+	require.NotNil(t, improvement)
+	assert.GreaterOrEqual(t, *improver, 9.5)
+	assert.GreaterOrEqual(t, *improvement, 8.5)
+	assert.LessOrEqual(t, math.Abs(*improver-*flatScore), 0.2)
+}
+
+func TestCalibration_ConsistencyStillPunishesErraticDriving(t *testing.T) {
+	t.Parallel()
+	errs := []float64{1.5, -1.2, 0.8, -1.5, 1.1, -0.6, 1.4, -1.0, 0.5, -1.3}
+	d := make([]int, len(errs))
+	for i, e := range errs {
+		d[i] = int(100000 * (1 + e/100))
+	}
+	got, _ := scoring.Consistency(laps(d...), params())
+	require.NotNil(t, got)
+	assert.LessOrEqual(t, *got, 5.0)
+}
+
+func TestCalibration_ConsistencyImproverWithOutlier(t *testing.T) {
+	t.Parallel()
+	d := improverDurations(10)
+	d[5] = int(float64(d[5]) * 1.08)
+	got, _ := scoring.Consistency(laps(d...), params())
+	require.NotNil(t, got)
+	assert.GreaterOrEqual(t, *got, 9.0)
+}
+
+func TestCalibration_ConsistencyNeverWorseThanRaw(t *testing.T) {
+	t.Parallel()
+	p := params()
+	for seed := int64(1); seed <= 50; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		n := 5 + rng.Intn(8)
+		trend := (rng.Float64()*6 - 3) / 100
+		noise := 0.001 + rng.Float64()*0.019
+		d := make([]int, n)
+		f := make([]float64, n)
+		for i := range d {
+			d[i] = int(100000 * (1 + trend*float64(i)/float64(n-1) + rng.NormFloat64()*noise))
+			f[i] = float64(d[i])
+		}
+		raw, ok := scoringRelativeMAD(f)
+		require.True(t, ok)
+		got, _ := scoring.Consistency(laps(d...), p)
+		require.NotNil(t, got)
+		assert.GreaterOrEqual(t, *got, 10*math.Pow(0.5, raw/p.ConsistencyHalvingRMAD)-1e-9, "seed %d", seed)
+	}
+}
+
+func TestCalibration_ConsistencyShortSessionOneSlowLap(t *testing.T) {
+	t.Parallel()
+	p := params()
+	four, _ := scoring.Consistency(laps(100000, 100200, 99900, 110000), p)
+	three, _ := scoring.Consistency(laps(100000, 100200, 110000), p)
+	require.NotNil(t, four)
+	require.NotNil(t, three)
+	assert.GreaterOrEqual(t, *four, 8.5)
+	assert.GreaterOrEqual(t, *three, 8.0)
+}
+
+func toLapTimes(ms []int) []scoring.LapTime { return laps(ms...) }
+
+// scoringRelativeMAD mirrors the raw spread so the test needs no export.
+func scoringRelativeMAD(v []float64) (float64, bool) {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	med := func(a []float64) float64 {
+		if len(a)%2 == 1 {
+			return a[len(a)/2]
+		}
+		return (a[len(a)/2-1] + a[len(a)/2]) / 2
+	}
+	m := med(s)
+	dev := make([]float64, len(s))
+	for i, x := range s {
+		dev[i] = math.Abs(x - m)
+	}
+	sort.Float64s(dev)
+	return 1.4826 * med(dev) / m, m > 0
 }

@@ -67,6 +67,10 @@ type LapClassifierParams struct {
 	// MinLapsPerSegmentForRefinement is the fewest laps a segment needs to be
 	// timed on before its spread can judge any lap.
 	MinLapsPerSegmentForRefinement int
+
+	// CooldownSlowFraction: a closed lap that ends a stint and is this much
+	// slower than the median clean lap is a cool-down or pit-in lap.
+	CooldownSlowFraction float64
 }
 
 // DefaultLapClassifierParams is the Phase 1 parameter set.
@@ -84,6 +88,7 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		TrafficSegmentSigmaMultiple:    2.0,
 		MaxAbnormalSegmentsForTraffic:  2,
 		MinLapsPerSegmentForRefinement: 5,
+		CooldownSlowFraction:           0.07,
 	}
 }
 
@@ -134,7 +139,47 @@ func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 		out[i].Quality = quality
 		out[i].QualityReason = &reason
 	}
+	markCooldownLaps(out, p)
 	return out
+}
+
+// markCooldownLaps relabels a slow lap that ends a stint as an in-lap. A
+// cool-down lap still crosses the line, so the fence and segment refinement
+// leave it clean (or revert it to clean as "slow everywhere"); the stint
+// boundary is what identifies it.
+func markCooldownLaps(laps []model.Lap, p LapClassifierParams) {
+	byNumber := make(map[int]int, len(laps))
+	for i, l := range laps {
+		byNumber[l.LapNumber] = i
+	}
+	// Candidates are judged against the qualities as classified, not as relabelled.
+	qualities := make([]string, len(laps))
+	for i, l := range laps {
+		qualities[i] = l.Quality
+	}
+	for i, l := range laps {
+		if (qualities[i] != model.LapQualityClean && qualities[i] != model.LapQualityTraffic) || l.DurationMS == nil {
+			continue
+		}
+		if j, ok := byNumber[l.LapNumber+1]; ok && qualities[j] != model.LapQualityIn && qualities[j] != model.LapQualityOut {
+			continue
+		}
+		var ref []float64
+		for k, o := range laps {
+			if k != i && qualities[k] == model.LapQualityClean && o.DurationMS != nil {
+				ref = append(ref, float64(*o.DurationMS))
+			}
+		}
+		if len(ref) < 2 {
+			continue
+		}
+		median := medianOf(ref)
+		if float64(*l.DurationMS) > median*(1+p.CooldownSlowFraction) {
+			reason := fmt.Sprintf("cool-down or pit-in lap, %.1fs slower than median", (float64(*l.DurationMS)-median)/1000.0)
+			laps[i].Quality = model.LapQualityIn
+			laps[i].QualityReason = &reason
+		}
+	}
 }
 
 func classifyLap(

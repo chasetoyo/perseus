@@ -43,11 +43,22 @@ type Params struct {
 	// corners and corners are not power-limited.
 	PaceScalingExponent float64
 
+	// ── Execution ─────────────────────────────────────────────────────────
+
+	// ExecutionHalvingPct is the percentage gap between best lap and
+	// theoretical best at which the score halves: 0% → 10, 1.5% → 5, 3% → 2.5.
+	// The gap grows with segment count and lap count, so this is a first guess.
+	ExecutionHalvingPct float64
+
 	// ── Consistency ───────────────────────────────────────────────────────
 
 	// MinLapsForConsistency is the fewest clean laps that can support a
 	// consistency score. Two laps have a spread but not a distribution.
 	MinLapsForConsistency int
+
+	// MinLapsForDetrend is the fewest clean laps a trend is trusted for
+	// removal from Consistency; below it Theil–Sen is broken by one outlier.
+	MinLapsForDetrend int
 
 	// ConsistencyHalvingRMAD is the relative median absolute deviation at
 	// which the score halves. The halving curve reflects how lap-time spread
@@ -153,14 +164,16 @@ type Params struct {
 
 	// ── Overall ───────────────────────────────────────────────────────────
 
-	// Weights of the four sub-scores. The weight of a null sub-score is
-	// redistributed across the survivors, so a first-ever visit to a track —
+	// Weights of the four weighted sub-scores. The weight of a null sub-score
+	// is redistributed across the survivors, so a first-ever visit to a track —
 	// where Pace has no reference — yields a correctly-scaled overall over
-	// three scores rather than a penalty for the missing fourth.
+	// three scores rather than a penalty for the missing fourth. Improvement is
+	// reported but deliberately unweighted: it overlaps Consistency, and a flat
+	// session would otherwise be capped.
 	WeightPace        float64
 	WeightConsistency float64
 	WeightControl     float64
-	WeightImprovement float64
+	WeightExecution   float64
 
 	// ── Deprecated v1.5 handling ──────────────────────────────────────────
 
@@ -177,7 +190,9 @@ func DefaultParams() Params {
 		PaceTanhScale:       0.04,
 		PaceScalingExponent: 0.35,
 
+		ExecutionHalvingPct:    1.5,
 		MinLapsForConsistency:  3,
+		MinLapsForDetrend:      5,
 		ConsistencyHalvingRMAD: 0.012,
 
 		GripSectors:             16,
@@ -206,9 +221,9 @@ func DefaultParams() Params {
 		MinConfidence:         0.30,
 
 		WeightPace:        0.35,
-		WeightConsistency: 0.30,
-		WeightControl:     0.20,
-		WeightImprovement: 0.15,
+		WeightConsistency: 0.25,
+		WeightControl:     0.25,
+		WeightExecution:   0.15,
 
 		MinSamplesForHandling: 2,
 		HandlingZeroJerkGPerS: 3.0,

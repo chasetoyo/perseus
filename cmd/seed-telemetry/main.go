@@ -11,6 +11,7 @@
 //	  --api https://perseus.example.com \
 //	  --email me@example.com --password '…' \
 //	  --dates 06-01-2026,06-15-2026 \
+//	  --lap-time 1m32s --lap-variance 1.5s --min-lap-time 1m30s \
 //	  --dry-run
 //
 // Everything it writes is fake. Point it at a development instance; if you
@@ -58,6 +59,19 @@ const (
 	// Slightly over a day, so consecutive sessions land on consecutive dates
 	// at drifting times rather than stacking on one minute.
 	sessionSpacing = 26 * time.Hour
+
+	// outLapPace is how much slower than a racing lap the out-lap is driven.
+	outLapPace = 1.45
+
+	// inLapFraction is how far round the driver gets before peeling off into
+	// the pits. Far enough to record a real stretch of driving, nowhere near
+	// far enough to be mistaken for a complete lap.
+	inLapFraction = 0.45
+
+	// defaultSpreadFraction is the lap-to-lap scatter used when --lap-variance
+	// says nothing: one standard deviation at 2% of the lap time, which is
+	// about what one driver's consistency looks like over a session.
+	defaultSpreadFraction = 0.02
 )
 
 // dateFormats are the month-day-year spellings --dates accepts. A bare date
@@ -92,8 +106,14 @@ func main() {
 		laps     = flag.Int("laps", 6, "racing laps per session, plus an out-lap")
 		sessType = flag.String("session-type", string(model.SessionTypeCircuit), "session type: circuit, hill_climb, free_drive or drag")
 		withOBD  = flag.Bool("obd", true, "include engine channels on the samples")
+		inLap    = flag.Bool("in-lap", false, "end each session with an unfinished lap back to the pits")
 		seed     = flag.Int64("seed", 0, "random seed; 0 picks one from the clock")
 		dryRun   = flag.Bool("dry-run", false, "build everything and print, but upload nothing")
+
+		lapTime     = flag.Duration("lap-time", 0, "average racing lap time, e.g. 1m32s; default is whatever the track's shape produces")
+		lapVariance = flag.Duration("lap-variance", 0, "one standard deviation of lap-to-lap scatter, e.g. 1500ms; default is 2% of the lap time")
+		minLapTime  = flag.Duration("min-lap-time", 0, "no lap quicker than this; 0 for no floor")
+		maxLapTime  = flag.Duration("max-lap-time", 0, "no lap slower than this; 0 for no ceiling")
 	)
 	flag.Parse()
 
@@ -116,6 +136,12 @@ func main() {
 		os.Exit(2)
 	}
 
+	plan := lapPlan{target: *lapTime, spread: *lapVariance, min: *minLapTime, max: *maxLapTime}
+	if err := plan.validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "lap timing: %v\n", err)
+		os.Exit(2)
+	}
+
 	if *seed == 0 {
 		*seed = time.Now().UnixNano()
 	}
@@ -134,8 +160,8 @@ func main() {
 
 	// Loud, because the one mistake worth preventing here is running it
 	// against real data.
-	fmt.Printf("target   %s\naccount  %s\nplan     %d session(s) x %d laps, synthetic (seed %d)\n\n",
-		*apiURL, *email, *sessions, *laps, *seed)
+	fmt.Printf("target   %s\naccount  %s\nplan     %d session(s) x %d laps, synthetic (seed %d)\nlaps     %s\n\n",
+		*apiURL, *email, *sessions, *laps, *seed, plan.describe())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -163,16 +189,20 @@ func main() {
 		// A different circuit per session, so a seeded account looks like a
 		// season rather than one car going round one track forever.
 		shape := shapes[rng.Intn(len(shapes))]
-		payload := buildSession(shape, start, *laps, *withOBD, rng)
+		payload, lapTimings, lapTimes := buildSession(shape, start, *laps, plan, *withOBD, *inLap, rng)
 
 		fmt.Printf("session %d  %s  %s (%d reference points, %.0fm)  %d samples across %d laps\n",
 			s+1, start.Format("01-02-2006 15:04"), shape.label, len(shape.points), shape.lengthM,
-			len(payload), *laps+1)
+			len(payload), len(lapTimings))
+		fmt.Printf("           %s\n", summariseLaps(lapTimes))
+		if *inLap {
+			fmt.Printf("           lap %d is an in-lap: started, never closed\n", *laps+1)
+		}
 
 		if *dryRun {
 			continue
 		}
-		if err := upload(ctx, client, *apiURL, token, shape.configID, sessionType, start, payload); err != nil {
+		if err := upload(ctx, client, *apiURL, token, shape.configID, sessionType, start, payload, lapTimings); err != nil {
 			fmt.Fprintf(os.Stderr, "  upload failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -390,31 +420,236 @@ func collectShapes(ctx context.Context, client *http.Client, apiURL, token, conf
 	return shapes, nil
 }
 
+// ── Lap timing ──────────────────────────────────────────────────────────────
+
+// lapPlan is what the --lap-time family asked for, before any track is known.
+// Zero in every field means "whatever the shape gives", which is what the
+// seeder did before these flags existed.
+type lapPlan struct {
+	target time.Duration // average racing lap
+	spread time.Duration // one standard deviation of lap-to-lap scatter
+	min    time.Duration // hard floor, 0 for none
+	max    time.Duration // hard ceiling, 0 for none
+}
+
+func (p lapPlan) validate() error {
+	for name, d := range map[string]time.Duration{
+		"--lap-time": p.target, "--lap-variance": p.spread,
+		"--min-lap-time": p.min, "--max-lap-time": p.max,
+	} {
+		if d < 0 {
+			return fmt.Errorf("%s cannot be negative", name)
+		}
+	}
+	if p.min > 0 && p.max > 0 && p.min > p.max {
+		return fmt.Errorf("--min-lap-time %s is slower than --max-lap-time %s", p.min, p.max)
+	}
+	if p.target > 0 && p.min > 0 && p.target < p.min {
+		return fmt.Errorf("--lap-time %s is quicker than --min-lap-time %s", p.target, p.min)
+	}
+	if p.target > 0 && p.max > 0 && p.target > p.max {
+		return fmt.Errorf("--lap-time %s is slower than --max-lap-time %s", p.target, p.max)
+	}
+	return nil
+}
+
+func (p lapPlan) describe() string {
+	if p == (lapPlan{}) {
+		return "paced by each track's own shape"
+	}
+
+	parts := make([]string, 0, 3)
+	if p.target > 0 {
+		parts = append(parts, fmt.Sprintf("%s average", formatLap(p.target)))
+	} else {
+		parts = append(parts, "track-paced average")
+	}
+	if p.spread > 0 {
+		parts = append(parts, fmt.Sprintf("±%s scatter", formatLap(p.spread)))
+	}
+	switch {
+	case p.min > 0 && p.max > 0:
+		parts = append(parts, fmt.Sprintf("held between %s and %s", formatLap(p.min), formatLap(p.max)))
+	case p.min > 0:
+		parts = append(parts, fmt.Sprintf("no quicker than %s", formatLap(p.min)))
+	case p.max > 0:
+		parts = append(parts, fmt.Sprintf("no slower than %s", formatLap(p.max)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// lapTiming is a plan resolved against one particular circuit, in seconds:
+// every open question answered, ready to draw from.
+type lapTiming struct {
+	mean  float64
+	sigma float64
+	min   float64
+	max   float64
+}
+
+// resolve settles the plan against the lap time this track's shape produces at
+// full pace. A bare pair of bounds implies the average between them, so
+// --min-lap-time with --max-lap-time is useful on its own.
+func (p lapPlan) resolve(naturalS float64) lapTiming {
+	t := lapTiming{min: seconds(p.min), max: seconds(p.max)}
+	if t.max <= 0 {
+		t.max = math.Inf(1)
+	}
+
+	switch {
+	case p.target > 0:
+		t.mean = seconds(p.target)
+	case p.min > 0 && p.max > 0:
+		t.mean = (t.min + t.max) / 2
+	default:
+		t.mean = clamp(naturalS, t.min, t.max)
+	}
+
+	t.sigma = seconds(p.spread)
+	if t.sigma <= 0 {
+		t.sigma = t.mean * defaultSpreadFraction
+	}
+
+	// A normal draw is unbounded, so an unset floor still needs one: half the
+	// average is far outside any real spread but keeps the pace positive.
+	if t.min <= 0 {
+		t.min = t.mean / 2
+	}
+	return t
+}
+
+func (t lapTiming) draw(rng *rand.Rand) float64 {
+	return clamp(t.mean+rng.NormFloat64()*t.sigma, t.min, t.max)
+}
+
+func seconds(d time.Duration) float64 { return d.Seconds() }
+
+func formatLap(d time.Duration) string {
+	s := d.Seconds()
+	if s < 60 {
+		return fmt.Sprintf("%.3fs", s)
+	}
+	return fmt.Sprintf("%d:%06.3f", int(s)/60, math.Mod(s, 60))
+}
+
+// summariseLaps reports what was actually generated, which is the only honest
+// check that the requested timing was met — the generator steps in fixed time
+// slices, so it lands near a target rather than exactly on it.
+func summariseLaps(laps []time.Duration) string {
+	if len(laps) == 0 {
+		return "no racing laps"
+	}
+	best, worst, total := laps[0], laps[0], time.Duration(0)
+	for _, d := range laps {
+		if d < best {
+			best = d
+		}
+		if d > worst {
+			worst = d
+		}
+		total += d
+	}
+	return fmt.Sprintf("laps  %s best, %s average, %s worst",
+		formatLap(best), formatLap(total/time.Duration(len(laps))), formatLap(worst))
+}
+
 // ── Session generation ──────────────────────────────────────────────────────
 
-// buildSession drives the shape round once per lap, plus an out-lap.
-func buildSession(shape *trackShape, start time.Time, laps int, withOBD bool, rng *rand.Rand) []model.IngestSampleInput {
+// buildSession drives the shape round once per lap, plus an out-lap, and
+// reports how long each racing lap took.
+func buildSession(
+	shape *trackShape,
+	start time.Time,
+	laps int,
+	plan lapPlan,
+	withOBD bool,
+	inLap bool,
+	rng *rand.Rand,
+) ([]model.IngestSampleInput, []model.BackfillLapInput, []time.Duration) {
 	// A dense, evenly spaced version of the shape so a position can be looked
 	// up at any distance around the lap.
 	path := resample(shape.points, 2000)
 	total := pathLength(path)
-	out := make([]model.IngestSampleInput, 0, (laps+1)*1200)
+
+	// What this circuit gives when driven flat out. Every requested lap time is
+	// expressed against it, since pace scales the speed trace uniformly and so
+	// scales the lap time with it.
+	natural := naturalLapSeconds(path, total)
+	timing := plan.resolve(natural)
+
+	out := make([]model.IngestSampleInput, 0, (laps+2)*1200)
+	lapTimes := make([]time.Duration, 0, laps)
+	timings := make([]model.BackfillLapInput, 0, laps+2)
+
+	// at converts a session-elapsed offset into the wall-clock stamp the samples
+	// at that offset carry, so reported lap bounds and sample timestamps cannot
+	// drift apart.
+	at := func(elapsed float64) time.Time {
+		return start.Add(time.Duration(elapsed * float64(time.Second)))
+	}
 
 	elapsed := 0.0
 	// Lap zero is the out-lap: the same path driven slowly. The server treats
 	// lap_number 0 as not a timed effort, and a session without one does not
 	// look like a real session.
 	for lap := 0; lap <= laps; lap++ {
-		pace := 1.45
+		pace := outLapPace * timing.mean / natural
 		if lap > 0 {
-			// A little slower or faster each lap, so the analysis has
-			// something to compare. Around 4% either way is a plausible
-			// spread for one driver.
-			pace = 1 + (rng.Float64()-0.5)*0.08
+			// A different lap time each time round, so the analysis has
+			// something to compare.
+			pace = timing.draw(rng) / natural
 		}
-		out = append(out, buildLap(path, total, lap, pace, start, &elapsed, withOBD, rng)...)
+
+		began := elapsed
+		out = append(out, buildLap(path, total, total, lap, pace, start, &elapsed, withOBD, rng)...)
+
+		// The exact interval driven, not the span of the samples that recorded
+		// it — which is the whole point of reporting laps separately. Deriving
+		// it from the samples would lose the last sample interval of every lap.
+		duration := time.Duration((elapsed - began) * float64(time.Second))
+		ended, durationMS := at(elapsed), int(duration.Milliseconds())
+		timings = append(timings, model.BackfillLapInput{
+			LapNumber:  lap,
+			StartedAt:  at(began),
+			EndedAt:    &ended,
+			DurationMS: &durationMS,
+		})
+		if lap > 0 {
+			lapTimes = append(lapTimes, duration)
+		}
 	}
-	return out
+
+	// The in-lap: the driver peels off part-way round and never crosses the
+	// line again, so it has a start and no end. Driven at out-lap pace, since
+	// nobody is pushing on the way back to the pits.
+	if inLap {
+		began := elapsed
+		pace := outLapPace * timing.mean / natural
+		out = append(out, buildLap(path, total, total*inLapFraction, laps+1, pace, start, &elapsed, withOBD, rng)...)
+		timings = append(timings, model.BackfillLapInput{
+			LapNumber: laps + 1,
+			StartedAt: at(began),
+		})
+	}
+
+	return out, timings, lapTimes
+}
+
+// naturalLapSeconds walks the circuit at full pace to find the lap time its
+// shape implies. It steps exactly as buildLap does, so the pace it calibrates
+// lands on the requested lap time rather than near it.
+func naturalLapSeconds(path []model.GeoPoint, totalM float64) float64 {
+	const dt = 1.0 / sampleHz
+
+	lap := 0.0
+	for travelled := 0.0; travelled < totalM; lap += dt {
+		mps := speedMPHAt(path, totalM, travelled) * 0.44704
+		if mps <= 0 {
+			break
+		}
+		travelled += mps * dt
+	}
+	return lap
 }
 
 // buildLap walks one lap **in time**, not in path points.
@@ -424,9 +659,14 @@ func buildSession(shape *trackShape, start time.Time, laps int, withOBD bool, rn
 // straight — which is exactly the bias service.ResampleByDistance exists to
 // undo. Emitting one sample per path point instead would produce evenly spaced
 // data that makes the derivation job look correct without ever testing it.
+// driveM is how far around the circuit to go before stopping, which is totalM
+// for every lap but an in-lap. totalM still governs the curvature lookups, so a
+// partial lap is the first part of the real circuit rather than a shrunken
+// version of the whole thing.
 func buildLap(
 	path []model.GeoPoint,
 	totalM float64,
+	driveM float64,
 	lapNumber int,
 	pace float64,
 	start time.Time,
@@ -439,23 +679,15 @@ func buildLap(
 	samples := make([]model.IngestSampleInput, 0, 1200)
 	previousMPS := 0.0
 
-	for travelled := 0.0; travelled < totalM; {
+	for travelled := 0.0; travelled < driveM; {
 		here := pointAt(path, travelled)
 		// The stencil spans a few metres so curvature reflects the corner
 		// rather than the gap between two adjacent path points.
 		ahead := pointAt(path, math.Mod(travelled+12, totalM))
 		behind := pointAt(path, math.Mod(travelled-12+totalM, totalM))
 
-		// Speed from curvature: quick where the line is straight, slow through
-		// a bend. Crude, but it produces the trace shape the coaching screen
-		// reads — brake, minimum, accelerate.
-		speedMPH := 130.0
 		curvature := curvatureAt(behind, here, ahead)
-		if curvature > 0 {
-			radius := 1 / curvature
-			speedMPH = math.Min(130, 18+math.Sqrt(math.Max(radius, 1))*4.2)
-		}
-		speedMPH /= pace
+		speedMPH := speedFromCurvature(curvature) / pace
 		mps := speedMPH * 0.44704
 
 		// Longitudinal G from how the speed is changing, lateral from the
@@ -503,6 +735,27 @@ func buildLap(
 	return samples
 }
 
+// speedMPHAt is the full-pace speed the model asks for at a distance around
+// the lap. buildLap works from a curvature it already has; the lap-time
+// calibration has to look it up.
+func speedMPHAt(path []model.GeoPoint, totalM, travelled float64) float64 {
+	here := pointAt(path, travelled)
+	ahead := pointAt(path, math.Mod(travelled+12, totalM))
+	behind := pointAt(path, math.Mod(travelled-12+totalM, totalM))
+	return speedFromCurvature(curvatureAt(behind, here, ahead))
+}
+
+// speedFromCurvature is the whole driver model: quick where the line is
+// straight, slow through a bend. Crude, but it produces the trace shape the
+// coaching screen reads — brake, minimum, accelerate.
+func speedFromCurvature(curvature float64) float64 {
+	if curvature <= 0 {
+		return 130
+	}
+	radius := 1 / curvature
+	return math.Min(130, 18+math.Sqrt(math.Max(radius, 1))*4.2)
+}
+
 // pointAt interpolates a position at a distance around the closed path.
 func pointAt(path []model.GeoPoint, distance float64) model.GeoPoint {
 	if len(path) == 0 {
@@ -537,6 +790,7 @@ func upload(
 	sessionType model.SessionType,
 	start time.Time,
 	samples []model.IngestSampleInput,
+	laps []model.BackfillLapInput,
 ) error {
 	uploadID := uuid.NewString()
 	ended := start.Add(time.Duration(samples[len(samples)-1].ElapsedS * float64(time.Second)))
@@ -558,6 +812,12 @@ func upload(
 			ChunkIndex:    &index,
 			Final:         &final,
 			Samples:       samples[offset:end],
+		}
+		// Lap timing rides on the final chunk, which is the only one that
+		// reads it — and the only one guaranteed to be sent after every lap
+		// has been driven.
+		if final {
+			payload.Laps = laps
 		}
 
 		body, err := json.Marshal(payload)

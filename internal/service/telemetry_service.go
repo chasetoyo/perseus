@@ -216,6 +216,10 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	if err := input.Validate(); err != nil {
 		return nil, err
 	}
+	clientLaps, err := validateBackfillLaps(input.Laps)
+	if err != nil {
+		return nil, err
+	}
 
 	sess, err := s.resolveBackfillSession(ctx, userID, input)
 	if err != nil {
@@ -248,10 +252,71 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	if !input.IsFinal() {
 		return sess, nil
 	}
-	if err := s.finalizeBackfill(ctx, sess, input.EndedAt); err != nil {
+	if err := s.finalizeBackfill(ctx, sess, input.EndedAt, clientLaps); err != nil {
 		return nil, err
 	}
 	return sess, nil
+}
+
+// validateBackfillLaps checks client-supplied lap timing before any of it is
+// trusted, and indexes what survives by lap number.
+//
+// Absent laps are not an error — an older client sends none and the
+// sample-derived fallback applies — but present-and-wrong is an error rather
+// than a silent fallback. A lap time that quietly disagrees with the one the
+// driver watched at the track is the exact confusion this field exists to
+// remove, and a bad duration does not stay in its own session: it writes a
+// personal best and becomes the benchmark every later session is scored
+// against.
+func validateBackfillLaps(laps []model.BackfillLapInput) (map[int]model.BackfillLapInput, error) {
+	if len(laps) == 0 {
+		return nil, nil
+	}
+
+	byNumber := make(map[int]model.BackfillLapInput, len(laps))
+	open, highest := -1, -1
+	for _, l := range laps {
+		switch {
+		case l.LapNumber < 0:
+			return nil, fmt.Errorf("lap_number %d is negative: %w", l.LapNumber, model.ErrBadRequest)
+		case l.StartedAt.IsZero():
+			return nil, fmt.Errorf("lap %d: started_at is required: %w", l.LapNumber, model.ErrBadRequest)
+		}
+		if _, duplicate := byNumber[l.LapNumber]; duplicate {
+			return nil, fmt.Errorf("lap_number %d appears twice: %w", l.LapNumber, model.ErrBadRequest)
+		}
+
+		if l.EndedAt == nil {
+			if l.DurationMS != nil {
+				return nil, fmt.Errorf("lap %d: duration_ms without ended_at: %w", l.LapNumber, model.ErrBadRequest)
+			}
+			if open >= 0 {
+				return nil, fmt.Errorf("laps %d and %d are both unclosed: %w", open, l.LapNumber, model.ErrBadRequest)
+			}
+			open = l.LapNumber
+		} else {
+			if l.EndedAt.Before(l.StartedAt) {
+				return nil, fmt.Errorf("lap %d: ended_at precedes started_at: %w", l.LapNumber, model.ErrBadRequest)
+			}
+			if l.DurationMS != nil && *l.DurationMS <= 0 {
+				return nil, fmt.Errorf("lap %d: duration_ms must be positive: %w", l.LapNumber, model.ErrBadRequest)
+			}
+		}
+
+		if l.LapNumber > highest {
+			highest = l.LapNumber
+		}
+		byNumber[l.LapNumber] = l
+	}
+
+	// An unclosed lap is the drive back to the pits, so it ends the session.
+	// One in the middle means the client mislabelled a crossing, and taking it
+	// at its word would drop a real lap out of the analysis with nothing to
+	// show for it.
+	if open >= 0 && open != highest {
+		return nil, fmt.Errorf("lap %d is unclosed but is not the last lap: %w", open, model.ErrBadRequest)
+	}
+	return byNumber, nil
 }
 
 // resolveBackfillSession finds the session this upload belongs to, creating it
@@ -310,7 +375,12 @@ func (s *telemetryService) resolveBackfillSession(ctx context.Context, userID uu
 
 // finalizeBackfill closes the session and its laps once the last chunk lands,
 // then hands the summary off to be computed in the background.
-func (s *telemetryService) finalizeBackfill(ctx context.Context, sess *model.Session, endedAt time.Time) error {
+func (s *telemetryService) finalizeBackfill(
+	ctx context.Context,
+	sess *model.Session,
+	endedAt time.Time,
+	clientLaps map[int]model.BackfillLapInput,
+) error {
 	// Never report success for a session that holds no samples. The app deletes
 	// its local recording on a 2xx, so an empty session answered with success is
 	// a drive lost for good. A 5xx makes it keep the recording and retry.
@@ -329,7 +399,7 @@ func (s *telemetryService) finalizeBackfill(ctx context.Context, sess *model.Ses
 		sess.EndedAt = &endedAt
 	}
 
-	if err := s.closeBackfilledLaps(ctx, sess); err != nil {
+	if err := s.closeBackfilledLaps(ctx, sess, clientLaps); err != nil {
 		return fmt.Errorf("close backfill laps: %w", err)
 	}
 
@@ -360,14 +430,25 @@ func earliestPerLap(samples []model.IngestSampleInput) map[int]time.Time {
 	return starts
 }
 
-// closeBackfilledLaps writes each lap's true bounds so ended_at and duration_ms
-// are populated without waiting on the sweeper.
+// closeBackfilledLaps writes each lap's timing so ended_at and duration_ms are
+// populated without waiting on the sweeper.
 //
-// The timestamps come from the samples already stored, not from the request
-// body: a lap spanning a chunk boundary has half its samples in an earlier
-// request, and asking the database is the only way to see both halves. It also
-// makes the result independent of the order samples arrived in.
-func (s *telemetryService) closeBackfilledLaps(ctx context.Context, sess *model.Session) error {
+// The device's own timing wins wherever it sent some: it detected the
+// finish-line crossings at full GPS rate, which is both more precise than
+// anything recoverable from the samples and the number the driver already saw.
+// It is also the only way a lap can arrive unclosed, since a lap derived from
+// its own samples always looks complete.
+//
+// The fallback for a lap the client did not describe comes from the samples
+// already stored rather than the request body: a lap spanning a chunk boundary
+// has half its samples in an earlier request, and asking the database is the
+// only way to see both halves. It also makes the result independent of the
+// order samples arrived in.
+func (s *telemetryService) closeBackfilledLaps(
+	ctx context.Context,
+	sess *model.Session,
+	clientLaps map[int]model.BackfillLapInput,
+) error {
 	bounds, err := s.repo.LapBoundsBySessionID(ctx, sess.ID)
 	if err != nil {
 		return fmt.Errorf("lap bounds: %w", err)
@@ -384,11 +465,18 @@ func (s *telemetryService) closeBackfilledLaps(ctx context.Context, sess *model.
 	ownsSession := sess.UploadID != nil
 
 	for _, lap := range laps {
-		b, ok := bounds[lap.LapNumber]
-		if !ok {
+		if lap.EndedAt != nil && !ownsSession {
 			continue
 		}
-		if lap.EndedAt != nil && !ownsSession {
+		if client, ok := clientLaps[lap.LapNumber]; ok {
+			endedAt, durationMS := client.Timing()
+			if err := s.repo.SetLapTiming(ctx, lap.ID, client.StartedAt, endedAt, durationMS); err != nil {
+				return fmt.Errorf("set timing for lap %d: %w", lap.LapNumber, err)
+			}
+			continue
+		}
+		b, ok := bounds[lap.LapNumber]
+		if !ok {
 			continue
 		}
 		if err := s.repo.SetLapBounds(ctx, lap.ID, b.StartedAt, b.EndedAt); err != nil {

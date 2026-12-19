@@ -2707,6 +2707,27 @@ const docTemplate = `{
                 }
             }
         },
+        "model.BackfillLapInput": {
+            "type": "object",
+            "required": [
+                "started_at"
+            ],
+            "properties": {
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "ended_at": {
+                    "description": "EndedAt and DurationMS are absent together for an unclosed lap.\nDurationMS is the authority on how long the lap took: measured on-device\nas an interval, it survives a device clock the absolute timestamps do\nnot.",
+                    "type": "string"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
         "model.BackfillSessionInput": {
             "type": "object",
             "required": [
@@ -2728,6 +2749,13 @@ const docTemplate = `{
                 "final": {
                     "description": "Final marks the last chunk. Laps are closed and the summary dispatched\nonly once it arrives, so a lap spanning a chunk boundary gets its true\nduration instead of freezing at the first chunk's edge. Defaults to true,\nwhich is what makes a single-request upload complete on arrival.",
                     "type": "boolean"
+                },
+                "laps": {
+                    "description": "Laps is the device's own lap timing, and it is what the laps table is\nbuilt from when present. Send it on the final chunk: it is read only\nonce the upload completes, and a chunk that carries it without being\nfinal has no effect.\n\nOmit it entirely and lap bounds are derived from sample timestamps\ninstead, which is what an older client gets. That fallback cannot see an\nunclosed lap and is short by up to one sample interval per lap, so it is\na compatibility path rather than an equivalent one. A lap number here\nthat no sample carries is simply ignored.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.BackfillLapInput"
+                    }
                 },
                 "samples": {
                     "description": "At most 50,000 samples per request (about 17.5 MB). A longer recording is\nuploaded as several chunks; see ChunkIndex.",
@@ -3970,6 +3998,10 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "score_control": {
+                    "type": "number"
+                },
+                "score_execution": {
+                    "description": "ScoreExecution is how near the best clean lap came to the theoretical\nbest (the sum of best segment times), 0-10.",
                     "type": "number"
                 },
                 "score_handling": {

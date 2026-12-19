@@ -24,7 +24,7 @@ func TestSeededLapsDeriveBackToTheirOwnShape(t *testing.T) {
 	}
 
 	rng := rand.New(rand.NewSource(1)) //nolint:gosec // deterministic on purpose
-	samples := buildSession(shape, time.Now().Add(-time.Hour), 8, true, rng)
+	samples, _, _ := buildSession(shape, time.Now().Add(-time.Hour), 8, lapPlan{}, true, false, rng)
 
 	byLap := map[int][]model.GeoPoint{}
 	order := []int{}
@@ -62,6 +62,59 @@ func TestSeededLapsDeriveBackToTheirOwnShape(t *testing.T) {
 	}
 }
 
+// The lap-time flags only mean anything if the laps that come out land where
+// they were asked to, so assert on the generated times rather than on the pace
+// arithmetic behind them.
+func TestRequestedLapTimingIsHonoured(t *testing.T) {
+	shape := &trackShape{
+		label:   "test",
+		points:  oval(model.GeoPoint{Lat: 39.235, Lng: -77.972}, 400, 80),
+		lengthM: 2*400 + 2*math.Pi*80,
+	}
+
+	plan := lapPlan{
+		target: 40 * time.Second,
+		spread: 900 * time.Millisecond,
+		min:    39 * time.Second,
+		max:    42 * time.Second,
+	}
+	rng := rand.New(rand.NewSource(3)) //nolint:gosec
+	_, _, laps := buildSession(shape, time.Now().Add(-time.Hour), 12, plan, false, false, rng)
+
+	if len(laps) != 12 {
+		t.Fatalf("got %d racing lap times, want 12", len(laps))
+	}
+
+	total := time.Duration(0)
+	for i, lap := range laps {
+		// The generator steps in tenths of a second, so a lap can overshoot its
+		// bound by at most one step.
+		if lap < plan.min-100*time.Millisecond || lap > plan.max+100*time.Millisecond {
+			t.Errorf("lap %d took %s, outside the requested %s–%s", i+1, lap, plan.min, plan.max)
+		}
+		total += lap
+	}
+
+	// Twelve draws around a 40s mean should average close to it; a full second
+	// out would mean the calibration, not the scatter, is off.
+	average := total / time.Duration(len(laps))
+	if delta := average - plan.target; delta < -time.Second || delta > time.Second {
+		t.Errorf("laps averaged %s, want about %s", average, plan.target)
+	}
+
+	// Scatter, not twelve identical laps.
+	same := true
+	for _, lap := range laps[1:] {
+		if lap != laps[0] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Error("every lap took exactly the same time; --lap-variance did nothing")
+	}
+}
+
 func TestSeededSessionLooksLikeARealOne(t *testing.T) {
 	shape := &trackShape{
 		label:   "test",
@@ -69,7 +122,7 @@ func TestSeededSessionLooksLikeARealOne(t *testing.T) {
 		lengthM: 2*400 + 2*math.Pi*80,
 	}
 	rng := rand.New(rand.NewSource(2)) //nolint:gosec
-	samples := buildSession(shape, time.Now().Add(-time.Hour), 5, true, rng)
+	samples, _, _ := buildSession(shape, time.Now().Add(-time.Hour), 5, lapPlan{}, true, false, rng)
 
 	lapStart := map[int]float64{}
 	lapEnd := map[int]float64{}
@@ -109,5 +162,126 @@ func TestSeededSessionLooksLikeARealOne(t *testing.T) {
 	// changed, and playback forward-fills the rest.
 	if obd == 0 || obd > len(samples)/2 {
 		t.Errorf("%d of %d samples carry OBD; want a sparse minority", obd, len(samples))
+	}
+}
+
+// testOval is the circuit the lap-timing tests are driven round.
+func testOval() *trackShape {
+	centre := model.GeoPoint{Lat: 39.235, Lng: -77.972}
+	const straight, radius = 400.0, 80.0
+	return &trackShape{
+		label:   "test",
+		points:  oval(centre, straight, radius),
+		lengthM: 2*straight + 2*math.Pi*radius,
+	}
+}
+
+// Reported lap timing has to describe the samples it was sent with, or the
+// server stores bounds that no telemetry supports.
+func TestBuildSessionReportsTimingForEveryLap(t *testing.T) {
+	rng := rand.New(rand.NewSource(7)) //nolint:gosec // deterministic on purpose
+	start := time.Now().Add(-time.Hour)
+	samples, timings, _ := buildSession(testOval(), start, 4, lapPlan{}, false, false, rng)
+
+	// An out-lap and four racing laps, each closed with a positive duration.
+	if len(timings) != 5 {
+		t.Fatalf("got %d lap timings, want 5", len(timings))
+	}
+	for i, lap := range timings {
+		if lap.LapNumber != i {
+			t.Errorf("timing %d reports lap_number %d", i, lap.LapNumber)
+		}
+		if lap.EndedAt == nil || lap.DurationMS == nil {
+			t.Fatalf("lap %d is unclosed, but no in-lap was asked for", lap.LapNumber)
+		}
+		if *lap.DurationMS <= 0 {
+			t.Errorf("lap %d has duration %dms", lap.LapNumber, *lap.DurationMS)
+		}
+	}
+
+	// Each lap's window must contain its own samples and nobody else's.
+	for _, s := range samples {
+		lap := timings[s.LapNumber]
+		if s.RecordedAt.Before(lap.StartedAt) || s.RecordedAt.After(*lap.EndedAt) {
+			t.Fatalf("a lap %d sample at %s falls outside [%s, %s]",
+				s.LapNumber, s.RecordedAt, lap.StartedAt, *lap.EndedAt)
+		}
+	}
+}
+
+// The device's own duration is the point of sending laps at all: it must be
+// longer than the span of the samples, which loses the final interval.
+func TestBuildSessionTimingBeatsSampleDerivedBounds(t *testing.T) {
+	rng := rand.New(rand.NewSource(11)) //nolint:gosec // deterministic on purpose
+	samples, timings, _ := buildSession(testOval(), time.Now().Add(-time.Hour), 3, lapPlan{}, false, false, rng)
+
+	first, last := map[int]time.Time{}, map[int]time.Time{}
+	for _, s := range samples {
+		if t0, seen := first[s.LapNumber]; !seen || s.RecordedAt.Before(t0) {
+			first[s.LapNumber] = s.RecordedAt
+		}
+		if t1, seen := last[s.LapNumber]; !seen || s.RecordedAt.After(t1) {
+			last[s.LapNumber] = s.RecordedAt
+		}
+	}
+
+	for _, lap := range timings {
+		derived := last[lap.LapNumber].Sub(first[lap.LapNumber]).Milliseconds()
+		if int64(*lap.DurationMS) <= derived {
+			t.Errorf("lap %d: reported %dms is not longer than the %dms its samples span",
+				lap.LapNumber, *lap.DurationMS, derived)
+		}
+	}
+}
+
+func TestBuildSessionInLapIsStartedButNeverClosed(t *testing.T) {
+	rng := rand.New(rand.NewSource(13)) //nolint:gosec // deterministic on purpose
+	shape := testOval()
+	samples, timings, _ := buildSession(shape, time.Now().Add(-time.Hour), 4, lapPlan{}, false, true, rng)
+
+	// The out-lap, four racing laps, and the in-lap.
+	if len(timings) != 6 {
+		t.Fatalf("got %d lap timings, want 6 with an in-lap", len(timings))
+	}
+
+	in := timings[len(timings)-1]
+	if in.LapNumber != 5 {
+		t.Errorf("in-lap is lap %d, want 5", in.LapNumber)
+	}
+	if in.EndedAt != nil || in.DurationMS != nil {
+		t.Error("the in-lap is closed; it never crossed the line")
+	}
+	if in.StartedAt.IsZero() {
+		t.Error("the in-lap has no start")
+	}
+
+	// Every earlier lap still closes: an in-lap must not be contagious.
+	for _, lap := range timings[:len(timings)-1] {
+		if lap.EndedAt == nil {
+			t.Errorf("lap %d is unclosed; only the in-lap may be", lap.LapNumber)
+		}
+	}
+
+	// It has to be a real but partial stretch of driving. Too few samples and
+	// the classifier throws it out as invalid before ever calling it an in-lap.
+	inSamples := 0
+	for _, s := range samples {
+		if s.LapNumber == in.LapNumber {
+			inSamples++
+		}
+	}
+	if inSamples < 30 {
+		t.Errorf("the in-lap carries %d samples, too few to analyse", inSamples)
+	}
+
+	full := 0
+	for _, s := range samples {
+		if s.LapNumber == 1 {
+			full++
+		}
+	}
+	if inSamples >= full {
+		t.Errorf("the in-lap is %d samples against a full lap's %d; it should be partial",
+			inSamples, full)
 	}
 }

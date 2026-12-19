@@ -460,3 +460,58 @@ func TestGetConfigGeometryForSession(t *testing.T) {
 
 	_ = trackID
 }
+
+func TestSetLapTiming(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+
+	closed, err := repo.CreateLap(ctx, sess.ID, 1, base)
+	require.NoError(t, err)
+	open, err := repo.CreateLap(ctx, sess.ID, 2, base.Add(90*time.Second))
+	require.NoError(t, err)
+
+	// A duration that is deliberately not the difference of the timestamps: the
+	// device's own interval is the authority, and deriving it here would quietly
+	// discard the precision this method exists to preserve.
+	ended := base.Add(90 * time.Second)
+	durationMS := 90_120
+	require.NoError(t, repo.SetLapTiming(ctx, closed.ID, base, &ended, &durationMS))
+
+	// The in-lap. Nil for both, which needs the explicit casts to survive
+	// Postgres's type inference.
+	require.NoError(t, repo.SetLapTiming(ctx, open.ID, base.Add(90*time.Second), nil, nil))
+
+	laps, err := repo.ListLapsBySessionID(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, laps, 2)
+
+	byNumber := map[int]model.Lap{}
+	for _, l := range laps {
+		byNumber[l.LapNumber] = l
+	}
+
+	one := byNumber[1]
+	require.NotNil(t, one.EndedAt)
+	require.NotNil(t, one.DurationMS)
+	assert.Equal(t, durationMS, *one.DurationMS, "the device's duration is stored verbatim")
+	assert.True(t, one.StartedAt.Equal(base))
+
+	two := byNumber[2]
+	assert.Nil(t, two.EndedAt, "an unclosed lap keeps a null end")
+	assert.Nil(t, two.DurationMS, "an unclosed lap has no duration")
+
+	// Replaying the final chunk must not reopen a closed lap or close an open
+	// one, so re-applying the same timing lands on the same row twice.
+	require.NoError(t, repo.SetLapTiming(ctx, open.ID, base.Add(90*time.Second), nil, nil))
+	again, err := repo.GetLapByID(ctx, open.ID)
+	require.NoError(t, err)
+	assert.Nil(t, again.EndedAt)
+}

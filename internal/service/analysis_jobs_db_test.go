@@ -225,3 +225,25 @@ func (d *spyDoorbell) Dispatch(_ context.Context, delay time.Duration) error {
 type failingComputer struct{}
 
 func (failingComputer) Compute(context.Context, uuid.UUID) error { return assert.AnError }
+
+func TestJobs_RescoreRecomputesPreV4Summaries(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	d1 := time.Date(2026, 8, 3, 14, 0, 0, 0, time.UTC)
+	d2 := time.Date(2026, 8, 17, 14, 0, 0, 0, time.UTC)
+
+	early := f.session(t, d1, 88_000, 88_400, 88_900)
+	later := f.session(t, d2, 90_000, 90_500, 91_000)
+	require.NoError(t, f.runner.EnqueueSummary(ctx, f.userID, early.ID))
+	require.NoError(t, f.runner.EnqueueSummary(ctx, f.userID, later.ID))
+	f.drain(t)
+	require.Equal(t, model.ScoreVersionV3, f.summary(t, later.ID).ScoreVersion)
+
+	// Age the stored row to v3, then trigger a rescore of the layout.
+	_, err := f.db.Exec(`UPDATE session_summaries SET score_version = 3 WHERE session_id = $1`, later.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.runner.EnqueueRescore(ctx, f.userID, f.configID, nil))
+	f.drain(t)
+
+	assert.Equal(t, model.ScoreVersionV3, f.summary(t, later.ID).ScoreVersion, "recomputed, not just relabelled")
+}

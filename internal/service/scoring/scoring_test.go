@@ -157,7 +157,7 @@ func TestConsistency(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, reason := scoring.Consistency(tt.durations, p)
+			got, reason := scoring.Consistency(laps(tt.durations...), p)
 			if tt.want == nil {
 				assert.Nil(t, got)
 				assert.Equal(t, tt.wantReason, reason)
@@ -179,8 +179,8 @@ func TestConsistency_SurvivesOneOutlier(t *testing.T) {
 	tight := []int{90000, 90200, 90100, 90050, 89950, 90150, 90000}
 	withOutlier := append(append([]int(nil), tight...), 120000)
 
-	base, _ := scoring.Consistency(tight, p)
-	spoiled, _ := scoring.Consistency(withOutlier, p)
+	base, _ := scoring.Consistency(laps(tight...), p)
+	spoiled, _ := scoring.Consistency(laps(withOutlier...), p)
 	require.NotNil(t, base)
 	require.NotNil(t, spoiled)
 
@@ -192,8 +192,8 @@ func TestConsistency_TighterSpreadScoresHigher(t *testing.T) {
 	t.Parallel()
 	p := params()
 
-	tight, _ := scoring.Consistency([]int{90000, 90100, 89900, 90050, 89950}, p)
-	loose, _ := scoring.Consistency([]int{90000, 93000, 87000, 91500, 88500}, p)
+	tight, _ := scoring.Consistency(laps(90000, 90100, 89900, 90050, 89950), p)
+	loose, _ := scoring.Consistency(laps(90000, 93000, 87000, 91500, 88500), p)
 	require.NotNil(t, tight)
 	require.NotNil(t, loose)
 	assert.Greater(t, *tight, *loose)
@@ -427,13 +427,13 @@ func TestOverall(t *testing.T) {
 		{Score: nil, Weight: p.WeightPace},
 		{Score: ptr(8.0), Weight: p.WeightConsistency},
 		{Score: ptr(6.0), Weight: p.WeightControl},
-		{Score: ptr(4.0), Weight: p.WeightImprovement},
+		{Score: ptr(4.0), Weight: p.WeightExecution},
 	}, 0.9, p)
 	require.NotNil(t, overall)
 	assert.Empty(t, reason)
 
-	want := (8.0*p.WeightConsistency + 6.0*p.WeightControl + 4.0*p.WeightImprovement) /
-		(p.WeightConsistency + p.WeightControl + p.WeightImprovement)
+	want := (8.0*p.WeightConsistency + 6.0*p.WeightControl + 4.0*p.WeightExecution) /
+		(p.WeightConsistency + p.WeightControl + p.WeightExecution)
 	assert.InDelta(t, want, *overall, 0.001)
 
 	// The confidence gate is stricter than the null policy: every sub-score
@@ -454,3 +454,43 @@ func TestOverall(t *testing.T) {
 
 func ptr(v float64) *float64 { return &v }
 func intPtr(v int) *int      { return &v }
+
+// laps numbers durations 1..n.
+func laps(ms ...int) []scoring.LapTime {
+	out := make([]scoring.LapTime, len(ms))
+	for i, d := range ms {
+		out[i] = scoring.LapTime{LapNumber: i + 1, DurationMS: d}
+	}
+	return out
+}
+
+func TestExecution(t *testing.T) {
+	t.Parallel()
+	p := params()
+	ms := func(v int) *int { return &v }
+
+	tests := []struct {
+		name       string
+		best       int
+		theo       *int
+		laps       int
+		want       *float64
+		wantReason string
+	}{
+		{"no gap", 90000, ms(90000), 5, ptr(10.0), ""},
+		{"1.5% gap halves", 91350, ms(90000), 5, ptr(5.0), ""},
+		{"best below theoretical clamps", 89990, ms(90000), 5, ptr(10.0), ""},
+		{"no segments", 90000, nil, 5, nil, model.ReasonNoSegments},
+		{"two laps", 90000, ms(90000), 2, nil, model.ReasonInsufficientLaps},
+	}
+	for _, tt := range tests {
+		got, reason := scoring.Execution(tt.best, tt.theo, tt.laps, p)
+		if tt.want == nil {
+			assert.Nil(t, got, tt.name)
+			assert.Equal(t, tt.wantReason, reason, tt.name)
+			continue
+		}
+		require.NotNil(t, got, tt.name)
+		assert.InDelta(t, *tt.want, *got, 0.01, tt.name)
+	}
+}

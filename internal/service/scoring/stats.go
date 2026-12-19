@@ -126,3 +126,27 @@ func span(values []float64) float64 {
 	}
 	return hi - lo
 }
+
+// detrendedMAD is relativeMAD of the residuals around the Theil–Sen line, as a
+// fraction of the median of y (the lap time, not the residual). Reports false
+// when no trend can be fitted or the median is not positive.
+func detrendedMAD(x, y []float64) (float64, bool) {
+	slope, ok := theilSen(x, y)
+	if !ok {
+		return 0, false
+	}
+	m := median(y)
+	if m <= 0 {
+		return 0, false
+	}
+	residuals := make([]float64, len(y))
+	for i := range y {
+		residuals[i] = y[i] - slope*x[i]
+	}
+	rm := median(residuals)
+	deviations := make([]float64, len(residuals))
+	for i, r := range residuals {
+		deviations[i] = math.Abs(r - rm)
+	}
+	return 1.4826 * median(deviations) / m, true
+}

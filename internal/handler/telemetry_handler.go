@@ -542,6 +542,10 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for laps")
+		return
+	}
 
 	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
 		h.respondTelemetryError(c, err, "get session for list laps")
@@ -574,6 +578,10 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 func (h *TelemetryHandler) listSamples(c *gin.Context) {
 	sessionID, userID, ok := h.sessionAndUser(c)
 	if !ok {
+		return
+	}
+	if _, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID); err != nil {
+		h.respondTelemetryError(c, err, "get session for samples")
 		return
 	}
 

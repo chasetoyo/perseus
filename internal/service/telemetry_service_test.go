@@ -230,6 +230,20 @@ func (f *fakeTelemetryRepo) SetLapBounds(_ context.Context, lapID uuid.UUID, sta
 	return nil
 }
 
+// SetLapTiming stores what the device measured, nils included — an unclosed lap
+// is written as an unclosed lap rather than left at whatever it held before.
+func (f *fakeTelemetryRepo) SetLapTiming(_ context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error {
+	for _, l := range f.laps {
+		if l.ID == lapID {
+			l.StartedAt = startedAt
+			l.EndedAt = endedAt
+			l.DurationMS = durationMS
+			return nil
+		}
+	}
+	return nil
+}
+
 // LapBoundsBySessionID mirrors the real GROUP BY: bounds come from the stored
 // samples, so a lap whose samples arrived across two chunks reports the span of
 // both rather than of whichever request finished last.
@@ -1056,4 +1070,227 @@ func TestListSessionChanges_ResyncWhenTooManyWereDeletedForOneResponse(t *testin
 	require.NoError(t, err)
 	assert.True(t, resp.ResyncRequired)
 	assert.Empty(t, resp.DeletedIDs)
+}
+
+// ── Client-supplied lap timing ───────────────────────────────────────────────
+
+// lapOf builds one closed lap of client timing.
+func lapOf(number int, startedAt time.Time, duration time.Duration) model.BackfillLapInput {
+	ended := startedAt.Add(duration)
+	ms := int(duration.Milliseconds())
+	return model.BackfillLapInput{
+		LapNumber:  number,
+		StartedAt:  startedAt,
+		EndedAt:    &ended,
+		DurationMS: &ms,
+	}
+}
+
+// The device timed the lap at full GPS rate; the samples are a sparse record of
+// it. Where the two disagree the device wins, or the API reports a lap time the
+// driver never saw.
+func TestBackfill_ClientLapTimingOverridesSampleBounds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	now := time.Now()
+
+	lapStart := now.Add(-5 * time.Minute)
+	lastSample := lapStart.Add(90 * time.Second)
+
+	// The crossing happened 120ms after the final sample was written.
+	const trueLap = 90*time.Second + 120*time.Millisecond
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Laps:        []model.BackfillLapInput{lapOf(1, lapStart, trueLap)},
+		Samples: []model.IngestSampleInput{
+			{LapNumber: 1, RecordedAt: lapStart, ElapsedS: 0},
+			{LapNumber: 1, RecordedAt: lastSample, ElapsedS: 90},
+		},
+	})
+	require.NoError(t, err)
+
+	lap := findLap(t, repo, 1)
+	require.NotNil(t, lap.DurationMS)
+	assert.Equal(t, int(trueLap.Milliseconds()), *lap.DurationMS,
+		"the device's own duration should be stored, not the span of its samples")
+	require.NotNil(t, lap.EndedAt)
+	assert.True(t, lap.EndedAt.After(lastSample), "the lap ends at the crossing, after the last sample")
+}
+
+// The in-lap: the client says this lap never closed, and only the client can.
+func TestBackfill_UnclosedClientLapStaysOpenAndClassifiesAsIn(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	now := time.Now()
+
+	lap1Start := now.Add(-5 * time.Minute)
+	inLapStart := lap1Start.Add(90 * time.Second)
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Laps: []model.BackfillLapInput{
+			lapOf(1, lap1Start, 90*time.Second),
+			{LapNumber: 2, StartedAt: inLapStart},
+		},
+		Samples: []model.IngestSampleInput{
+			{LapNumber: 1, RecordedAt: lap1Start, ElapsedS: 0},
+			{LapNumber: 1, RecordedAt: inLapStart, ElapsedS: 90},
+			{LapNumber: 2, RecordedAt: inLapStart, ElapsedS: 90},
+			{LapNumber: 2, RecordedAt: inLapStart.Add(40 * time.Second), ElapsedS: 130},
+		},
+	})
+	require.NoError(t, err)
+
+	in := findLap(t, repo, 2)
+	assert.Nil(t, in.EndedAt, "an unclosed lap must not be given an end")
+	assert.Nil(t, in.DurationMS, "an unclosed lap has no duration")
+
+	// And the classifier must call it what it is. Left closed, its 40s would
+	// undercut the 90s racing lap and become the session's best.
+	quality, _ := classifyOne(in)
+	assert.Equal(t, model.LapQualityIn, quality)
+
+	assert.NotNil(t, findLap(t, repo, 1).EndedAt, "the completed lap still closes")
+}
+
+// Absent laps are the older-client path, and must keep working exactly as before.
+func TestBackfill_WithoutClientLapsFallsBackToSampleBounds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	now := time.Now()
+
+	lapStart := now.Add(-5 * time.Minute)
+	lapEnd := lapStart.Add(90 * time.Second)
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Samples: []model.IngestSampleInput{
+			{LapNumber: 1, RecordedAt: lapStart, ElapsedS: 0},
+			{LapNumber: 1, RecordedAt: lapEnd, ElapsedS: 90},
+		},
+	})
+	require.NoError(t, err)
+
+	lap := findLap(t, repo, 1)
+	require.NotNil(t, lap.EndedAt)
+	assert.True(t, lap.EndedAt.Equal(lapEnd))
+	require.NotNil(t, lap.DurationMS)
+	assert.Equal(t, 90_000, *lap.DurationMS)
+}
+
+// A lap the client did not describe still gets its bounds from the samples, so
+// a partial laps array cannot leave laps untimed.
+func TestBackfill_LapsNotDescribedByTheClientFallBackIndividually(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	now := time.Now()
+
+	lap1Start := now.Add(-5 * time.Minute)
+	lap2Start := lap1Start.Add(90 * time.Second)
+	lap2End := lap2Start.Add(88 * time.Second)
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   now.Add(-10 * time.Minute),
+		EndedAt:     now,
+		Laps:        []model.BackfillLapInput{lapOf(1, lap1Start, 90*time.Second)},
+		Samples: []model.IngestSampleInput{
+			{LapNumber: 1, RecordedAt: lap1Start, ElapsedS: 0},
+			{LapNumber: 1, RecordedAt: lap2Start, ElapsedS: 90},
+			{LapNumber: 2, RecordedAt: lap2Start, ElapsedS: 90},
+			{LapNumber: 2, RecordedAt: lap2End, ElapsedS: 178},
+		},
+	})
+	require.NoError(t, err)
+
+	lap2 := findLap(t, repo, 2)
+	require.NotNil(t, lap2.EndedAt, "an undescribed lap still closes from its samples")
+	assert.True(t, lap2.EndedAt.Equal(lap2End))
+}
+
+// Bad timing does not stay in its own session: it writes a personal best and
+// becomes the benchmark later sessions are scored against. Reject it loudly.
+func TestBackfill_RejectsMalformedClientLaps(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	start := now.Add(-5 * time.Minute)
+	ended := start.Add(90 * time.Second)
+	negative, positive := -1, 90_000
+
+	cases := map[string][]model.BackfillLapInput{
+		"negative lap number": {{LapNumber: -1, StartedAt: start}},
+		"missing start":       {{LapNumber: 1}},
+		"duplicate lap":       {lapOf(1, start, time.Minute), lapOf(1, start, time.Minute)},
+		"end before start": {{
+			LapNumber: 1, StartedAt: ended, EndedAt: &start,
+		}},
+		// A duration is a claim the lap closed, so it cannot come without one.
+		"duration without end": {{
+			LapNumber: 1, StartedAt: start, DurationMS: &positive,
+		}},
+		"non-positive duration": {{
+			LapNumber: 1, StartedAt: start, EndedAt: &ended, DurationMS: &negative,
+		}},
+		// An unclosed lap ends the session, so one in the middle means the
+		// client mislabelled a crossing and a real lap would vanish.
+		"unclosed lap in the middle": {
+			{LapNumber: 1, StartedAt: start},
+			lapOf(2, ended, time.Minute),
+		},
+		"two unclosed laps": {
+			{LapNumber: 1, StartedAt: start},
+			{LapNumber: 2, StartedAt: ended},
+		},
+	}
+
+	for name, laps := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: newFakeRepo()})
+			_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+				SessionType: model.SessionTypeCircuit,
+				StartedAt:   now.Add(-10 * time.Minute),
+				EndedAt:     now,
+				Laps:        laps,
+				Samples:     []model.IngestSampleInput{sampleInput(1)},
+			})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, model.ErrBadRequest), "want ErrBadRequest, got %v", err)
+		})
+	}
+}
+
+// findLap returns the stored lap with the given number, failing the test if the
+// backfill never created it.
+func findLap(t *testing.T, repo *fakeTelemetryRepo, lapNumber int) *model.Lap {
+	t.Helper()
+	for _, l := range repo.laps {
+		if l.LapNumber == lapNumber {
+			return l
+		}
+	}
+	t.Fatalf("lap %d was never created", lapNumber)
+	return nil
+}
+
+// classifyOne runs the real classifier over a single lap. The telemetry rules
+// are skipped for a lap with no samples, which leaves the timing rules — the
+// ones that decide out and in — deciding on their own.
+func classifyOne(lap *model.Lap) (quality, reason string) {
+	out := service.ClassifyLaps([]model.Lap{*lap}, nil, service.DefaultLapClassifierParams())
+	if out[0].QualityReason != nil {
+		reason = *out[0].QualityReason
+	}
+	return out[0].Quality, reason
 }
