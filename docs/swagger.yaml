@@ -989,6 +989,11 @@ definitions:
         type: number
       score_control:
         type: number
+      score_execution:
+        description: |-
+          ScoreExecution is how near the best clean lap came to the theoretical
+          best (the sum of best segment times), 0-10.
+        type: number
       score_handling:
         description: |-
           ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes

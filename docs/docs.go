@@ -3972,6 +3972,10 @@ const docTemplate = `{
                 "score_control": {
                     "type": "number"
                 },
+                "score_execution": {
+                    "description": "ScoreExecution is how near the best clean lap came to the theoretical\nbest (the sum of best segment times), 0-10.",
+                    "type": "number"
+                },
                 "score_handling": {
                     "description": "ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes\nit and is what a client should read; it keeps being written for one\nrelease so the app can migrate without a flag day, and is dropped once it\nhas. Its counterpart ScorePerformance is already gone — it had held a\nliteral null since Phase 0, so there was nothing for a client to migrate\noff, and ScorePace is its honest replacement.\n\nDeprecated: read ScoreControl instead.",
                     "type": "number"
