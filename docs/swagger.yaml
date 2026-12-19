@@ -977,6 +977,11 @@ definitions:
     properties:
       avg_lap_ms:
         type: integer
+      avg_speed_mph:
+        description: |-
+          AvgSpeedMPH is distance over time spent moving, so a red light does not
+          drag it down. Null when the car never moved.
+        type: number
       best_lap_ms:
         type: integer
       clean_lap_count:
@@ -998,6 +1003,12 @@ definitions:
         description: |-
           CornerCount is how many corners the config offered this session, or null
           when it carried none.
+        type: integer
+      duration_ms:
+        description: |-
+          DurationMS is the session's elapsed time from its first sample to its
+          last. Unlike TotalTimeMS, which sums clean laps, it exists for a free
+          drive too.
         type: integer
       id:
         type: string

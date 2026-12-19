@@ -3957,6 +3957,10 @@ const docTemplate = `{
                 "avg_lap_ms": {
                     "type": "integer"
                 },
+                "avg_speed_mph": {
+                    "description": "AvgSpeedMPH is distance over time spent moving, so a red light does not\ndrag it down. Null when the car never moved.",
+                    "type": "number"
+                },
                 "best_lap_ms": {
                     "type": "integer"
                 },
@@ -3975,6 +3979,10 @@ const docTemplate = `{
                 },
                 "corner_count": {
                     "description": "CornerCount is how many corners the config offered this session, or null\nwhen it carried none.",
+                    "type": "integer"
+                },
+                "duration_ms": {
+                    "description": "DurationMS is the session's elapsed time from its first sample to its\nlast. Unlike TotalTimeMS, which sums clean laps, it exists for a free\ndrive too.",
                     "type": "integer"
                 },
                 "id": {
