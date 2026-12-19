@@ -427,6 +427,15 @@ func (r *analysisJobRunner) rescore(ctx context.Context, job model.AnalysisJob) 
 		if err != nil {
 			return fmt.Errorf("load summary %s: %w", sess.ID, err)
 		}
+		// A pre-v4 row would recombine old sub-scores under the new weights and
+		// stay labelled with the old version, so recompute it from scratch.
+		if summary.ScoreVersion < model.ScoreVersionV3 {
+			if err := r.computer.Compute(ctx, sess.ID); err != nil {
+				return fmt.Errorf("recompute summary %s: %w", sess.ID, err)
+			}
+			changed++
+			continue
+		}
 		ref := r.progress.ResolvePaceReference(ctx, sess, r.params.Scoring)
 		if !RescorePace(summary, ref, r.params.Scoring) {
 			continue
