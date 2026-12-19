@@ -247,14 +247,19 @@ func traceChannel(requested string) (string, error) {
 		return model.TraceChannelSpeed, nil
 	case model.TraceChannelLatG:
 		return model.TraceChannelLatG, nil
+	case model.TraceChannelLongG:
+		return model.TraceChannelLongG, nil
 	default:
 		return "", fmt.Errorf("unknown channel %q: %w", requested, model.ErrBadRequest)
 	}
 }
 
 func channelValue(s model.TelemetrySample, channel string) float64 {
-	if channel == model.TraceChannelLatG {
+	switch channel {
+	case model.TraceChannelLatG:
 		return math.Abs(s.AccelY)
+	case model.TraceChannelLongG:
+		return s.AccelX
 	}
 	return s.SpeedMPH
 }

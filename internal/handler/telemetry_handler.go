@@ -234,14 +234,17 @@ func (h *TelemetryHandler) getGG(c *gin.Context) {
 // @Description  session on a map. min and max are returned so the client can build a
 // @Description  colour scale without a second pass over the points.
 // @Description
-// @Description  channel is speed (default) or lat_g; lat_g needs the accelerometer
+// @Description  channel is speed (default), lat_g or long_g; the G channels need the accelerometer
 // @Description  frame to have been aligned to mean anything. Pass lap to restrict the
 // @Description  trace to one lap.
+// @Description
+// @Description  Points carry no gap marker: a time gap of more than 5 s between
+// @Description  consecutive points (elapsed_s) is a GPS dropout, so split the line there.
 // @Tags         Telemetry
 // @Produce      json
 // @Security     OAuth2Password
 // @Param        sessionID  path      string  true   "Session ID"
-// @Param        channel    query     string  false  "speed (default) or lat_g"
+// @Param        channel    query     string  false  "speed (default), lat_g or long_g"
 // @Param        lap        query     int     false  "Lap number filter"
 // @Param        points     query     int     false  "Point budget (50-2000, default 600)"
 // @Success      200        {object}  model.TraceResponse

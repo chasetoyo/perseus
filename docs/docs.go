@@ -1156,7 +1156,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default) or lat_g; lat_g needs the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.",
+                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default), lat_g or long_g; the G channels need the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.\n\nPoints carry no gap marker: a time gap of more than 5 s between\nconsecutive points (elapsed_s) is a GPS dropout, so split the line there.",
                 "produces": [
                     "application/json"
                 ],
@@ -1174,7 +1174,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "speed (default) or lat_g",
+                        "description": "speed (default), lat_g or long_g",
                         "name": "channel",
                         "in": "query"
                     },
@@ -4175,6 +4175,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "distance_m": {
+                    "description": "DistanceM is distance along the config's racing line, so it is absent\nfor a free drive.",
                     "type": "number"
                 },
                 "elapsed_s": {

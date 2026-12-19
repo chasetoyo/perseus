@@ -254,3 +254,17 @@ func TestGetTrace_KeepsEndpointsPeakAndShortStop(t *testing.T) {
 		}
 	}
 }
+
+func TestGetTrace_LongGChannelIsSigned(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(100, 1.0)
+	samples[10].AccelX = -1.9
+	samples[20].AccelX = 1.6
+	out, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+		GetTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channel: model.TraceChannelLongG})
+	require.NoError(t, err)
+
+	assert.Equal(t, model.TraceChannelLongG, out.Channel)
+	assert.InDelta(t, -1.9, out.Min, 1e-9)
+	assert.InDelta(t, 1.6, out.Max, 1e-9)
+}
