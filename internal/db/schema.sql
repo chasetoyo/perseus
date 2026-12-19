@@ -378,6 +378,8 @@ CREATE TABLE public.session_summaries (
     gps_accuracy_p75_m double precision,
     sample_rate_hz double precision,
     score_execution double precision,
+    duration_ms integer,
+    avg_speed_mph double precision,
     CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
@@ -446,6 +448,20 @@ COMMENT ON COLUMN public.session_summaries.gps_accuracy_p75_m IS '75th-percentil
 --
 
 COMMENT ON COLUMN public.session_summaries.score_execution IS 'How close the best clean lap came to the theoretical best, 0-10. Null when there are too few clean laps or no segments.';
+
+
+--
+-- Name: COLUMN session_summaries.duration_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.duration_ms IS 'Elapsed time from first to last sample. Present for free drives, which have no lap times.';
+
+
+--
+-- Name: COLUMN session_summaries.avg_speed_mph; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.avg_speed_mph IS 'Distance over time spent above the moving-speed floor.';
 
 
 --
@@ -1450,4 +1466,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261215000002'),
     ('20261215000003'),
     ('20261217000001'),
-    ('20261218000001');
+    ('20261218000001'),
+    ('20261219000001');

@@ -977,6 +977,11 @@ definitions:
     properties:
       avg_lap_ms:
         type: integer
+      avg_speed_mph:
+        description: |-
+          AvgSpeedMPH is distance over time spent moving, so a red light does not
+          drag it down. Null when the car never moved.
+        type: number
       best_lap_ms:
         type: integer
       clean_lap_count:
@@ -998,6 +1003,12 @@ definitions:
         description: |-
           CornerCount is how many corners the config offered this session, or null
           when it carried none.
+        type: integer
+      duration_ms:
+        description: |-
+          DurationMS is the session's elapsed time from its first sample to its
+          last. Unlike TotalTimeMS, which sums clean laps, it exists for a free
+          drive too.
         type: integer
       id:
         type: string
@@ -1165,6 +1176,9 @@ definitions:
   model.TracePoint:
     properties:
       distance_m:
+        description: |-
+          DistanceM is distance along the config's racing line, so it is absent
+          for a free drive.
         type: number
       elapsed_s:
         type: number
@@ -2151,16 +2165,19 @@ paths:
         session on a map. min and max are returned so the client can build a
         colour scale without a second pass over the points.
 
-        channel is speed (default) or lat_g; lat_g needs the accelerometer
+        channel is speed (default), lat_g or long_g; the G channels need the accelerometer
         frame to have been aligned to mean anything. Pass lap to restrict the
         trace to one lap.
+
+        Points carry no gap marker: a time gap of more than 5 s between
+        consecutive points (elapsed_s) is a GPS dropout, so split the line there.
       parameters:
       - description: Session ID
         in: path
         name: sessionID
         required: true
         type: string
-      - description: speed (default) or lat_g
+      - description: speed (default), lat_g or long_g
         in: query
         name: channel
         type: string

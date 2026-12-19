@@ -259,7 +259,7 @@ type DeltaQueryParams struct {
 // TraceQueryParams are the query filters for
 // GET /sessions/:id/analysis/trace.
 type TraceQueryParams struct {
-	// Channel is "speed" (the default) or "lat_g".
+	// Channel is "speed" (the default), "lat_g" or "long_g".
 	Channel string `form:"channel"`
 	// Lap restricts the trace to one lap. Omitted, the whole session is
 	// returned.
@@ -324,6 +324,8 @@ type GGResponse struct {
 type TracePoint struct {
 	Lat       float64  `json:"lat"`
 	Lng       float64  `json:"lng"`
+	// DistanceM is distance along the config's racing line, so it is absent
+	// for a free drive.
 	DistanceM *float64 `json:"distance_m,omitempty"`
 	ElapsedS  float64  `json:"elapsed_s"`
 	LapNumber *int     `json:"lap_number,omitempty"`
@@ -337,6 +339,9 @@ const (
 	// TraceChannelLatG is absolute lateral acceleration in G, which needs
 	// accelerometer frame alignment to mean anything.
 	TraceChannelLatG = "lat_g"
+	// TraceChannelLongG is signed longitudinal acceleration in G (braking
+	// negative), with the same alignment caveat as lat_g.
+	TraceChannelLongG = "long_g"
 )
 
 // TraceResponse is a downsampled GPS trace coloured by one channel.

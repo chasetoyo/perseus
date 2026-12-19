@@ -1156,7 +1156,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default) or lat_g; lat_g needs the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.",
+                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default), lat_g or long_g; the G channels need the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.\n\nPoints carry no gap marker: a time gap of more than 5 s between\nconsecutive points (elapsed_s) is a GPS dropout, so split the line there.",
                 "produces": [
                     "application/json"
                 ],
@@ -1174,7 +1174,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "speed (default) or lat_g",
+                        "description": "speed (default), lat_g or long_g",
                         "name": "channel",
                         "in": "query"
                     },
@@ -3957,6 +3957,10 @@ const docTemplate = `{
                 "avg_lap_ms": {
                     "type": "integer"
                 },
+                "avg_speed_mph": {
+                    "description": "AvgSpeedMPH is distance over time spent moving, so a red light does not\ndrag it down. Null when the car never moved.",
+                    "type": "number"
+                },
                 "best_lap_ms": {
                     "type": "integer"
                 },
@@ -3975,6 +3979,10 @@ const docTemplate = `{
                 },
                 "corner_count": {
                     "description": "CornerCount is how many corners the config offered this session, or null\nwhen it carried none.",
+                    "type": "integer"
+                },
+                "duration_ms": {
+                    "description": "DurationMS is the session's elapsed time from its first sample to its\nlast. Unlike TotalTimeMS, which sums clean laps, it exists for a free\ndrive too.",
                     "type": "integer"
                 },
                 "id": {
@@ -4167,6 +4175,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "distance_m": {
+                    "description": "DistanceM is distance along the config's racing line, so it is absent\nfor a free drive.",
                     "type": "number"
                 },
                 "elapsed_s": {
