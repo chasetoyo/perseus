@@ -438,7 +438,7 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	}
 
 	consistency, consistencyReason := scoring.Consistency(durations, p)
-	controlResult := scoring.ScoreControl(in.samples, p)
+	controlResult := scoring.ScoreControl(samplesForLaps(in.samples, clean), p)
 	control, controlReason := controlResult.Score, controlResult.Reason
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)
 
@@ -601,6 +601,26 @@ func cleanLaps(laps []model.Lap) []model.Lap {
 			if l.LapNumber > 0 && l.EndedAt != nil && l.DurationMS != nil && *l.DurationMS > 0 {
 				out = append(out, l)
 			}
+		}
+	}
+	return out
+}
+
+// samplesForLaps keeps the samples driven on the given laps, so out-laps,
+// cool-downs and traffic cannot shape Control. With no laps at all (a free
+// drive) every sample is kept, since there is nothing to filter by.
+func samplesForLaps(samples []model.TelemetrySample, laps []model.Lap) []model.TelemetrySample {
+	if len(laps) == 0 {
+		return samples
+	}
+	keep := make(map[int]bool, len(laps))
+	for _, l := range laps {
+		keep[l.LapNumber] = true
+	}
+	var out []model.TelemetrySample
+	for _, smp := range samples {
+		if smp.LapNumber != nil && keep[*smp.LapNumber] {
+			out = append(out, smp)
 		}
 	}
 	return out

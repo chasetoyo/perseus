@@ -351,6 +351,38 @@ func TestCompute_PersistsLapClassification(t *testing.T) {
 	assert.Equal(t, 1, *s.LapCount)
 }
 
+func TestCompute_Control_UsesCleanLapSamplesOnly(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+
+	var cleanSamples []model.TelemetrySample
+	for lapNum := 1; lapNum <= 5; lapNum++ {
+		repo.laps = append(repo.laps, closedLap(sessionID, lapNum, 90000))
+		lapSamples := flyingLapSamples(sessionID, lapNum, 90000, float64(lapNum*95), 100)
+		cleanSamples = append(cleanSamples, lapSamples...)
+		repo.samples = append(repo.samples, lapSamples...)
+	}
+	// An out-lap of jerky, high-g driving that must not reach Control.
+	repo.laps = append(repo.laps, closedLap(sessionID, 0, 90000))
+	for i := 0; i < 900; i++ {
+		g := 1.5
+		if i%2 == 0 {
+			g = -1.5
+		}
+		repo.samples = append(repo.samples, telemetryAt(sessionID, 0, float64(i)/10, 60, g))
+	}
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	want := scoring.ScoreControl(cleanSamples, service.DefaultAnalysisParams().Scoring)
+	s := repo.summaries[sessionID]
+	require.NotNil(t, want.Score)
+	require.NotNil(t, s.ScoreControl)
+	assert.InDelta(t, *want.Score, *s.ScoreControl, 1e-9)
+}
+
 func TestCompute_ScoresOnlyCleanLaps(t *testing.T) {
 	t.Parallel()
 	sessionID := uuid.New()
