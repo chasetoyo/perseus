@@ -158,14 +158,8 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 		return out, nil
 	}
 
-	stride := 1
-	limit := tracePoints(params.Points)
-	if len(filtered) > limit {
-		stride = int(math.Ceil(float64(len(filtered)) / float64(limit)))
-	}
-
 	first := true
-	for i := 0; i < len(filtered); i += stride {
+	for _, i := range traceIndices(filtered, channel, tracePoints(params.Points)) {
 		sample := filtered[i]
 		value := channelValue(sample, channel)
 		out.Points = append(out.Points, model.TracePoint{
@@ -185,6 +179,45 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 		first = false
 	}
 	return out, nil
+}
+
+// traceIndices picks at most limit sample indices, in time order. The first and
+// last samples are always kept, and each bucket of the interior keeps its
+// min and max value, so peaks and short stops survive downsampling.
+func traceIndices(samples []model.TelemetrySample, channel string, limit int) []int {
+	n := len(samples)
+	if n <= limit {
+		idx := make([]int, n)
+		for i := range idx {
+			idx[i] = i
+		}
+		return idx
+	}
+	interior := n - 2
+	buckets := (limit - 2) / 2
+	idx := make([]int, 0, 2*buckets+2)
+	idx = append(idx, 0)
+	for b := 0; b < buckets; b++ {
+		lo, hi := 1+b*interior/buckets, 1+(b+1)*interior/buckets
+		minI, maxI := lo, lo
+		for i := lo; i < hi; i++ {
+			v := channelValue(samples[i], channel)
+			if v < channelValue(samples[minI], channel) {
+				minI = i
+			}
+			if v > channelValue(samples[maxI], channel) {
+				maxI = i
+			}
+		}
+		if minI > maxI {
+			minI, maxI = maxI, minI
+		}
+		idx = append(idx, minI)
+		if maxI != minI {
+			idx = append(idx, maxI)
+		}
+	}
+	return append(idx, n-1)
 }
 
 // alignedSamples loads a session's samples and puts them in the vehicle frame.

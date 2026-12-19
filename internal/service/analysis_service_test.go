@@ -222,3 +222,35 @@ func TestGetTrace_NoSamplesIsAnEmptyTrace(t *testing.T) {
 	assert.NotNil(t, out.Points, "an empty trace serialises as [] rather than null")
 	assert.Empty(t, out.Points)
 }
+
+func TestGetTrace_KeepsEndpointsPeakAndShortStop(t *testing.T) {
+	t.Parallel()
+	for _, lap := range []bool{false, true} {
+		samples := loadedSamples(18_000, 1.0)
+		for i := range samples {
+			samples[i].SpeedMPH = 40
+		}
+		for i := 9001; i < 9031; i++ { // 3 s stop at 10 Hz, off any stride
+			samples[i].SpeedMPH = 0
+		}
+		samples[12_347].SpeedMPH = 88.8
+		params := model.TraceQueryParams{}
+		if lap {
+			l := 1
+			params.Lap = &l
+		}
+		out, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+			GetTrace(context.Background(), uuid.New(), params)
+		require.NoError(t, err)
+
+		require.LessOrEqual(t, len(out.Points), 600)
+		assert.Equal(t, samples[0].Lat, out.Points[0].Lat)
+		assert.Equal(t, samples[len(samples)-1].Lat, out.Points[len(out.Points)-1].Lat)
+		assert.Equal(t, samples[len(samples)-1].ElapsedS, out.Points[len(out.Points)-1].ElapsedS)
+		assert.InDelta(t, 88.8, out.Max, 1e-9)
+		assert.InDelta(t, 0, out.Min, 1e-9)
+		for i := 1; i < len(out.Points); i++ {
+			assert.Less(t, out.Points[i-1].ElapsedS, out.Points[i].ElapsedS)
+		}
+	}
+}
