@@ -164,14 +164,16 @@ type Params struct {
 
 	// ── Overall ───────────────────────────────────────────────────────────
 
-	// Weights of the four sub-scores. The weight of a null sub-score is
-	// redistributed across the survivors, so a first-ever visit to a track —
+	// Weights of the four weighted sub-scores. The weight of a null sub-score
+	// is redistributed across the survivors, so a first-ever visit to a track —
 	// where Pace has no reference — yields a correctly-scaled overall over
-	// three scores rather than a penalty for the missing fourth.
+	// three scores rather than a penalty for the missing fourth. Improvement is
+	// reported but deliberately unweighted: it overlaps Consistency, and a flat
+	// session would otherwise be capped.
 	WeightPace        float64
 	WeightConsistency float64
 	WeightControl     float64
-	WeightImprovement float64
+	WeightExecution   float64
 
 	// ── Deprecated v1.5 handling ──────────────────────────────────────────
 
@@ -219,9 +221,9 @@ func DefaultParams() Params {
 		MinConfidence:         0.30,
 
 		WeightPace:        0.35,
-		WeightConsistency: 0.30,
-		WeightControl:     0.20,
-		WeightImprovement: 0.15,
+		WeightConsistency: 0.25,
+		WeightControl:     0.25,
+		WeightExecution:   0.15,
 
 		MinSamplesForHandling: 2,
 		HandlingZeroJerkGPerS: 3.0,

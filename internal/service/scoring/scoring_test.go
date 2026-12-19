@@ -427,13 +427,13 @@ func TestOverall(t *testing.T) {
 		{Score: nil, Weight: p.WeightPace},
 		{Score: ptr(8.0), Weight: p.WeightConsistency},
 		{Score: ptr(6.0), Weight: p.WeightControl},
-		{Score: ptr(4.0), Weight: p.WeightImprovement},
+		{Score: ptr(4.0), Weight: p.WeightExecution},
 	}, 0.9, p)
 	require.NotNil(t, overall)
 	assert.Empty(t, reason)
 
-	want := (8.0*p.WeightConsistency + 6.0*p.WeightControl + 4.0*p.WeightImprovement) /
-		(p.WeightConsistency + p.WeightControl + p.WeightImprovement)
+	want := (8.0*p.WeightConsistency + 6.0*p.WeightControl + 4.0*p.WeightExecution) /
+		(p.WeightConsistency + p.WeightControl + p.WeightExecution)
 	assert.InDelta(t, want, *overall, 0.001)
 
 	// The confidence gate is stricter than the null policy: every sub-score

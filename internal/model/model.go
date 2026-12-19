@@ -711,6 +711,10 @@ const (
 	// benchmark, Consistency on rMAD, Control on the friction circle,
 	// Improvement on a robust trend, and confidence as a first-class output.
 	ScoreVersionV2 = 3
+	// ScoreVersionV3 is the v3 scorer: Consistency measured around the lap-time
+	// trend, Control on clean-lap samples, Execution (best lap vs theoretical
+	// best) added, and Improvement reported but unweighted.
+	ScoreVersionV3 = 4
 )
 
 // Rungs of the Pace reference ladder, recorded on the summary so a client can

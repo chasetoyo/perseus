@@ -373,7 +373,7 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 	s := &model.SessionSummary{
 		ID:           uuid.New(),
 		SessionID:    in.sessionID,
-		ScoreVersion: model.ScoreVersionV2,
+		ScoreVersion: model.ScoreVersionV3,
 		ScoreReasons: make(model.ScoreReasons),
 	}
 
@@ -505,7 +505,7 @@ func applyOverall(s *model.SessionSummary, p scoring.Params) {
 		{Score: s.ScorePace, Weight: p.WeightPace},
 		{Score: s.ScoreConsistency, Weight: p.WeightConsistency},
 		{Score: s.ScoreControl, Weight: p.WeightControl},
-		{Score: s.ScoreImprovement, Weight: p.WeightImprovement},
+		{Score: s.ScoreExecution, Weight: p.WeightExecution},
 	}, confidence, p)
 	s.ScoreOverall = overall
 	delete(s.ScoreReasons, "score_overall")
