@@ -157,7 +157,7 @@ func TestConsistency(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, reason := scoring.Consistency(tt.durations, p)
+			got, reason := scoring.Consistency(laps(tt.durations...), p)
 			if tt.want == nil {
 				assert.Nil(t, got)
 				assert.Equal(t, tt.wantReason, reason)
@@ -179,8 +179,8 @@ func TestConsistency_SurvivesOneOutlier(t *testing.T) {
 	tight := []int{90000, 90200, 90100, 90050, 89950, 90150, 90000}
 	withOutlier := append(append([]int(nil), tight...), 120000)
 
-	base, _ := scoring.Consistency(tight, p)
-	spoiled, _ := scoring.Consistency(withOutlier, p)
+	base, _ := scoring.Consistency(laps(tight...), p)
+	spoiled, _ := scoring.Consistency(laps(withOutlier...), p)
 	require.NotNil(t, base)
 	require.NotNil(t, spoiled)
 
@@ -192,8 +192,8 @@ func TestConsistency_TighterSpreadScoresHigher(t *testing.T) {
 	t.Parallel()
 	p := params()
 
-	tight, _ := scoring.Consistency([]int{90000, 90100, 89900, 90050, 89950}, p)
-	loose, _ := scoring.Consistency([]int{90000, 93000, 87000, 91500, 88500}, p)
+	tight, _ := scoring.Consistency(laps(90000, 90100, 89900, 90050, 89950), p)
+	loose, _ := scoring.Consistency(laps(90000, 93000, 87000, 91500, 88500), p)
 	require.NotNil(t, tight)
 	require.NotNil(t, loose)
 	assert.Greater(t, *tight, *loose)
@@ -454,3 +454,12 @@ func TestOverall(t *testing.T) {
 
 func ptr(v float64) *float64 { return &v }
 func intPtr(v int) *int      { return &v }
+
+// laps numbers durations 1..n.
+func laps(ms ...int) []scoring.LapTime {
+	out := make([]scoring.LapTime, len(ms))
+	for i, d := range ms {
+		out[i] = scoring.LapTime{LapNumber: i + 1, DurationMS: d}
+	}
+	return out
+}

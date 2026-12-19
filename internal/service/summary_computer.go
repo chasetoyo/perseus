@@ -430,14 +430,12 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 		lapReason = model.ReasonNoLaps
 	}
 
-	durations := make([]int, 0, len(clean))
 	lapTimes := make([]scoring.LapTime, 0, len(clean))
 	for _, l := range clean {
-		durations = append(durations, *l.DurationMS)
 		lapTimes = append(lapTimes, scoring.LapTime{LapNumber: l.LapNumber, DurationMS: *l.DurationMS})
 	}
 
-	consistency, consistencyReason := scoring.Consistency(durations, p)
+	consistency, consistencyReason := scoring.Consistency(lapTimes, p)
 	controlResult := scoring.ScoreControl(samplesForLaps(in.samples, clean), p)
 	control, controlReason := controlResult.Score, controlResult.Reason
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)

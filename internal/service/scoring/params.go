@@ -49,6 +49,10 @@ type Params struct {
 	// consistency score. Two laps have a spread but not a distribution.
 	MinLapsForConsistency int
 
+	// MinLapsForDetrend is the fewest clean laps a trend is trusted for
+	// removal from Consistency; below it Theil–Sen is broken by one outlier.
+	MinLapsForDetrend int
+
 	// ConsistencyHalvingRMAD is the relative median absolute deviation at
 	// which the score halves. The halving curve reflects how lap-time spread
 	// actually distributes: the gap between 0.6% and 1.2% matters to a driver,
@@ -178,6 +182,7 @@ func DefaultParams() Params {
 		PaceScalingExponent: 0.35,
 
 		MinLapsForConsistency:  3,
+		MinLapsForDetrend:      5,
 		ConsistencyHalvingRMAD: 0.012,
 
 		GripSectors:             16,

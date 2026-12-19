@@ -20,24 +20,38 @@ import (
 // The gap between 0.6% and 1.2% is something a driver can feel; the gap between
 // 4% and 6% is not, and a linear ramp would spend most of its range there.
 //
+// From MinLapsForDetrend laps the spread is measured around the driver's
+// Theil–Sen trend, so steadily improving (or fading) is not punished as
+// inconsistency — Improvement reports the trend. The result is the smaller of
+// the raw and detrended spreads.
+//
 // Returns nil below MinLapsForConsistency clean laps. The session-level number
 // is the headline; the useful output is per-segment consistency, which names
 // the corner the driver cannot repeat.
-func Consistency(durationsMS []int, p Params) (*float64, string) {
-	if len(durationsMS) < p.MinLapsForConsistency {
+func Consistency(laps []LapTime, p Params) (*float64, string) {
+	if len(laps) < p.MinLapsForConsistency {
 		return nil, model.ReasonInsufficientLaps
 	}
 
-	values := make([]float64, len(durationsMS))
-	for i, d := range durationsMS {
-		values[i] = float64(d)
+	numbers := make([]float64, len(laps))
+	values := make([]float64, len(laps))
+	for i, l := range laps {
+		numbers[i] = float64(l.LapNumber)
+		values[i] = float64(l.DurationMS)
 	}
 
-	rMAD, ok := relativeMAD(values)
+	spread, ok := relativeMAD(values)
 	if !ok {
 		return nil, model.ReasonInsufficientLaps
 	}
+	if len(laps) >= p.MinLapsForDetrend {
+		// Never worse than raw: detrending may only remove the penalty for a
+		// trend, not add one.
+		if detrended, ok := detrendedMAD(numbers, values); ok {
+			spread = math.Min(spread, detrended)
+		}
+	}
 
-	score := clamp(10*math.Pow(0.5, rMAD/p.ConsistencyHalvingRMAD), 0, 10)
+	score := clamp(10*math.Pow(0.5, spread/p.ConsistencyHalvingRMAD), 0, 10)
 	return &score, ""
 }
