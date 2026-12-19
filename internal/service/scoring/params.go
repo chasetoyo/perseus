@@ -43,6 +43,13 @@ type Params struct {
 	// corners and corners are not power-limited.
 	PaceScalingExponent float64
 
+	// ── Execution ─────────────────────────────────────────────────────────
+
+	// ExecutionHalvingPct is the percentage gap between best lap and
+	// theoretical best at which the score halves: 0% → 10, 1.5% → 5, 3% → 2.5.
+	// The gap grows with segment count and lap count, so this is a first guess.
+	ExecutionHalvingPct float64
+
 	// ── Consistency ───────────────────────────────────────────────────────
 
 	// MinLapsForConsistency is the fewest clean laps that can support a
@@ -181,6 +188,7 @@ func DefaultParams() Params {
 		PaceTanhScale:       0.04,
 		PaceScalingExponent: 0.35,
 
+		ExecutionHalvingPct:    1.5,
 		MinLapsForConsistency:  3,
 		MinLapsForDetrend:      5,
 		ConsistencyHalvingRMAD: 0.012,

@@ -447,6 +447,8 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	handling, handlingReason := scoring.Handling(in.samples, p)
 
 	s.ScoreConsistency = consistency
+	execution, executionReason := scoring.Execution(bestCleanMS(s), s.TheoreticalBestMS, len(clean), p)
+	s.ScoreExecution = execution
 	s.ScoreControl = control
 	s.ControlGripScore = controlResult.Grip
 	s.ControlSmoothScore = controlResult.Smoothness
@@ -456,6 +458,7 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	applyPace(s, in.reference, lapReason, p)
 	recordReason(s, "score_consistency", consistency, overrideLapReason(consistencyReason, lapReason))
 	recordReason(s, "score_control", control, controlReason)
+	recordReason(s, "score_execution", execution, overrideLapReason(executionReason, lapReason))
 	recordReason(s, "score_improvement", improvement, overrideLapReason(improvementReason, lapReason))
 	recordReason(s, "score_handling", handling, handlingReason)
 
@@ -469,15 +472,19 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	applyOverall(s, p)
 }
 
+// bestCleanMS is the session's best clean lap, or 0 when it has none.
+func bestCleanMS(s *model.SessionSummary) int {
+	if s.BestLapMS == nil {
+		return 0
+	}
+	return *s.BestLapMS
+}
+
 // applyPace scores the session's best clean lap against reference and records
 // what it was measured against. Shared by the full pipeline and by RescorePace,
 // so a re-score is the same arithmetic as the first score and nothing else.
 func applyPace(s *model.SessionSummary, reference *scoring.Reference, lapReason string, p scoring.Params) {
-	bestCleanMS := 0
-	if s.BestLapMS != nil {
-		bestCleanMS = *s.BestLapMS
-	}
-	pace, reason := scoring.Pace(bestCleanMS, reference, p)
+	pace, reason := scoring.Pace(bestCleanMS(s), reference, p)
 	s.ScorePace = pace
 	s.PaceReferenceMS, s.PaceReferenceSource = nil, nil
 	if reference != nil {

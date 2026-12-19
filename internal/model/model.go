@@ -737,6 +737,9 @@ const (
 	// gains one when personal bests land (plan F8); until then performance
 	// has nothing honest to compare against.
 	ReasonNoReference = "no_reference"
+	// ReasonNoSegments means the layout has no segments, so no theoretical
+	// best exists for Execution to compare the best lap against.
+	ReasonNoSegments = "no_segments"
 	// ReasonNoSubscores means every sub-score was null, so the weighted
 	// overall has no inputs.
 	ReasonNoSubscores = "no_subscores"
@@ -811,9 +814,12 @@ type SessionSummary struct {
 	TopAccelG        *float64         `db:"top_accel_g"       json:"top_accel_g,omitempty"`
 	SectorTimesMS    *json.RawMessage `db:"sector_times_ms"   json:"sector_times_ms,omitempty" swaggertype:"object"`
 	ScoreConsistency *float64         `db:"score_consistency" json:"score_consistency,omitempty"`
-	ScoreOverall     *float64         `db:"score_overall"     json:"score_overall,omitempty"`
-	ScoreVersion     int              `db:"score_version"     json:"score_version"`
-	ScoreReasons     ScoreReasons     `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
+	// ScoreExecution is how near the best clean lap came to the theoretical
+	// best (the sum of best segment times), 0-10.
+	ScoreExecution *float64     `db:"score_execution" json:"score_execution,omitempty"`
+	ScoreOverall   *float64     `db:"score_overall"     json:"score_overall,omitempty"`
+	ScoreVersion   int          `db:"score_version"     json:"score_version"`
+	ScoreReasons   ScoreReasons `db:"score_reasons"     json:"score_reasons,omitempty" swaggertype:"object"`
 
 	// ScoreHandling is the last deprecated v1.5 field. ScoreControl supersedes
 	// it and is what a client should read; it keeps being written for one

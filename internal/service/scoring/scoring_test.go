@@ -463,3 +463,34 @@ func laps(ms ...int) []scoring.LapTime {
 	}
 	return out
 }
+
+func TestExecution(t *testing.T) {
+	t.Parallel()
+	p := params()
+	ms := func(v int) *int { return &v }
+
+	tests := []struct {
+		name       string
+		best       int
+		theo       *int
+		laps       int
+		want       *float64
+		wantReason string
+	}{
+		{"no gap", 90000, ms(90000), 5, ptr(10.0), ""},
+		{"1.5% gap halves", 91350, ms(90000), 5, ptr(5.0), ""},
+		{"best below theoretical clamps", 89990, ms(90000), 5, ptr(10.0), ""},
+		{"no segments", 90000, nil, 5, nil, model.ReasonNoSegments},
+		{"two laps", 90000, ms(90000), 2, nil, model.ReasonInsufficientLaps},
+	}
+	for _, tt := range tests {
+		got, reason := scoring.Execution(tt.best, tt.theo, tt.laps, p)
+		if tt.want == nil {
+			assert.Nil(t, got, tt.name)
+			assert.Equal(t, tt.wantReason, reason, tt.name)
+			continue
+		}
+		require.NotNil(t, got, tt.name)
+		assert.InDelta(t, *tt.want, *got, 0.01, tt.name)
+	}
+}
