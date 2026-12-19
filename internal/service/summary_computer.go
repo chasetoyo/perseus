@@ -14,6 +14,9 @@ import (
 )
 
 const (
+	// mphPerMS converts metres per second to miles per hour.
+	mphPerMS = 2.2369362920544
+
 	// maxDistanceGapS bounds the elapsed gap between two fixes that may be
 	// treated as consecutive when accumulating ground distance. Across a
 	// longer gap the straight line between two points is not the path the car
@@ -403,6 +406,7 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 		if distance := totalDistanceM(in.samples); distance > 0 {
 			s.TotalDistanceM = &distance
 		}
+		applyDriveStats(s, in.samples, in.params.Scoring.ControlMinSpeedMPH)
 	}
 
 	applyScores(s, in, clean, p)
@@ -684,6 +688,33 @@ func totalDistanceM(samples []model.TelemetrySample) float64 {
 		)
 	}
 	return total
+}
+
+// applyDriveStats fills the lap-independent figures a free drive is reported
+// on: elapsed duration, and average speed over the time spent moving.
+func applyDriveStats(s *model.SessionSummary, samples []model.TelemetrySample, minMovingMPH float64) {
+	if len(samples) < 2 {
+		return
+	}
+	if elapsed := samples[len(samples)-1].ElapsedS - samples[0].ElapsedS; elapsed > 0 {
+		ms := int(math.Round(elapsed * 1000))
+		s.DurationMS = &ms
+	}
+	if s.TotalDistanceM == nil {
+		return
+	}
+	// Same gap rule as totalDistanceM, so distance and time cover the same span.
+	moving := 0.0
+	for i := 1; i < len(samples); i++ {
+		dt := samples[i].ElapsedS - samples[i-1].ElapsedS
+		if dt > 0 && dt <= maxDistanceGapS && samples[i].SpeedMPH >= minMovingMPH {
+			moving += dt
+		}
+	}
+	if moving > 0 {
+		mph := *s.TotalDistanceM / moving * mphPerMS
+		s.AvgSpeedMPH = &mph
+	}
 }
 
 // gpsAccuracyP75M is the session's 75th-percentile reported accuracy. p75

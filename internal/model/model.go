@@ -869,6 +869,15 @@ type SessionSummary struct {
 	// The headline number for a free drive, which has no lap times to report.
 	TotalDistanceM *float64 `db:"total_distance_m" json:"total_distance_m,omitempty"`
 
+	// DurationMS is the session's elapsed time from its first sample to its
+	// last. Unlike TotalTimeMS, which sums clean laps, it exists for a free
+	// drive too.
+	DurationMS *int `db:"duration_ms" json:"duration_ms,omitempty"`
+
+	// AvgSpeedMPH is distance over time spent moving, so a red light does not
+	// drag it down. Null when the car never moved.
+	AvgSpeedMPH *float64 `db:"avg_speed_mph" json:"avg_speed_mph,omitempty"`
+
 	// CornerCount is how many corners the config offered this session, or null
 	// when it carried none.
 	CornerCount *int `db:"corner_count" json:"corner_count,omitempty"`

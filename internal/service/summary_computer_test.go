@@ -284,6 +284,35 @@ func TestCompute_TotalDistance_SumsGroundCovered(t *testing.T) {
 	assert.InDelta(t, 111.2, *s.TotalDistanceM, 1.0)
 }
 
+// A free drive has no laps, so its duration and average speed must come from
+// the samples. The first second is spent parked and must not dilute the
+// average: moving time, not elapsed time, is the divisor.
+func TestCompute_FreeDrive_DurationAndMovingAverageSpeed(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+
+	// 2 s parked, then 10 steps of 0.1 s, each ~11.1 m north.
+	for i := 0; i <= 20; i++ {
+		speed, lat := 0.0, 0.0
+		if i > 10 {
+			speed, lat = 60.0, float64(i-10)*0.0001
+		}
+		s := telemetryAt(sessionID, 0, float64(i)/10, speed, 0.0)
+		s.Lat = lat
+		repo.samples = append(repo.samples, s)
+	}
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s.DurationMS)
+	assert.Equal(t, 2000, *s.DurationMS)
+	require.NotNil(t, s.AvgSpeedMPH)
+	assert.InDelta(t, 111.2/1.0*2.2369, *s.AvgSpeedMPH, 1.0)
+}
+
 // A free drive has no laps at all, which is its defining shape rather than a
 // defect. The three lap-based scores must be null with a reason that says so,
 // and the summary must still carry the measurements that describe the drive.
