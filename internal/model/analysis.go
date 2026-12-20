@@ -261,6 +261,9 @@ type DeltaQueryParams struct {
 type TraceQueryParams struct {
 	// Channel is "speed" (the default), "lat_g" or "long_g".
 	Channel string `form:"channel"`
+	// Channels is a comma separated list of up to MaxTraceChannels channel
+	// ids. Set, it selects the multi-channel response and Channel is ignored.
+	Channels string `form:"channels"`
 	// Lap restricts the trace to one lap. Omitted, the whole session is
 	// returned.
 	Lap *int `form:"lap"`
@@ -342,6 +345,17 @@ const (
 	// TraceChannelLongG is signed longitudinal acceleration in G (braking
 	// negative), with the same alignment caveat as lat_g.
 	TraceChannelLongG = "long_g"
+	// TraceChannelAltitude is altitude in metres.
+	TraceChannelAltitude = "altitude"
+	// TraceChannelAccelZ is vertical acceleration in G.
+	TraceChannelAccelZ = "accel_z"
+	// TraceChannelOBDPrefix prefixes an OBD channel: "obd:Engine RPM" reads
+	// the "Engine RPM" key of the sample's obd object.
+	TraceChannelOBDPrefix = "obd:"
+
+	// MaxTraceChannels caps one multi-channel request: three graphs plus the
+	// map's colour channel.
+	MaxTraceChannels = 4
 )
 
 // TraceResponse is a downsampled GPS trace coloured by one channel.
@@ -357,4 +371,35 @@ type TraceResponse struct {
 	Min       float64      `json:"min"`
 	Max       float64      `json:"max"`
 	Points    []TracePoint `json:"points"`
+}
+
+// TraceChannel describes one channel of a MultiTraceResponse. Min and Max are
+// over the returned points, and null when the channel has no reading in any.
+type TraceChannel struct {
+	ID   string   `json:"id"`
+	Unit string   `json:"unit"`
+	Min  *float64 `json:"min"`
+	Max  *float64 `json:"max"`
+}
+
+// MultiTracePoint is one point of a multi-channel trace. Values[i] is
+// Channels[i]'s reading here, or null where the channel had none (an OBD
+// channel before its first update or across a dropout), so the client can
+// break the line rather than draw a drop to zero.
+type MultiTracePoint struct {
+	Lat       float64    `json:"lat"`
+	Lng       float64    `json:"lng"`
+	DistanceM *float64   `json:"distance_m,omitempty"`
+	ElapsedS  float64    `json:"elapsed_s"`
+	LapNumber *int       `json:"lap_number,omitempty"`
+	Values    []*float64 `json:"values"`
+}
+
+// MultiTraceResponse is a downsampled GPS trace carrying several channels,
+// with each position sent once rather than once per channel.
+type MultiTraceResponse struct {
+	SessionID uuid.UUID         `json:"session_id"`
+	LapNumber *int              `json:"lap_number,omitempty"`
+	Channels  []TraceChannel    `json:"channels"`
+	Points    []MultiTracePoint `json:"points"`
 }

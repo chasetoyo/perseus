@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -267,4 +268,168 @@ func TestGetTrace_LongGChannelIsSigned(t *testing.T) {
 	assert.Equal(t, model.TraceChannelLongG, out.Channel)
 	assert.InDelta(t, -1.9, out.Min, 1e-9)
 	assert.InDelta(t, 1.6, out.Max, 1e-9)
+}
+
+// ── Multi-channel trace ───────────────────────────────────────────────────────
+
+func obdJSON(t *testing.T, reading map[string]float64) *json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(reading)
+	require.NoError(t, err)
+	rm := json.RawMessage(raw)
+	return &rm
+}
+
+func TestGetMultiTrace_ValuesMatchSingleChannelCalls(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(5_000, 1.0)
+	for i := range samples {
+		samples[i].SpeedMPH = 40 + 20*math.Sin(float64(i)/37)
+	}
+	svc := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil)
+	ctx := context.Background()
+
+	multi, err := svc.GetMultiTrace(ctx, uuid.New(), model.TraceQueryParams{Channels: "speed,lat_g", Points: 800})
+	require.NoError(t, err)
+	require.Len(t, multi.Channels, 2)
+	assert.Equal(t, "mph", multi.Channels[0].Unit)
+	assert.Equal(t, "g", multi.Channels[1].Unit)
+
+	for c, channel := range []string{model.TraceChannelSpeed, model.TraceChannelLatG} {
+		single, err := svc.GetTrace(ctx, uuid.New(), model.TraceQueryParams{Channel: channel, Points: 800})
+		require.NoError(t, err)
+		byTime := map[float64]float64{}
+		for _, p := range single.Points {
+			byTime[p.ElapsedS] = p.Value
+		}
+		shared := 0
+		for _, p := range multi.Points {
+			if v, ok := byTime[p.ElapsedS]; ok {
+				shared++
+				require.NotNil(t, p.Values[c])
+				assert.InDelta(t, v, *p.Values[c], 1e-12)
+			}
+		}
+		assert.Greater(t, shared, 50)
+		// Global extremes survive the shared downsampling.
+		assert.InDelta(t, single.Min, *multi.Channels[c].Min, 1e-12)
+		assert.InDelta(t, single.Max, *multi.Channels[c].Max, 1e-12)
+	}
+	assert.LessOrEqual(t, len(multi.Points), 1000, "the union stays near the budget")
+	for i := 1; i < len(multi.Points); i++ {
+		assert.Less(t, multi.Points[i-1].ElapsedS, multi.Points[i].ElapsedS)
+	}
+}
+
+func TestGetMultiTrace_KeepsEachChannelsExtremes(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(18_000, 1.0)
+	for i := range samples {
+		samples[i].SpeedMPH = 40
+		samples[i].AltitudeM = 100
+	}
+	samples[3_333].SpeedMPH = 99
+	samples[14_001].AltitudeM = 250
+	samples[7_777].AltitudeM = 12
+
+	out, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+		GetMultiTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channels: "speed,altitude", Points: 600})
+	require.NoError(t, err)
+
+	assert.InDelta(t, 99, *out.Channels[0].Max, 1e-9)
+	assert.InDelta(t, 250, *out.Channels[1].Max, 1e-9)
+	assert.InDelta(t, 12, *out.Channels[1].Min, 1e-9)
+	assert.Equal(t, samples[0].ElapsedS, out.Points[0].ElapsedS)
+	assert.Equal(t, samples[len(samples)-1].ElapsedS, out.Points[len(out.Points)-1].ElapsedS)
+}
+
+func TestGetMultiTrace_OBDForwardFillsAndBreaksOnDropout(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(200, 1.0) // 10 Hz, elapsed 0.0 to 19.9
+	update := func(i int, rpm float64) {
+		samples[i].OBDUpdate = true
+		samples[i].OBD = obdJSON(t, map[string]float64{"Engine RPM": rpm})
+	}
+	update(20, 1000)  // t=2.0
+	update(40, 2000)  // t=4.0, then silence past 5 s
+	update(150, 3000) // t=15.0
+
+	out, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+		GetMultiTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channels: "obd:Engine RPM", Points: 2000})
+	require.NoError(t, err)
+	require.Len(t, out.Points, 200, "under budget every sample is returned")
+
+	value := func(i int) *float64 { return out.Points[i].Values[0] }
+	assert.Nil(t, value(0), "null before the first update")
+	assert.Nil(t, value(19))
+	assert.InDelta(t, 1000, *value(20), 0)
+	assert.InDelta(t, 1000, *value(39), 0, "forward-filled between updates")
+	assert.InDelta(t, 2000, *value(90), 0, "t=9.0 is exactly the 5 s hold")
+	assert.Nil(t, value(91), "null past the dropout rule")
+	assert.Nil(t, value(149))
+	assert.InDelta(t, 3000, *value(150), 0)
+	assert.Equal(t, "", out.Channels[0].Unit)
+	assert.InDelta(t, 1000, *out.Channels[0].Min, 0)
+	assert.InDelta(t, 3000, *out.Channels[0].Max, 0)
+}
+
+func TestGetMultiTrace_OBDCarriesAcrossALapBoundary(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(100, 1.0)
+	two := 2
+	for i := 50; i < len(samples); i++ {
+		samples[i].LapNumber = &two
+	}
+	samples[48].OBDUpdate = true
+	samples[48].OBD = obdJSON(t, map[string]float64{"Throttle Position (%)": 41})
+
+	out, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+		GetMultiTrace(context.Background(), uuid.New(),
+			model.TraceQueryParams{Channels: "obd:Throttle Position (%)", Lap: &two})
+	require.NoError(t, err)
+	require.NotNil(t, out.Points[0].Values[0], "a reading from the end of lap 1 carries into lap 2")
+	assert.InDelta(t, 41, *out.Points[0].Values[0], 0)
+}
+
+func TestGetMultiTrace_RejectsBadChannelLists(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(100, 1.0)
+	samples[5].OBDUpdate = true
+	samples[5].OBD = obdJSON(t, map[string]float64{"Engine RPM": 900})
+	svc := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil)
+
+	for _, channels := range []string{
+		"rpm",         // unknown
+		"speed,",      // empty id
+		"obd:",        // no key
+		"obd:Boost",   // key never recorded
+		"altitude",    // all-zero altitude is not recorded
+		"speed,speed", // repeated
+		"speed,lat_g,long_g,accel_z,obd:Engine RPM", // 5th channel
+	} {
+		_, err := svc.GetMultiTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channels: channels})
+		assert.ErrorIs(t, err, model.ErrBadRequest, channels)
+	}
+
+	_, err := svc.GetMultiTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channels: "obd:Boost"})
+	assert.ErrorContains(t, err, `"obd:Boost"`, "the error names the channel")
+}
+
+func TestTraceChannels(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(50, 1.0)
+	assert.Equal(t, []string{"speed", "lat_g", "long_g", "accel_z"}, service.TraceChannels(samples),
+		"no OBD adapter and no altitude")
+
+	samples[3].AltitudeM = 12
+	samples[7].OBD = obdJSON(t, map[string]float64{"Throttle Position (%)": 3, "Engine RPM": 900})
+	samples[9].OBD = obdJSON(t, map[string]float64{"Engine RPM": 950})
+	assert.Equal(t, []string{"speed", "lat_g", "long_g", "altitude", "accel_z",
+		"obd:Engine RPM", "obd:Throttle Position (%)"}, service.TraceChannels(samples))
+
+	for i := range samples {
+		samples[i].AccelX, samples[i].AccelY, samples[i].AccelZ = 0, 0, 0
+	}
+	assert.NotContains(t, service.TraceChannels(samples), "lat_g", "no accelerometer")
+	assert.Empty(t, service.TraceChannels(nil))
 }
