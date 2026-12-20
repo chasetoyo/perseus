@@ -927,7 +927,7 @@ func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, session
 		       score_pace, score_control, score_improvement, score_confidence,
 		       score_execution, control_grip_score, control_smooth_score,
 		       pace_reference_ms, pace_reference_source, total_distance_m,
-		       duration_ms, avg_speed_mph, corner_count, computed_at
+		       duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at
 		FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -950,9 +950,9 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_pace, score_control, score_improvement, score_confidence,
 			score_execution, control_grip_score, control_smooth_score,
 			pace_reference_ms, pace_reference_source, total_distance_m,
-			duration_ms, avg_speed_mph, corner_count, computed_at, created_at, updated_at
+			duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -983,6 +983,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			duration_ms           = EXCLUDED.duration_ms,
 			avg_speed_mph         = EXCLUDED.avg_speed_mph,
 			corner_count          = EXCLUDED.corner_count,
+			trace_channels        = EXCLUDED.trace_channels,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
@@ -993,7 +994,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		s.ScorePace, s.ScoreControl, s.ScoreImprovement, s.ScoreConfidence,
 		s.ScoreExecution, s.ControlGripScore, s.ControlSmoothScore,
 		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
-		s.DurationMS, s.AvgSpeedMPH, s.CornerCount, s.ComputedAt,
+		s.DurationMS, s.AvgSpeedMPH, s.CornerCount, s.TraceChannels, s.ComputedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)

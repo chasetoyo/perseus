@@ -672,6 +672,38 @@ definitions:
       username:
         type: string
     type: object
+  model.MultiTracePoint:
+    properties:
+      distance_m:
+        type: number
+      elapsed_s:
+        type: number
+      lap_number:
+        type: integer
+      lat:
+        type: number
+      lng:
+        type: number
+      values:
+        items:
+          type: number
+        type: array
+    type: object
+  model.MultiTraceResponse:
+    properties:
+      channels:
+        items:
+          $ref: '#/definitions/model.TraceChannel'
+        type: array
+      lap_number:
+        type: integer
+      points:
+        items:
+          $ref: '#/definitions/model.MultiTracePoint'
+        type: array
+      session_id:
+        type: string
+    type: object
   model.PersonalBestDetail:
     properties:
       achieved_at:
@@ -1095,6 +1127,14 @@ definitions:
         type: number
       total_time_ms:
         type: integer
+      trace_channels:
+        description: |-
+          TraceChannels lists the channel ids GET /analysis/trace can serve for
+          this session: the built-ins that were recorded, then "obd:<key>" for
+          each OBD key, sorted. Null on rows computed before it existed.
+        items:
+          type: string
+        type: array
     type: object
   model.SessionSummaryBrief:
     properties:
@@ -1172,6 +1212,17 @@ definitions:
         type: string
       speed_mph:
         type: number
+    type: object
+  model.TraceChannel:
+    properties:
+      id:
+        type: string
+      max:
+        type: number
+      min:
+        type: number
+      unit:
+        type: string
     type: object
   model.TracePoint:
     properties:
@@ -2171,6 +2222,15 @@ paths:
 
         Points carry no gap marker: a time gap of more than 5 s between
         consecutive points (elapsed_s) is a GPS dropout, so split the line there.
+
+        channels switches to the multi-channel response, model.MultiTraceResponse:
+        up to 4 comma separated ids from speed, lat_g, long_g, altitude, accel_z and
+        obd:<key> (an OBD key as the session recorded it, e.g. obd:Engine RPM).
+        Positions are sent once per point and values[i] is channels[i]'s reading,
+        null where there is none: an OBD channel before its first update or more
+        than 5 s after its last. The session summary's trace_channels lists the ids
+        a session has. An unknown id, one the session did not record, a repeated
+        id or a 5th channel is a 400. Without channels the response is model.TraceResponse.
       parameters:
       - description: Session ID
         in: path
@@ -2180,6 +2240,10 @@ paths:
       - description: speed (default), lat_g or long_g
         in: query
         name: channel
+        type: string
+      - description: Up to 4 comma separated channel ids; selects model.MultiTraceResponse
+        in: query
+        name: channels
         type: string
       - description: Lap number filter
         in: query
@@ -2193,7 +2257,7 @@ paths:
       - application/json
       responses:
         "200":
-          description: OK
+          description: Single-channel trace; with channels= the body is model.MultiTraceResponse
           schema:
             $ref: '#/definitions/model.TraceResponse'
         "400":

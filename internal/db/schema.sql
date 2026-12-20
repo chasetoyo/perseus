@@ -380,6 +380,7 @@ CREATE TABLE public.session_summaries (
     score_execution double precision,
     duration_ms integer,
     avg_speed_mph double precision,
+    trace_channels text[],
     CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
@@ -462,6 +463,13 @@ COMMENT ON COLUMN public.session_summaries.duration_ms IS 'Elapsed time from fir
 --
 
 COMMENT ON COLUMN public.session_summaries.avg_speed_mph IS 'Distance over time spent above the moving-speed floor.';
+
+
+--
+-- Name: COLUMN session_summaries.trace_channels; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.trace_channels IS 'Channel ids the trace endpoint can serve for the session: recorded built-ins, then obd:<key> sorted. Null on rows computed before it existed.';
 
 
 --
@@ -1467,4 +1475,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261215000003'),
     ('20261217000001'),
     ('20261218000001'),
-    ('20261219000001');
+    ('20261219000001'),
+    ('20261220000001');

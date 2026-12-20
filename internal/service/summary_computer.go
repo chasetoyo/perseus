@@ -409,6 +409,8 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 		applyDriveStats(s, in.samples, in.params.Scoring.ControlMinSpeedMPH)
 	}
 
+	s.TraceChannels = TraceChannels(in.samples)
+
 	applyScores(s, in, clean, p)
 
 	if len(s.ScoreReasons) == 0 {

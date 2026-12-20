@@ -1156,7 +1156,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default), lat_g or long_g; the G channels need the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.\n\nPoints carry no gap marker: a time gap of more than 5 s between\nconsecutive points (elapsed_s) is a GPS dropout, so split the line there.",
+                "description": "A downsampled GPS trace coloured by one channel, for drawing the\nsession on a map. min and max are returned so the client can build a\ncolour scale without a second pass over the points.\n\nchannel is speed (default), lat_g or long_g; the G channels need the accelerometer\nframe to have been aligned to mean anything. Pass lap to restrict the\ntrace to one lap.\n\nPoints carry no gap marker: a time gap of more than 5 s between\nconsecutive points (elapsed_s) is a GPS dropout, so split the line there.\n\nchannels switches to the multi-channel response, model.MultiTraceResponse:\nup to 4 comma separated ids from speed, lat_g, long_g, altitude, accel_z and\nobd:\u003ckey\u003e (an OBD key as the session recorded it, e.g. obd:Engine RPM).\nPositions are sent once per point and values[i] is channels[i]'s reading,\nnull where there is none: an OBD channel before its first update or more\nthan 5 s after its last. The session summary's trace_channels lists the ids\na session has. An unknown id, one the session did not record, a repeated\nid or a 5th channel is a 400. Without channels the response is model.TraceResponse.",
                 "produces": [
                     "application/json"
                 ],
@@ -1179,6 +1179,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Up to 4 comma separated channel ids; selects model.MultiTraceResponse",
+                        "name": "channels",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Lap number filter",
                         "name": "lap",
@@ -1193,7 +1199,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Single-channel trace; with channels= the body is model.MultiTraceResponse",
                         "schema": {
                             "$ref": "#/definitions/model.TraceResponse"
                         }
@@ -3551,6 +3557,55 @@ const docTemplate = `{
                 }
             }
         },
+        "model.MultiTracePoint": {
+            "type": "object",
+            "properties": {
+                "distance_m": {
+                    "type": "number"
+                },
+                "elapsed_s": {
+                    "type": "number"
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lng": {
+                    "type": "number"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "model.MultiTraceResponse": {
+            "type": "object",
+            "properties": {
+                "channels": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.TraceChannel"
+                    }
+                },
+                "lap_number": {
+                    "type": "integer"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.MultiTracePoint"
+                    }
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
         "model.PersonalBestDetail": {
             "type": "object",
             "properties": {
@@ -4061,6 +4116,13 @@ const docTemplate = `{
                 },
                 "total_time_ms": {
                     "type": "integer"
+                },
+                "trace_channels": {
+                    "description": "TraceChannels lists the channel ids GET /analysis/trace can serve for\nthis session: the built-ins that were recorded, then \"obd:\u003ckey\u003e\" for\neach OBD key, sorted. Null on rows computed before it existed.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -4168,6 +4230,23 @@ const docTemplate = `{
                 },
                 "speed_mph": {
                     "type": "number"
+                }
+            }
+        },
+        "model.TraceChannel": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "max": {
+                    "type": "number"
+                },
+                "min": {
+                    "type": "number"
+                },
+                "unit": {
+                    "type": "string"
                 }
             }
         },

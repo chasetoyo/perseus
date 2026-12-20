@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -26,6 +29,10 @@ const (
 	// couple of thousand points the plot is a solid blob and every extra point
 	// is bandwidth spent making it darker.
 	maxGGPoints = 1500
+	// obdHoldS is how long an OBD reading is carried forward. Past it the
+	// adapter dropped out, the same 5 s rule as a GPS gap, and the channel
+	// reads null rather than a stale value.
+	obdHoldS = 5.0
 )
 
 // AnalysisService serves the two visualisations that make the scores legible.
@@ -37,6 +44,7 @@ const (
 type AnalysisService interface {
 	GetGG(ctx context.Context, sessionID uuid.UUID) (*model.GGResponse, error)
 	GetTrace(ctx context.Context, sessionID uuid.UUID, params model.TraceQueryParams) (*model.TraceResponse, error)
+	GetMultiTrace(ctx context.Context, sessionID uuid.UUID, params model.TraceQueryParams) (*model.MultiTraceResponse, error)
 }
 
 // analysisRepository is the subset of TelemetryRepository these reads need.
@@ -141,10 +149,8 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 	filtered := samples
 	if params.Lap != nil {
 		filtered = nil
-		for _, sample := range samples {
-			if sample.LapNumber != nil && *sample.LapNumber == *params.Lap {
-				filtered = append(filtered, sample)
-			}
+		for _, i := range lapIndices(samples, params.Lap) {
+			filtered = append(filtered, samples[i])
 		}
 	}
 
@@ -158,8 +164,12 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 		return out, nil
 	}
 
+	values := make([]float64, len(filtered))
+	for i, sample := range filtered {
+		values[i] = channelValue(sample, channel)
+	}
 	first := true
-	for _, i := range traceIndices(filtered, channel, tracePoints(params.Points)) {
+	for _, i := range traceIndices(values, tracePoints(params.Points)) {
 		sample := filtered[i]
 		value := channelValue(sample, channel)
 		out.Points = append(out.Points, model.TracePoint{
@@ -181,11 +191,12 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 	return out, nil
 }
 
-// traceIndices picks at most limit sample indices, in time order. The first and
-// last samples are always kept, and each bucket of the interior keeps its
-// min and max value, so peaks and short stops survive downsampling.
-func traceIndices(samples []model.TelemetrySample, channel string, limit int) []int {
-	n := len(samples)
+// traceIndices picks at most limit indices into values, in time order. The
+// first and last are always kept, and each bucket of the interior keeps its
+// min and max value, so peaks and short stops survive downsampling. NaN marks
+// a missing reading and is never chosen as a bucket's extreme.
+func traceIndices(values []float64, limit int) []int {
+	n := len(values)
 	if n <= limit {
 		idx := make([]int, n)
 		for i := range idx {
@@ -199,15 +210,23 @@ func traceIndices(samples []model.TelemetrySample, channel string, limit int) []
 	idx = append(idx, 0)
 	for b := 0; b < buckets; b++ {
 		lo, hi := 1+b*interior/buckets, 1+(b+1)*interior/buckets
-		minI, maxI := lo, lo
+		minI, maxI := -1, -1
 		for i := lo; i < hi; i++ {
-			v := channelValue(samples[i], channel)
-			if v < channelValue(samples[minI], channel) {
+			v := values[i]
+			if math.IsNaN(v) {
+				continue
+			}
+			if minI < 0 || v < values[minI] {
 				minI = i
 			}
-			if v > channelValue(samples[maxI], channel) {
+			if maxI < 0 || v > values[maxI] {
 				maxI = i
 			}
+		}
+		if minI < 0 {
+			// No reading in this bucket: keep one sample so positions stay
+			// continuous on the map.
+			minI, maxI = lo, lo
 		}
 		if minI > maxI {
 			minI, maxI = maxI, minI
@@ -218,6 +237,240 @@ func traceIndices(samples []model.TelemetrySample, channel string, limit int) []
 		}
 	}
 	return append(idx, n-1)
+}
+
+// GetMultiTrace returns one downsampled GPS trace carrying several channels.
+//
+// The point budget is split across the channels, each keeps its own extremes
+// by the same bucketing as GetTrace, and the result is the sorted union. That
+// can exceed Points a little; dropping a channel's peak to fit would be worse.
+func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID, params model.TraceQueryParams) (*model.MultiTraceResponse, error) {
+	ids, err := parseTraceChannels(params.Channels)
+	if err != nil {
+		return nil, err
+	}
+
+	samples, _, err := s.alignedSamples(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireRecorded(ids, samples); err != nil {
+		return nil, err
+	}
+
+	// Series are built over the whole session before the lap filter, so an
+	// OBD reading from the end of the previous lap carries into this one.
+	readings := obdReadings(samples)
+	series := make([][]float64, len(ids))
+	for c, id := range ids {
+		series[c] = channelSeries(samples, readings, id)
+	}
+
+	keep := lapIndices(samples, params.Lap)
+	out := &model.MultiTraceResponse{
+		SessionID: sessionID,
+		LapNumber: params.Lap,
+		Channels:  make([]model.TraceChannel, len(ids)),
+		Points:    []model.MultiTracePoint{},
+	}
+	for c, id := range ids {
+		out.Channels[c] = model.TraceChannel{ID: id, Unit: channelUnit(id)}
+	}
+	if len(keep) == 0 {
+		return out, nil
+	}
+
+	perChannel := tracePoints(params.Points) / len(ids)
+	chosen := map[int]bool{}
+	for c := range ids {
+		values := make([]float64, len(keep))
+		for j, i := range keep {
+			values[j] = series[c][i]
+		}
+		for _, j := range traceIndices(values, perChannel) {
+			chosen[j] = true
+		}
+	}
+	order := make([]int, 0, len(chosen))
+	for j := range chosen {
+		order = append(order, j)
+	}
+	sort.Ints(order)
+
+	for _, j := range order {
+		i := keep[j]
+		sample := samples[i]
+		point := model.MultiTracePoint{
+			Lat:       sample.Lat,
+			Lng:       sample.Lng,
+			DistanceM: sample.DistanceM,
+			ElapsedS:  sample.ElapsedS,
+			LapNumber: sample.LapNumber,
+			Values:    make([]*float64, len(ids)),
+		}
+		for c := range ids {
+			v := series[c][i]
+			if math.IsNaN(v) {
+				continue
+			}
+			point.Values[c] = &v
+			ch := &out.Channels[c]
+			if ch.Min == nil || v < *ch.Min {
+				ch.Min = &v
+			}
+			if ch.Max == nil || v > *ch.Max {
+				ch.Max = &v
+			}
+		}
+		out.Points = append(out.Points, point)
+	}
+	return out, nil
+}
+
+// lapIndices returns the indices of samples on lap, or every index when lap
+// is nil.
+func lapIndices(samples []model.TelemetrySample, lap *int) []int {
+	idx := make([]int, 0, len(samples))
+	for i, sample := range samples {
+		if lap == nil || (sample.LapNumber != nil && *sample.LapNumber == *lap) {
+			idx = append(idx, i)
+		}
+	}
+	return idx
+}
+
+// parseTraceChannels splits and checks a channels= list. It knows the ids
+// but not the session, so whether a channel was recorded is checked later.
+func parseTraceChannels(raw string) ([]string, error) {
+	ids := strings.Split(raw, ",")
+	if len(ids) > model.MaxTraceChannels {
+		return nil, fmt.Errorf("%d channels requested, the limit is %d: %w", len(ids), model.MaxTraceChannels, model.ErrBadRequest)
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		switch {
+		case id == model.TraceChannelSpeed, id == model.TraceChannelLatG, id == model.TraceChannelLongG,
+			id == model.TraceChannelAltitude, id == model.TraceChannelAccelZ:
+		case strings.HasPrefix(id, model.TraceChannelOBDPrefix) && len(id) > len(model.TraceChannelOBDPrefix):
+		default:
+			return nil, fmt.Errorf("unknown channel %q: %w", id, model.ErrBadRequest)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("channel %q requested twice: %w", id, model.ErrBadRequest)
+		}
+		seen[id] = true
+	}
+	return ids, nil
+}
+
+// requireRecorded fails on a channel the session does not have, so a stale
+// selection in the app fails loudly instead of drawing a flat line.
+func requireRecorded(ids []string, samples []model.TelemetrySample) error {
+	recorded := map[string]bool{}
+	for _, id := range TraceChannels(samples) {
+		recorded[id] = true
+	}
+	for _, id := range ids {
+		if !recorded[id] {
+			return fmt.Errorf("channel %q was not recorded in this session: %w", id, model.ErrBadRequest)
+		}
+	}
+	return nil
+}
+
+// TraceChannels lists the trace channel ids a session's samples can serve:
+// speed, then the accelerometer channels when it reported anything, altitude
+// when it is not zero throughout (the column's default, from a phone that
+// never reported it), then each OBD key, sorted.
+func TraceChannels(samples []model.TelemetrySample) []string {
+	if len(samples) == 0 {
+		return []string{}
+	}
+	var accel, altitude bool
+	keys := map[string]bool{}
+	for _, s := range samples {
+		accel = accel || s.AccelX != 0 || s.AccelY != 0 || s.AccelZ != 0
+		altitude = altitude || s.AltitudeM != 0
+	}
+	for _, reading := range obdReadings(samples) {
+		for k := range reading {
+			keys[k] = true
+		}
+	}
+
+	out := []string{model.TraceChannelSpeed}
+	if accel {
+		out = append(out, model.TraceChannelLatG, model.TraceChannelLongG)
+	}
+	if altitude {
+		out = append(out, model.TraceChannelAltitude)
+	}
+	if accel {
+		out = append(out, model.TraceChannelAccelZ)
+	}
+	obd := make([]string, 0, len(keys))
+	for k := range keys {
+		obd = append(obd, model.TraceChannelOBDPrefix+k)
+	}
+	sort.Strings(obd)
+	return append(out, obd...)
+}
+
+// obdReadings decodes each sample's obd object, nil where it has none. A
+// malformed object counts as no reading rather than failing the request.
+func obdReadings(samples []model.TelemetrySample) []map[string]float64 {
+	out := make([]map[string]float64, len(samples))
+	for i, s := range samples {
+		if s.OBD == nil {
+			continue
+		}
+		var reading map[string]float64
+		if json.Unmarshal(*s.OBD, &reading) == nil {
+			out[i] = reading
+		}
+	}
+	return out
+}
+
+// channelSeries is one channel's value at every sample, NaN where it has none.
+//
+// An OBD channel carries its last fresh reading (a sample with obd_update set)
+// forward, as the phone does in lap playback, for up to obdHoldS. Before the
+// first reading and past the hold it is NaN.
+func channelSeries(samples []model.TelemetrySample, readings []map[string]float64, id string) []float64 {
+	out := make([]float64, len(samples))
+	key, isOBD := strings.CutPrefix(id, model.TraceChannelOBDPrefix)
+	if !isOBD {
+		for i, s := range samples {
+			out[i] = channelValue(s, id)
+		}
+		return out
+	}
+
+	last, lastAt, have := 0.0, 0.0, false
+	for i, s := range samples {
+		if v, ok := readings[i][key]; ok && s.OBDUpdate {
+			last, lastAt, have = v, s.ElapsedS, true
+		}
+		if have && s.ElapsedS-lastAt <= obdHoldS {
+			out[i] = last
+		} else {
+			out[i] = math.NaN()
+		}
+	}
+	return out
+}
+
+func channelUnit(id string) string {
+	switch id {
+	case model.TraceChannelSpeed:
+		return "mph"
+	case model.TraceChannelLatG, model.TraceChannelLongG, model.TraceChannelAccelZ:
+		return "g"
+	case model.TraceChannelAltitude:
+		return "m"
+	}
+	return ""
 }
 
 // alignedSamples loads a session's samples and puts them in the vehicle frame.
@@ -260,6 +513,10 @@ func channelValue(s model.TelemetrySample, channel string) float64 {
 		return math.Abs(s.AccelY)
 	case model.TraceChannelLongG:
 		return s.AccelX
+	case model.TraceChannelAltitude:
+		return s.AltitudeM
+	case model.TraceChannelAccelZ:
+		return s.AccelZ
 	}
 	return s.SpeedMPH
 }

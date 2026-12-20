@@ -895,6 +895,11 @@ type SessionSummary struct {
 	SegmentCount  *int    `db:"segment_count"  json:"segment_count,omitempty"`
 	SegmentSource *string `db:"segment_source" json:"segment_source,omitempty"`
 
+	// TraceChannels lists the channel ids GET /analysis/trace can serve for
+	// this session: the built-ins that were recorded, then "obd:<key>" for
+	// each OBD key, sorted. Null on rows computed before it existed.
+	TraceChannels pq.StringArray `db:"trace_channels" json:"trace_channels,omitempty" swaggertype:"array,string"`
+
 	ComputedAt *time.Time `db:"computed_at" json:"computed_at,omitempty"`
 }
 

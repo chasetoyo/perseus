@@ -240,14 +240,25 @@ func (h *TelemetryHandler) getGG(c *gin.Context) {
 // @Description
 // @Description  Points carry no gap marker: a time gap of more than 5 s between
 // @Description  consecutive points (elapsed_s) is a GPS dropout, so split the line there.
+// @Description
+// @Description  channels switches to the multi-channel response, model.MultiTraceResponse:
+// @Description  up to 4 comma separated ids from speed, lat_g, long_g, altitude, accel_z and
+// @Description  obd:<key> (an OBD key as the session recorded it, e.g. obd:Engine RPM).
+// @Description  Positions are sent once per point and values[i] is channels[i]'s reading,
+// @Description  null where there is none: an OBD channel before its first update or more
+// @Description  than 5 s after its last. The session summary's trace_channels lists the ids
+// @Description  a session has. An unknown id, one the session did not record, a repeated
+// @Description  id or a 5th channel is a 400. Without channels the response is model.TraceResponse.
 // @Tags         Telemetry
 // @Produce      json
 // @Security     OAuth2Password
 // @Param        sessionID  path      string  true   "Session ID"
 // @Param        channel    query     string  false  "speed (default), lat_g or long_g"
+// @Param        channels   query     string  false  "Up to 4 comma separated channel ids; selects model.MultiTraceResponse"
 // @Param        lap        query     int     false  "Lap number filter"
 // @Param        points     query     int     false  "Point budget (50-2000, default 600)"
-// @Success      200        {object}  model.TraceResponse
+// @Success      200        {object}  model.MultiTraceResponse "channels="
+// @Success      200        {object}  model.TraceResponse "Single-channel trace; with channels= the body is model.MultiTraceResponse"
 // @Failure      400        {object}  model.ErrorResponse
 // @Failure      401        {object}  model.ErrorResponse
 // @Failure      404        {object}  model.ErrorResponse
@@ -271,6 +282,16 @@ func (h *TelemetryHandler) getTrace(c *gin.Context) {
 	var params model.TraceQueryParams
 	if err := c.ShouldBindQuery(&params); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+
+	if params.Channels != "" {
+		trace, err := h.analysis.GetMultiTrace(c.Request.Context(), sessionID, params)
+		if err != nil {
+			h.respondTelemetryError(c, err, "get multi-channel trace")
+			return
+		}
+		c.JSON(http.StatusOK, trace)
 		return
 	}
 
