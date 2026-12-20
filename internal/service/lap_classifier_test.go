@@ -246,6 +246,57 @@ func TestClassifyLaps_SlowLapBeforeStandingStartIsInLap(t *testing.T) {
 	assert.Equal(t, model.LapQualityOut, got[5])
 }
 
+// movingSamples is goodSamples spread northward over roughly metres of ground.
+func movingSamples(sessionID uuid.UUID, lapNum, durationMS int, metres float64) []model.TelemetrySample {
+	s := goodSamples(sessionID, lapNum, durationMS)
+	const metresPerDegLat = 111_195.0
+	for i := range s {
+		s[i].Lat = metres / metresPerDegLat * float64(i) / float64(len(s)-1)
+	}
+	return s
+}
+
+func TestClassifyLaps_ShortLapIsInvalid(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	tests := []struct {
+		name      string
+		distances map[int]float64 // lap → metres covered
+		want      map[int]string
+	}{
+		{"pit-lane cut-through among full laps",
+			map[int]float64{1: 4100, 2: 4170, 3: 4080, 4: 228},
+			map[int]string{1: model.LapQualityClean, 2: model.LapQualityClean, 3: model.LapQualityClean, 4: model.LapQualityInvalid}},
+		{"a lap just over the fraction stays clean",
+			map[int]float64{1: 4100, 2: 4170, 3: 4080, 4: 3000},
+			map[int]string{4: model.LapQualityClean}},
+		{"too few laps to judge distance",
+			map[int]float64{1: 4100, 2: 228},
+			map[int]string{1: model.LapQualityClean, 2: model.LapQualityClean}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var laps []model.Lap
+			samples := map[int][]model.TelemetrySample{}
+			for n, d := range tc.distances {
+				laps = append(laps, lapWith(id, n, 90000))
+				samples[n] = movingSamples(id, n, 90000, d)
+			}
+			got := service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams())
+			byLap := qualityByLap(got)
+			for n, want := range tc.want {
+				assert.Equal(t, want, byLap[n], "lap %d", n)
+			}
+			for _, l := range got {
+				if l.Quality == model.LapQualityInvalid {
+					assert.Contains(t, *l.QualityReason, "covered 228 m of a")
+				}
+			}
+		})
+	}
+}
+
 func TestGroupSamplesByLap(t *testing.T) {
 	t.Parallel()
 	lap := func(n int) *int { return &n }
