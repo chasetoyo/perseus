@@ -51,19 +51,27 @@ type TelemetryRepository interface {
 	CreateLap(ctx context.Context, sessionID uuid.UUID, lapNumber int, startedAt time.Time) (*model.Lap, error)
 	GetLapBySessionAndNumber(ctx context.Context, sessionID uuid.UUID, lapNumber int) (*model.Lap, error)
 	CloseLap(ctx context.Context, lapID uuid.UUID, endedAt time.Time) error
-	SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error
-	SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error
+	// SetLapTimings writes started_at, ended_at and duration_ms of many laps
+	// in one statement, nils included.
+	SetLapTimings(ctx context.Context, laps []model.Lap) error
 	LapBoundsBySessionID(ctx context.Context, sessionID uuid.UUID) (map[int]model.LapBounds, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	GetLapByID(ctx context.Context, lapID uuid.UUID) (*model.Lap, error)
 
 	// Samples
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
-	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+	// ListSamples returns one page and, where it is known without a second
+	// pass, the total: from the page itself on the last page, from a COUNT
+	// on the first. A page between returns nil.
+	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, *int, error)
 	// GetSamplesForLap returns every sample of one lap, unpaginated. The
 	// comparison endpoints need a whole lap at once; ListSamples caps at a
 	// page and a long lap at 20 Hz exceeds it.
 	GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error)
+	// GetMotionSamples returns a session's samples without the obd column, on
+	// one lap when lap is set. For readers that only need position, speed and
+	// acceleration.
+	GetMotionSamples(ctx context.Context, sessionID uuid.UUID, lap *int) ([]model.TelemetrySample, error)
 
 	// Analysis (Phase 1 foundations)
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
@@ -73,6 +81,9 @@ type TelemetryRepository interface {
 
 	// Summary
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	// ListSummariesBySessionIDs returns the full summaries of those sessions
+	// that have one, keyed by session id.
+	ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error)
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	DeleteSession(ctx context.Context, id uuid.UUID) error
@@ -106,6 +117,17 @@ const sampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
 	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
 	speed_mph, heading, accel_x, accel_y, accel_z,
 	obd_update, obd, distance_m, recorded_at`
+
+const qualifiedSampleColumns = `t.id, t.session_id, t.lap_id, t.elapsed_s, t.lap_number,
+	t.gps_update, t.gps_delay_s, t.accuracy_m, t.lat, t.lng, t.altitude_m,
+	t.speed_mph, t.heading, t.accel_x, t.accel_y, t.accel_z,
+	t.obd_update, t.obd, t.distance_m, t.recorded_at`
+
+// motionSampleColumns is sampleColumns without obd, the one wide column.
+const motionSampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
+	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
+	speed_mph, heading, accel_x, accel_y, accel_z,
+	obd_update, distance_m, recorded_at`
 
 // telemetryRepository is a sqlx-backed TelemetryRepository implementation.
 type telemetryRepository struct {
@@ -279,7 +301,7 @@ func (r *telemetryRepository) IngestBackfillChunk(ctx context.Context, sessionID
 // earlier chunk, and closeBackfilledLaps rewrites the bounds from the stored
 // samples once the upload finishes.
 //
-// Laps are created in ascending order so two chunks of one session running
+// Laps are inserted in ascending order so two chunks of one session running
 // concurrently take their row locks in the same order and cannot deadlock.
 func upsertLaps(ctx context.Context, tx *sqlx.Tx, sessionID uuid.UUID, lapStarts map[int]time.Time) (map[int]uuid.UUID, error) {
 	numbers := make([]int, 0, len(lapStarts))
@@ -287,23 +309,39 @@ func upsertLaps(ctx context.Context, tx *sqlx.Tx, sessionID uuid.UUID, lapStarts
 		numbers = append(numbers, n)
 	}
 	sort.Ints(numbers)
+	starts := make([]time.Time, len(numbers))
+	for i, n := range numbers {
+		starts[i] = lapStarts[n]
+	}
+
+	// The no-op DO UPDATE is what makes RETURNING yield the existing row;
+	// DO NOTHING returns nothing on conflict. WITH ORDINALITY plus ORDER BY
+	// keeps the insert in ascending lap order.
+	rows, err := tx.QueryxContext(ctx, `
+		INSERT INTO laps (id, session_id, lap_number, started_at, created_at)
+		SELECT uuid_generate_v4(), $1, v.lap_number, v.started_at, NOW()
+		FROM unnest($2::int[], $3::timestamptz[]) WITH ORDINALITY AS v(lap_number, started_at, ord)
+		ORDER BY v.ord
+		ON CONFLICT (session_id, lap_number) DO UPDATE SET lap_number = EXCLUDED.lap_number
+		RETURNING lap_number, id`,
+		sessionID, pq.Array(numbers), pq.Array(starts),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("upsert laps: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck
 
 	ids := make(map[int]uuid.UUID, len(numbers))
-	for _, n := range numbers {
+	for rows.Next() {
+		var n int
 		var id uuid.UUID
-		// The no-op DO UPDATE is what makes RETURNING yield the existing row;
-		// DO NOTHING returns nothing on conflict.
-		err := tx.QueryRowxContext(ctx, `
-			INSERT INTO laps (id, session_id, lap_number, started_at, created_at)
-			VALUES (uuid_generate_v4(), $1, $2, $3, NOW())
-			ON CONFLICT (session_id, lap_number) DO UPDATE SET lap_number = EXCLUDED.lap_number
-			RETURNING id`,
-			sessionID, n, lapStarts[n],
-		).Scan(&id)
-		if err != nil {
-			return nil, fmt.Errorf("upsert lap %d: %w", n, err)
+		if err := rows.Scan(&n, &id); err != nil {
+			return nil, fmt.Errorf("scan upserted lap: %w", err)
 		}
 		ids[n] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("upsert laps: %w", err)
 	}
 	return ids, nil
 }
@@ -550,47 +588,39 @@ func (r *telemetryRepository) CloseLap(ctx context.Context, lapID uuid.UUID, end
 	return nil
 }
 
-// SetLapBounds writes both ends of a lap at once and derives its duration from
-// them. CloseLap only moves ended_at, which is right for a live session whose
-// start is already known; a backfilled lap needs both, because chunk order and
-// array order are not the authority on either.
-func (r *telemetryRepository) SetLapBounds(ctx context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error {
-	// Both timestamps need explicit casts: Postgres cannot resolve the minus
-	// operator between two untyped parameters, and unlike CloseLap there is no
-	// column on either side of it to infer from.
-	_, err := r.db.ExecContext(ctx, `
-		UPDATE laps
-		SET started_at  = $1::timestamptz,
-		    ended_at    = $2::timestamptz,
-		    duration_ms = ROUND(EXTRACT(EPOCH FROM ($2::timestamptz - $1::timestamptz)) * 1000)::INTEGER
-		WHERE id = $3`,
-		startedAt, endedAt, lapID,
-	)
-	if err != nil {
-		return fmt.Errorf("set lap bounds: %w", err)
+// SetLapTimings writes each lap's started_at, ended_at and duration_ms as
+// given, nils included, so re-sending the final chunk of an upload lands on the
+// same rows with the same result. One statement for all laps, like
+// UpdateLapQualities.
+func (r *telemetryRepository) SetLapTimings(ctx context.Context, laps []model.Lap) error {
+	if len(laps) == 0 {
+		return nil
 	}
-	return nil
-}
-
-// SetLapTiming writes timing the device measured itself, rather than deriving
-// it from the samples. Unlike SetLapBounds it does not compute the duration —
-// the device's own interval is more accurate than the difference of two
-// timestamps it also sent — and it accepts a nil end for a lap that never
-// crossed the finish line.
-//
-// Both are written unconditionally, nils included, so that re-sending the final
-// chunk of an upload lands on the same row twice with the same result.
-func (r *telemetryRepository) SetLapTiming(ctx context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error {
+	ids := make([]uuid.UUID, len(laps))
+	starts := make([]time.Time, len(laps))
+	ends := make([]sql.NullTime, len(laps))
+	durations := make([]sql.NullInt64, len(laps))
+	for i, l := range laps {
+		ids[i], starts[i] = l.ID, l.StartedAt
+		if l.EndedAt != nil {
+			ends[i] = sql.NullTime{Time: *l.EndedAt, Valid: true}
+		}
+		if l.DurationMS != nil {
+			durations[i] = sql.NullInt64{Int64: int64(*l.DurationMS), Valid: true}
+		}
+	}
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE laps
-		SET started_at  = $1::timestamptz,
-		    ended_at    = $2::timestamptz,
-		    duration_ms = $3::integer
-		WHERE id = $4`,
-		startedAt, endedAt, durationMS, lapID,
+		UPDATE laps AS l
+		SET started_at  = v.started_at,
+		    ended_at    = v.ended_at,
+		    duration_ms = v.duration_ms
+		FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[], $4::integer[])
+		     AS v(id, started_at, ended_at, duration_ms)
+		WHERE l.id = v.id`,
+		pq.Array(ids), pq.Array(starts), pq.Array(ends), pq.Array(durations),
 	)
 	if err != nil {
-		return fmt.Errorf("set lap timing: %w", err)
+		return fmt.Errorf("set lap timings: %w", err)
 	}
 	return nil
 }
@@ -730,7 +760,8 @@ func (r *telemetryRepository) UpdateSampleDistances(ctx context.Context, samples
 				SELECT unnest($1::uuid[])             AS id,
 				       unnest($2::double precision[]) AS distance_m
 			) AS v
-			WHERE t.id = v.id`,
+			WHERE t.id = v.id
+			  AND t.distance_m IS DISTINCT FROM v.distance_m`,
 			pq.Array(ids[start:end]), pq.Array(distances[start:end]),
 		)
 		if err != nil {
@@ -861,24 +892,14 @@ func buildSampleInsert(samples []model.TelemetrySample) (string, []interface{}) 
 	return sb.String(), args
 }
 
-func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
+func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, *int, error) {
 	lapFilter := ""
-	countArgs := []interface{}{sessionID}
 	selectArgs := []interface{}{sessionID}
-
 	if params.Lap != nil {
 		lapFilter = " AND lap_number = $2"
-		countArgs = append(countArgs, *params.Lap)
 		selectArgs = append(selectArgs, *params.Lap)
 	}
-
-	var total int
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`+lapFilter,
-		countArgs...,
-	).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count samples: %w", err)
-	}
+	countArgs := append([]interface{}{}, selectArgs...)
 
 	limitIdx := len(selectArgs) + 1
 	offsetIdx := len(selectArgs) + 2
@@ -891,12 +912,32 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 
 	var samples []model.TelemetrySample
 	if err := r.db.SelectContext(ctx, &samples, query, selectArgs...); err != nil {
-		return nil, 0, fmt.Errorf("list samples: %w", err)
+		return nil, nil, fmt.Errorf("list samples: %w", err)
 	}
-	return samples, total, nil
+
+	// A short page is the last, so it carries the total; past the end it
+	// says nothing, since the offset may overshoot by any amount.
+	if len(samples) < params.Limit && (len(samples) > 0 || params.Offset == 0) {
+		total := params.Offset + len(samples)
+		return samples, &total, nil
+	}
+	if params.Offset != 0 {
+		return samples, nil, nil
+	}
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`+lapFilter,
+		countArgs...,
+	).Scan(&total); err != nil {
+		return nil, nil, fmt.Errorf("count samples: %w", err)
+	}
+	return samples, &total, nil
 }
 
 // GetSamplesForLap returns one lap's samples in recording order.
+//
+// Joined through laps so the lookup runs on (session_id, lap_number), which
+// idx_telemetry_session_lap_elapsed covers; no index starts with lap_id.
 //
 // Unpaginated on purpose. Every consumer — the delta trace, a lap overlay —
 // needs the whole lap or none of it, and a two-minute lap at 20 Hz is 2,400
@@ -905,7 +946,11 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 func (r *telemetryRepository) GetSamplesForLap(ctx context.Context, lapID uuid.UUID) ([]model.TelemetrySample, error) {
 	var samples []model.TelemetrySample
 	err := r.db.SelectContext(ctx, &samples,
-		`SELECT `+sampleColumns+` FROM telemetry_samples WHERE lap_id = $1 ORDER BY elapsed_s ASC`,
+		`SELECT `+qualifiedSampleColumns+`
+		FROM laps l
+		JOIN telemetry_samples t ON t.session_id = l.session_id AND t.lap_number = l.lap_number
+		WHERE l.id = $1 AND t.lap_id = l.id
+		ORDER BY t.elapsed_s ASC`,
 		lapID,
 	)
 	if err != nil {
@@ -916,19 +961,37 @@ func (r *telemetryRepository) GetSamplesForLap(ctx context.Context, lapID uuid.U
 
 // ── Summary ───────────────────────────────────────────────────────────────────
 
+const summaryColumns = `id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
+	lap_count, total_time_ms, top_accel_g, sector_times_ms,
+	score_consistency, score_handling, score_overall,
+	score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+	segment_count, segment_source,
+	score_pace, score_control, score_improvement, score_confidence,
+	score_execution, control_grip_score, control_smooth_score,
+	pace_reference_ms, pace_reference_source, total_distance_m,
+	duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at`
+
+func (r *telemetryRepository) ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error) {
+	out := make(map[uuid.UUID]*model.SessionSummary, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	var rows []model.SessionSummary
+	if err := r.db.SelectContext(ctx, &rows,
+		`SELECT `+summaryColumns+` FROM session_summaries WHERE session_id = ANY($1)`,
+		pq.Array(sessionIDs)); err != nil {
+		return nil, fmt.Errorf("list summaries: %w", err)
+	}
+	for i := range rows {
+		out[rows[i].SessionID] = &rows[i]
+	}
+	return out, nil
+}
+
 func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
 	var s model.SessionSummary
-	err := r.db.QueryRowxContext(ctx, `
-		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
-		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
-		       score_consistency, score_handling, score_overall,
-		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
-		       segment_count, segment_source,
-		       score_pace, score_control, score_improvement, score_confidence,
-		       score_execution, control_grip_score, control_smooth_score,
-		       pace_reference_ms, pace_reference_source, total_distance_m,
-		       duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at
-		FROM session_summaries WHERE session_id = $1`, sessionID,
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+summaryColumns+` FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, model.ErrNotFound
@@ -1010,6 +1073,20 @@ func (r *telemetryRepository) GetAllSamplesForSession(ctx context.Context, sessi
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get all samples: %w", err)
+	}
+	return samples, nil
+}
+
+func (r *telemetryRepository) GetMotionSamples(ctx context.Context, sessionID uuid.UUID, lap *int) ([]model.TelemetrySample, error) {
+	query := `SELECT ` + motionSampleColumns + ` FROM telemetry_samples WHERE session_id = $1`
+	args := []interface{}{sessionID}
+	if lap != nil {
+		query += ` AND lap_number = $2`
+		args = append(args, *lap)
+	}
+	var samples []model.TelemetrySample
+	if err := r.db.SelectContext(ctx, &samples, query+` ORDER BY elapsed_s ASC`, args...); err != nil {
+		return nil, fmt.Errorf("get motion samples: %w", err)
 	}
 	return samples, nil
 }

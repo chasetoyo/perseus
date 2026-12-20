@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -175,7 +176,7 @@ func TestCreateBackfillSessionReportsUploadIDConflict(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrConflict)
 }
 
-func TestLapBoundsAndSetLapBounds(t *testing.T) {
+func TestLapBoundsBySessionID(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())
 	ctx := context.Background()
@@ -205,16 +206,6 @@ func TestLapBoundsAndSetLapBounds(t *testing.T) {
 	require.Contains(t, bounds, 1)
 	assert.True(t, bounds[1].StartedAt.Equal(base), "start is the earliest sample, not the first inserted")
 	assert.True(t, bounds[1].EndedAt.Equal(base.Add(90*time.Second)))
-
-	require.NoError(t, repo.SetLapBounds(ctx, lap.ID, bounds[1].StartedAt, bounds[1].EndedAt))
-
-	laps, err := repo.ListLapsBySessionID(ctx, sess.ID)
-	require.NoError(t, err)
-	require.Len(t, laps, 1)
-	require.NotNil(t, laps[0].EndedAt)
-	require.NotNil(t, laps[0].DurationMS)
-	assert.True(t, laps[0].StartedAt.Equal(base), "started_at is rewritten, not just ended_at")
-	assert.Equal(t, 90_000, *laps[0].DurationMS, "duration spans the full lap")
 }
 
 // An honest zero must survive the round trip: it is what a session's very first
@@ -461,7 +452,7 @@ func TestGetConfigGeometryForSession(t *testing.T) {
 	_ = trackID
 }
 
-func TestSetLapTiming(t *testing.T) {
+func TestSetLapTimings(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())
 	ctx := context.Background()
@@ -483,11 +474,11 @@ func TestSetLapTiming(t *testing.T) {
 	// discard the precision this method exists to preserve.
 	ended := base.Add(90 * time.Second)
 	durationMS := 90_120
-	require.NoError(t, repo.SetLapTiming(ctx, closed.ID, base, &ended, &durationMS))
-
-	// The in-lap. Nil for both, which needs the explicit casts to survive
-	// Postgres's type inference.
-	require.NoError(t, repo.SetLapTiming(ctx, open.ID, base.Add(90*time.Second), nil, nil))
+	// The in-lap has nil for both, written in the same statement.
+	require.NoError(t, repo.SetLapTimings(ctx, []model.Lap{
+		{ID: closed.ID, StartedAt: base, EndedAt: &ended, DurationMS: &durationMS},
+		{ID: open.ID, StartedAt: base.Add(90 * time.Second)},
+	}))
 
 	laps, err := repo.ListLapsBySessionID(ctx, sess.ID)
 	require.NoError(t, err)
@@ -510,8 +501,94 @@ func TestSetLapTiming(t *testing.T) {
 
 	// Replaying the final chunk must not reopen a closed lap or close an open
 	// one, so re-applying the same timing lands on the same row twice.
-	require.NoError(t, repo.SetLapTiming(ctx, open.ID, base.Add(90*time.Second), nil, nil))
+	require.NoError(t, repo.SetLapTimings(ctx, []model.Lap{{ID: open.ID, StartedAt: base.Add(90 * time.Second)}}))
 	again, err := repo.GetLapByID(ctx, open.ID)
 	require.NoError(t, err)
 	assert.Nil(t, again.EndedAt)
 }
+
+func TestGetSamplesForLapAndMotionSamples(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+	lap1, err := repo.CreateLap(ctx, sess.ID, 1, base)
+	require.NoError(t, err)
+	lap2, err := repo.CreateLap(ctx, sess.ID, 2, base.Add(time.Minute))
+	require.NoError(t, err)
+
+	one, two := 1, 2
+	obd := json.RawMessage(`{"rpm":3000}`)
+	sample := func(lapID *uuid.UUID, n *int, elapsed float64) model.TelemetrySample {
+		return model.TelemetrySample{ID: uuid.New(), SessionID: sess.ID, LapID: lapID, LapNumber: n,
+			ElapsedS: elapsed, OBD: &obd, RecordedAt: base.Add(time.Duration(elapsed) * time.Second)}
+	}
+	require.NoError(t, repo.BulkInsertSamples(ctx, []model.TelemetrySample{
+		sample(&lap1.ID, &one, 2), sample(&lap1.ID, &one, 1), sample(&lap2.ID, &two, 70),
+	}))
+
+	got, err := repo.GetSamplesForLap(ctx, lap1.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, 1.0, got[0].ElapsedS, "ordered by elapsed_s")
+	assert.NotNil(t, got[0].OBD)
+
+	motion, err := repo.GetMotionSamples(ctx, sess.ID, &two)
+	require.NoError(t, err)
+	require.Len(t, motion, 1)
+	assert.Nil(t, motion[0].OBD, "obd is not read")
+
+	all, err := repo.GetMotionSamples(ctx, sess.ID, nil)
+	require.NoError(t, err)
+	assert.Len(t, all, 3)
+}
+
+func TestListSamples_TotalOnlyWhereKnownCheaply(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+	lap, err := repo.CreateLap(ctx, sess.ID, 1, base)
+	require.NoError(t, err)
+	n := 1
+	var rows []model.TelemetrySample
+	for i := 0; i < 3; i++ {
+		rows = append(rows, model.TelemetrySample{ID: uuid.New(), SessionID: sess.ID, LapID: &lap.ID,
+			LapNumber: &n, ElapsedS: float64(i), RecordedAt: base.Add(time.Duration(i) * time.Second)})
+	}
+	require.NoError(t, repo.BulkInsertSamples(ctx, rows))
+
+	tests := []struct {
+		name          string
+		limit, offset int
+		want          *int
+	}{
+		{"first full page counts", 2, 0, ptr(3)},
+		{"short last page knows the total", 2, 2, ptr(3)},
+		{"middle page omits it", 1, 1, nil},
+		{"past the end omits it", 2, 10, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, total, err := repo.ListSamples(ctx, sess.ID, model.TelemetryQueryParams{Limit: tc.limit, Offset: tc.offset})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, total)
+		})
+	}
+
+	_, total, err := repo.ListSamples(ctx, uuid.New(), model.TelemetryQueryParams{Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, ptr(0), total, "an empty first page is a total of zero")
+}
+
+func ptr(v int) *int { return &v }

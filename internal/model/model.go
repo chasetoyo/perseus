@@ -1045,11 +1045,13 @@ func (b BackfillSessionInput) Chunk() int {
 
 // SampleListResponse wraps paginated telemetry sample results.
 type SampleListResponse struct {
-	Samples    []TelemetrySample `json:"samples"`
-	SessionID  uuid.UUID         `json:"session_id"`
-	Limit      int               `json:"limit"`
-	Offset     int               `json:"offset"`
-	TotalCount int               `json:"total_count"`
+	Samples   []TelemetrySample `json:"samples"`
+	SessionID uuid.UUID         `json:"session_id"`
+	Limit     int               `json:"limit"`
+	Offset    int               `json:"offset"`
+	// TotalCount is set on the first page and on the last; a page between
+	// omits it rather than count the whole session again.
+	TotalCount *int `json:"total_count,omitempty"`
 }
 
 // SessionListResponse wraps paginated session results.

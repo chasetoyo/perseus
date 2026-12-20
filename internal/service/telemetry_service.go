@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -171,8 +172,14 @@ func buildSampleRows(sessionID uuid.UUID, samples []model.IngestSampleInput, lap
 		}
 
 		lapNum := inp.LapNumber
+		// v7 ids are time-ordered, so inserts append to the primary key index
+		// instead of landing on random pages of it.
+		id7, err := uuid.NewV7()
+		if err != nil {
+			return nil, fmt.Errorf("sample id: %w", err)
+		}
 		rows[i] = model.TelemetrySample{
-			ID:         uuid.New(),
+			ID:         id7,
 			SessionID:  sessionID,
 			LapID:      id,
 			ElapsedS:   inp.ElapsedS,
@@ -399,7 +406,7 @@ func (s *telemetryService) finalizeBackfill(
 		sess.EndedAt = &endedAt
 	}
 
-	if err := s.closeBackfilledLaps(ctx, sess, clientLaps); err != nil {
+	if err := s.closeBackfilledLaps(ctx, sess, stored, clientLaps); err != nil {
 		return fmt.Errorf("close backfill laps: %w", err)
 	}
 
@@ -439,20 +446,17 @@ func earliestPerLap(samples []model.IngestSampleInput) map[int]time.Time {
 // It is also the only way a lap can arrive unclosed, since a lap derived from
 // its own samples always looks complete.
 //
-// The fallback for a lap the client did not describe comes from the samples
-// already stored rather than the request body: a lap spanning a chunk boundary
+// The fallback for a lap the client did not describe comes from bounds, read
+// from the samples already stored rather than the request body: a lap spanning a chunk boundary
 // has half its samples in an earlier request, and asking the database is the
 // only way to see both halves. It also makes the result independent of the
 // order samples arrived in.
 func (s *telemetryService) closeBackfilledLaps(
 	ctx context.Context,
 	sess *model.Session,
+	bounds map[int]model.LapBounds,
 	clientLaps map[int]model.BackfillLapInput,
 ) error {
-	bounds, err := s.repo.LapBoundsBySessionID(ctx, sess.ID)
-	if err != nil {
-		return fmt.Errorf("lap bounds: %w", err)
-	}
 	laps, err := s.repo.ListLapsBySessionID(ctx, sess.ID)
 	if err != nil {
 		return fmt.Errorf("list laps: %w", err)
@@ -464,24 +468,26 @@ func (s *telemetryService) closeBackfilledLaps(
 	// session manager and must not be second-guessed here.
 	ownsSession := sess.UploadID != nil
 
+	timed := make([]model.Lap, 0, len(laps))
 	for _, lap := range laps {
 		if lap.EndedAt != nil && !ownsSession {
 			continue
 		}
 		if client, ok := clientLaps[lap.LapNumber]; ok {
 			endedAt, durationMS := client.Timing()
-			if err := s.repo.SetLapTiming(ctx, lap.ID, client.StartedAt, endedAt, durationMS); err != nil {
-				return fmt.Errorf("set timing for lap %d: %w", lap.LapNumber, err)
-			}
+			timed = append(timed, model.Lap{ID: lap.ID, StartedAt: client.StartedAt, EndedAt: endedAt, DurationMS: durationMS})
 			continue
 		}
 		b, ok := bounds[lap.LapNumber]
 		if !ok {
 			continue
 		}
-		if err := s.repo.SetLapBounds(ctx, lap.ID, b.StartedAt, b.EndedAt); err != nil {
-			return fmt.Errorf("set bounds for lap %d: %w", lap.LapNumber, err)
-		}
+		endedAt := b.EndedAt
+		durationMS := int(math.Round(float64(b.EndedAt.Sub(b.StartedAt).Microseconds()) / 1000))
+		timed = append(timed, model.Lap{ID: lap.ID, StartedAt: b.StartedAt, EndedAt: &endedAt, DurationMS: &durationMS})
+	}
+	if err := s.repo.SetLapTimings(ctx, timed); err != nil {
+		return fmt.Errorf("set lap timings: %w", err)
 	}
 	return nil
 }

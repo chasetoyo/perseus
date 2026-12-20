@@ -71,6 +71,12 @@ type LapClassifierParams struct {
 	// CooldownSlowFraction: a closed lap that ends a stint and is this much
 	// slower than the median clean lap is a cool-down or pit-in lap.
 	CooldownSlowFraction float64
+
+	// MinDistanceFraction is the share of the session's typical lap distance
+	// a lap must cover to count. A pit-lane cut-through crosses the line in a
+	// fraction of the distance and is quicker than every real lap, so no
+	// timing rule catches it.
+	MinDistanceFraction float64
 }
 
 // DefaultLapClassifierParams is the Phase 1 parameter set.
@@ -89,6 +95,7 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		MaxAbnormalSegmentsForTraffic:  2,
 		MinLapsPerSegmentForRefinement: 5,
 		CooldownSlowFraction:           0.07,
+		MinDistanceFraction:            0.7,
 	}
 }
 
@@ -129,13 +136,15 @@ func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 		}
 	}
 
+	refDistance := referenceLapDistance(out, samplesByLap, hasTelemetry, p)
+
 	// The traffic fence is built from laps that are otherwise clean, so that
 	// out-laps and in-laps — reliably the slowest of a session — cannot drag
 	// the quartiles up and hide a genuinely slow lap among them.
-	fence, hasFence := trafficFence(out, samplesByLap, hasTelemetry, p)
+	fence, hasFence := trafficFence(out, samplesByLap, hasTelemetry, refDistance, p)
 
 	for i := range out {
-		quality, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, fence, hasFence, p)
+		quality, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, refDistance, fence, hasFence, p)
 		out[i].Quality = quality
 		out[i].QualityReason = &reason
 	}
@@ -186,6 +195,7 @@ func classifyLap(
 	lap model.Lap,
 	samples []model.TelemetrySample,
 	hasTelemetry bool,
+	refDistance float64,
 	fence float64,
 	hasFence bool,
 	p LapClassifierParams,
@@ -213,6 +223,11 @@ func classifyLap(
 		if hz := float64(len(samples)) / (float64(*lap.DurationMS) / 1000.0); hz < p.MinCoverageHz {
 			return model.LapQualityInvalid, fmt.Sprintf("%.1f Hz coverage", hz)
 		}
+		if refDistance > 0 {
+			if d := totalDistanceM(samples); d < refDistance*p.MinDistanceFraction {
+				return model.LapQualityInvalid, fmt.Sprintf("covered %.0f m of a %.0f m lap", d, refDistance)
+			}
+		}
 	}
 
 	if hasFence && float64(*lap.DurationMS) > fence {
@@ -226,10 +241,10 @@ func classifyLap(
 // trafficFence is the upper outlier bound on lap duration, in milliseconds,
 // built from laps that pass every non-spread rule. Reports false when there
 // are too few such laps for quartiles to mean anything.
-func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, p LapClassifierParams) (float64, bool) {
+func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, refDistance float64, p LapClassifierParams) (float64, bool) {
 	var durations []float64
 	for _, l := range laps {
-		q, _ := classifyLap(l, samplesByLap[l.LapNumber], hasTelemetry, 0, false, p)
+		q, _ := classifyLap(l, samplesByLap[l.LapNumber], hasTelemetry, refDistance, 0, false, p)
 		if q == model.LapQualityClean {
 			durations = append(durations, float64(*l.DurationMS))
 		}
@@ -242,6 +257,30 @@ func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 	q1 := percentileSorted(durations, 0.25)
 	q3 := percentileSorted(durations, 0.75)
 	return q3 + p.TrafficIQRMultiple*(q3-q1), true
+}
+
+// referenceLapDistance is the median ground distance of the laps that pass
+// every other rule, or 0 when fewer than three of them moved at all. The
+// median, not the layout's length, because it needs no racing line and a short
+// lap among the candidates cannot move it.
+func referenceLapDistance(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, p LapClassifierParams) float64 {
+	if !hasTelemetry {
+		return 0
+	}
+	var distances []float64
+	for _, l := range laps {
+		samples := samplesByLap[l.LapNumber]
+		if q, _ := classifyLap(l, samples, hasTelemetry, 0, 0, false, p); q != model.LapQualityClean {
+			continue
+		}
+		if d := totalDistanceM(samples); d > 0 {
+			distances = append(distances, d)
+		}
+	}
+	if len(distances) < 3 {
+		return 0
+	}
+	return medianOf(distances)
 }
 
 // startsFromRest reports whether a lap's opening samples show a standing start.
@@ -432,13 +471,32 @@ func setQuality(lap *model.Lap, quality, reason string) {
 }
 
 // GroupSamplesByLap buckets samples by lap number, preserving order.
+//
+// A lap's samples are normally one contiguous run, and its bucket is then a
+// view of samples rather than a copy: a whole session is tens of megabytes.
+// Callers must treat the buckets as read-only. A lap whose samples reappear
+// after another lap's is joined into a copy.
 func GroupSamplesByLap(samples []model.TelemetrySample) map[int][]model.TelemetrySample {
 	out := make(map[int][]model.TelemetrySample)
-	for _, s := range samples {
-		if s.LapNumber == nil {
+	for i := 0; i < len(samples); {
+		if samples[i].LapNumber == nil {
+			i++
 			continue
 		}
-		out[*s.LapNumber] = append(out[*s.LapNumber], s)
+		n := *samples[i].LapNumber
+		j := i + 1
+		for j < len(samples) && samples[j].LapNumber != nil && *samples[j].LapNumber == n {
+			j++
+		}
+		// Capacity capped at the run, so an append copies rather than
+		// overwriting the next lap's samples.
+		run := samples[i:j:j]
+		if prev, ok := out[n]; ok {
+			out[n] = append(prev, run...)
+		} else {
+			out[n] = run
+		}
+		i = j
 	}
 	return out
 }

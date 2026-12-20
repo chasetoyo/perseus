@@ -152,7 +152,8 @@ func TestListSamples_Returns200PaginatedWithTotalCount(t *testing.T) {
 	require.Equal(t, http.StatusOK, w2.Code)
 	var resp model.SampleListResponse
 	require.NoError(t, json.NewDecoder(w2.Body).Decode(&resp))
-	assert.Equal(t, 10, resp.TotalCount)
+	require.NotNil(t, resp.TotalCount, "the first page carries the total")
+	assert.Equal(t, 10, *resp.TotalCount)
 	assert.LessOrEqual(t, len(resp.Samples), 5)
 }
 
@@ -198,7 +199,8 @@ func TestListSamples_LapFilter_ReturnsOnlyMatchingLap(t *testing.T) {
 	require.Equal(t, http.StatusOK, w2.Code)
 	var resp model.SampleListResponse
 	require.NoError(t, json.NewDecoder(w2.Body).Decode(&resp))
-	assert.Equal(t, 2, resp.TotalCount)
+	require.NotNil(t, resp.TotalCount, "the first page carries the total")
+	assert.Equal(t, 2, *resp.TotalCount)
 	for _, s := range resp.Samples {
 		require.NotNil(t, s.LapNumber)
 		assert.Equal(t, 1, *s.LapNumber)

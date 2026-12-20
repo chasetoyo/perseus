@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,7 @@ import (
 type fakeAnalysisRepo struct {
 	session *model.Session
 	samples []model.TelemetrySample
+	loads   int
 }
 
 func (f *fakeAnalysisRepo) GetSessionByID(_ context.Context, id uuid.UUID) (*model.Session, error) {
@@ -28,7 +30,22 @@ func (f *fakeAnalysisRepo) GetSessionByID(_ context.Context, id uuid.UUID) (*mod
 }
 
 func (f *fakeAnalysisRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
+	f.loads++
 	return f.samples, nil
+}
+
+// GetMotionSamples mirrors the real query: obd is not read, lap filters.
+func (f *fakeAnalysisRepo) GetMotionSamples(_ context.Context, _ uuid.UUID, lap *int) ([]model.TelemetrySample, error) {
+	f.loads++
+	var out []model.TelemetrySample
+	for _, s := range f.samples {
+		if lap != nil && (s.LapNumber == nil || *s.LapNumber != *lap) {
+			continue
+		}
+		s.OBD = nil
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // loadedSamples sweeps the acceleration vector round the friction circle at a
@@ -432,4 +449,40 @@ func TestTraceChannels(t *testing.T) {
 	}
 	assert.NotContains(t, service.TraceChannels(samples), "lat_g", "no accelerometer")
 	assert.Empty(t, service.TraceChannels(nil))
+}
+
+func TestAnalysisCache(t *testing.T) {
+	t.Parallel()
+	ready := &model.Session{ID: uuid.New(), SummaryStatus: model.SummaryStatusReady, UpdatedAt: time.Unix(100, 0)}
+
+	tests := []struct {
+		name      string
+		session   *model.Session
+		change    func(*model.Session)
+		wantLoads int
+	}{
+		{"ready session is served from cache", ready, nil, 1},
+		{"session not yet summarised is not cached",
+			&model.Session{ID: uuid.New(), SummaryStatus: model.SummaryStatusPending}, nil, 2},
+		{"a newer updated_at misses", &model.Session{ID: uuid.New(), SummaryStatus: model.SummaryStatusReady},
+			func(s *model.Session) { s.UpdatedAt = s.UpdatedAt.Add(time.Second) }, 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sess := *tc.session
+			repo := &fakeAnalysisRepo{session: &sess, samples: loadedSamples(200, 1.0)}
+			svc := service.NewAnalysisService(repo, nil)
+			ctx := context.Background()
+
+			_, err := svc.GetTrace(ctx, sess.ID, model.TraceQueryParams{})
+			require.NoError(t, err)
+			if tc.change != nil {
+				tc.change(&sess)
+			}
+			_, err = svc.GetTrace(ctx, sess.ID, model.TraceQueryParams{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantLoads, repo.loads)
+		})
+	}
 }

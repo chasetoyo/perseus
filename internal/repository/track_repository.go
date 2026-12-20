@@ -725,10 +725,12 @@ func (r *trackRepository) CandidateConfigsNear(ctx context.Context, callerID uui
 		SELECT `+qualifiedConfigColumns+`, t.name AS track_name
 		FROM track_configs tc
 		JOIN tracks t ON t.id = tc.track_id
-		WHERE t.bounds_north + $4 >= $1
-		  AND t.bounds_south - $4 <= $1
-		  AND t.bounds_east  + $4 >= $2
-		  AND t.bounds_west  - $4 <= $2
+		-- The pad is applied to the parameters, not the columns, so the bounds
+		-- indexes stay usable.
+		WHERE t.bounds_north >= $1::float8 - $4::float8
+		  AND t.bounds_south <= $1::float8 + $4::float8
+		  AND t.bounds_east  >= $2::float8 - $4::float8
+		  AND t.bounds_west  <= $2::float8 + $4::float8
 		  AND t.deleted  = false
 		  AND tc.deleted = false
 		  AND (t.official  = true OR t.user_id    = $3)

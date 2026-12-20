@@ -125,7 +125,7 @@ type rollupStore interface {
 // sessionReader is the slice of the telemetry repository the runner reads.
 type sessionReader interface {
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
-	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error)
 	// PurgeSessionDeletions drops deletion records older than before, which is
 	// how the feed's retention window is enforced.
 	PurgeSessionDeletions(ctx context.Context, before time.Time) (int64, error)
@@ -163,9 +163,16 @@ type analysisJobRunner struct {
 	log      *zap.Logger
 
 	dispatcher JobDispatcher
-	running    sync.Mutex
-	lastPurge  time.Time
+	// slots bounds how many batches this process runs at once.
+	slots     chan struct{}
+	purgeMu   sync.Mutex
+	lastPurge time.Time
 }
+
+// maxConcurrentRuns is how many batches one process runs at once. Claim's
+// SKIP LOCKED keeps concurrent runs on separate jobs, so this only bounds
+// memory: a summarize job holds a whole session's samples.
+const maxConcurrentRuns = 2
 
 // NewAnalysisJobRunner constructs an AnalysisJobRunner.
 func NewAnalysisJobRunner(deps AnalysisJobRunnerDeps) AnalysisJobRunner {
@@ -184,6 +191,7 @@ func NewAnalysisJobRunner(deps AnalysisJobRunnerDeps) AnalysisJobRunner {
 		log:      log,
 
 		dispatcher: deps.Dispatcher,
+		slots:      make(chan struct{}, maxConcurrentRuns),
 	}
 }
 
@@ -231,12 +239,12 @@ func (r *analysisJobRunner) ring(delay time.Duration) {
 const deletionPurgeInterval = time.Hour
 
 func (r *analysisJobRunner) purgeDeletions(ctx context.Context) {
-	r.running.Lock()
+	r.purgeMu.Lock()
 	due := time.Since(r.lastPurge) >= deletionPurgeInterval
 	if due {
 		r.lastPurge = time.Now()
 	}
-	r.running.Unlock()
+	r.purgeMu.Unlock()
 	if !due {
 		return
 	}
@@ -272,10 +280,14 @@ func (r *analysisJobRunner) RunFor(ctx context.Context, budget time.Duration) (R
 }
 
 func (r *analysisJobRunner) RunOnce(ctx context.Context) (int, error) {
-	// One batch at a time per process: the database already keeps two
-	// processes apart, and this keeps one from racing itself on a wake.
-	r.running.Lock()
-	defer r.running.Unlock()
+	// A wake that finds every slot busy waits for one, as it did when runs
+	// were strictly serial; Claim keeps concurrent runs on different jobs.
+	select {
+	case r.slots <- struct{}{}:
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	defer func() { <-r.slots }()
 
 	jobs, err := r.jobs.Claim(ctx, r.cfg.BatchSize, r.cfg.Lease)
 	if err != nil {
@@ -417,15 +429,20 @@ func (r *analysisJobRunner) rescore(ctx context.Context, job model.AnalysisJob) 
 	if err != nil {
 		return err
 	}
+	ids := make([]uuid.UUID, len(sessions))
+	for i := range sessions {
+		ids[i] = sessions[i].ID
+	}
+	summaries, err := r.sessions.ListSummariesBySessionIDs(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("load summaries: %w", err)
+	}
 	changed := 0
 	for i := range sessions {
 		sess := &sessions[i]
-		summary, err := r.sessions.GetSummaryBySessionID(ctx, sess.ID)
-		if errors.Is(err, model.ErrNotFound) {
+		summary, ok := summaries[sess.ID]
+		if !ok {
 			continue
-		}
-		if err != nil {
-			return fmt.Errorf("load summary %s: %w", sess.ID, err)
 		}
 		// A pre-v4 row would recombine old sub-scores under the new weights and
 		// stay labelled with the old version, so recompute it from scratch.
