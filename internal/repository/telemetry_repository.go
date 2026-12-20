@@ -60,7 +60,10 @@ type TelemetryRepository interface {
 
 	// Samples
 	BulkInsertSamples(ctx context.Context, samples []model.TelemetrySample) error
-	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error)
+	// ListSamples returns one page and, where it is known without a second
+	// pass, the total: from the page itself on the last page, from a COUNT
+	// on the first. A page between returns nil.
+	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, *int, error)
 	// GetSamplesForLap returns every sample of one lap, unpaginated. The
 	// comparison endpoints need a whole lap at once; ListSamples caps at a
 	// page and a long lap at 20 Hz exceeds it.
@@ -78,6 +81,9 @@ type TelemetryRepository interface {
 
 	// Summary
 	GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error)
+	// ListSummariesBySessionIDs returns the full summaries of those sessions
+	// that have one, keyed by session id.
+	ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error)
 	UpsertSummary(ctx context.Context, summary *model.SessionSummary) error
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	DeleteSession(ctx context.Context, id uuid.UUID) error
@@ -886,24 +892,14 @@ func buildSampleInsert(samples []model.TelemetrySample) (string, []interface{}) 
 	return sb.String(), args
 }
 
-func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
+func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) ([]model.TelemetrySample, *int, error) {
 	lapFilter := ""
-	countArgs := []interface{}{sessionID}
 	selectArgs := []interface{}{sessionID}
-
 	if params.Lap != nil {
 		lapFilter = " AND lap_number = $2"
-		countArgs = append(countArgs, *params.Lap)
 		selectArgs = append(selectArgs, *params.Lap)
 	}
-
-	var total int
-	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`+lapFilter,
-		countArgs...,
-	).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count samples: %w", err)
-	}
+	countArgs := append([]interface{}{}, selectArgs...)
 
 	limitIdx := len(selectArgs) + 1
 	offsetIdx := len(selectArgs) + 2
@@ -916,9 +912,26 @@ func (r *telemetryRepository) ListSamples(ctx context.Context, sessionID uuid.UU
 
 	var samples []model.TelemetrySample
 	if err := r.db.SelectContext(ctx, &samples, query, selectArgs...); err != nil {
-		return nil, 0, fmt.Errorf("list samples: %w", err)
+		return nil, nil, fmt.Errorf("list samples: %w", err)
 	}
-	return samples, total, nil
+
+	// A short page is the last, so it carries the total; past the end it
+	// says nothing, since the offset may overshoot by any amount.
+	if len(samples) < params.Limit && (len(samples) > 0 || params.Offset == 0) {
+		total := params.Offset + len(samples)
+		return samples, &total, nil
+	}
+	if params.Offset != 0 {
+		return samples, nil, nil
+	}
+	var total int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM telemetry_samples WHERE session_id = $1`+lapFilter,
+		countArgs...,
+	).Scan(&total); err != nil {
+		return nil, nil, fmt.Errorf("count samples: %w", err)
+	}
+	return samples, &total, nil
 }
 
 // GetSamplesForLap returns one lap's samples in recording order.
@@ -948,19 +961,37 @@ func (r *telemetryRepository) GetSamplesForLap(ctx context.Context, lapID uuid.U
 
 // ── Summary ───────────────────────────────────────────────────────────────────
 
+const summaryColumns = `id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
+	lap_count, total_time_ms, top_accel_g, sector_times_ms,
+	score_consistency, score_handling, score_overall,
+	score_version, score_reasons, theoretical_best_ms, clean_lap_count,
+	segment_count, segment_source,
+	score_pace, score_control, score_improvement, score_confidence,
+	score_execution, control_grip_score, control_smooth_score,
+	pace_reference_ms, pace_reference_source, total_distance_m,
+	duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at`
+
+func (r *telemetryRepository) ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error) {
+	out := make(map[uuid.UUID]*model.SessionSummary, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	var rows []model.SessionSummary
+	if err := r.db.SelectContext(ctx, &rows,
+		`SELECT `+summaryColumns+` FROM session_summaries WHERE session_id = ANY($1)`,
+		pq.Array(sessionIDs)); err != nil {
+		return nil, fmt.Errorf("list summaries: %w", err)
+	}
+	for i := range rows {
+		out[rows[i].SessionID] = &rows[i]
+	}
+	return out, nil
+}
+
 func (r *telemetryRepository) GetSummaryBySessionID(ctx context.Context, sessionID uuid.UUID) (*model.SessionSummary, error) {
 	var s model.SessionSummary
-	err := r.db.QueryRowxContext(ctx, `
-		SELECT id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
-		       lap_count, total_time_ms, top_accel_g, sector_times_ms,
-		       score_consistency, score_handling, score_overall,
-		       score_version, score_reasons, theoretical_best_ms, clean_lap_count,
-		       segment_count, segment_source,
-		       score_pace, score_control, score_improvement, score_confidence,
-		       score_execution, control_grip_score, control_smooth_score,
-		       pace_reference_ms, pace_reference_source, total_distance_m,
-		       duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at
-		FROM session_summaries WHERE session_id = $1`, sessionID,
+	err := r.db.QueryRowxContext(ctx,
+		`SELECT `+summaryColumns+` FROM session_summaries WHERE session_id = $1`, sessionID,
 	).StructScan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, model.ErrNotFound

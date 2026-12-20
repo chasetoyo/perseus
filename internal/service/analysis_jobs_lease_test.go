@@ -222,3 +222,33 @@ func TestRunner_ACancelledRunStillReleasesItsJob(t *testing.T) {
 	assert.True(t, row.RunAfter.After(time.Now()), "and the retry scheduled after its backoff")
 	assert.NotEqual(t, "processing", f.summaryStatus(t, sess.ID))
 }
+
+// One process works two jobs at once: a second wake does not wait behind a
+// long compute, and Claim keeps the two runs on different jobs.
+func TestRunner_RunsTwoJobsConcurrently(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	computer := newGatedComputer()
+	runner := f.runnerWith(computer, service.JobRunnerConfig{})
+	a := f.session(t, time.Date(2026, 8, 3, 14, 0, 0, 0, time.UTC), 88_000)
+	b := f.session(t, time.Date(2026, 8, 4, 14, 0, 0, 0, time.UTC), 89_000)
+	require.NoError(t, runner.EnqueueSummary(ctx, f.userID, a.ID))
+	require.NoError(t, runner.EnqueueSummary(ctx, f.userID, b.ID))
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = runner.RunOnce(ctx)
+		}()
+	}
+	awaitStart(t, computer)
+	awaitStart(t, computer) // both are inside Compute before either finishes
+	computer.release <- nil
+	computer.release <- nil
+	wg.Wait()
+
+	assert.Equal(t, "ready", f.summaryStatus(t, a.ID))
+	assert.Equal(t, "ready", f.summaryStatus(t, b.ID))
+}

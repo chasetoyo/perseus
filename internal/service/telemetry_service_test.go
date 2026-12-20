@@ -287,14 +287,24 @@ func (f *fakeTelemetryRepo) BulkInsertSamples(_ context.Context, samples []model
 	f.samples = append(f.samples, samples...)
 	return nil
 }
-func (f *fakeTelemetryRepo) ListSamples(_ context.Context, _ uuid.UUID, _ model.TelemetryQueryParams) ([]model.TelemetrySample, int, error) {
-	return f.samples, len(f.samples), nil
+func (f *fakeTelemetryRepo) ListSamples(_ context.Context, _ uuid.UUID, _ model.TelemetryQueryParams) ([]model.TelemetrySample, *int, error) {
+	n := len(f.samples)
+	return f.samples, &n, nil
 }
 func (f *fakeTelemetryRepo) GetSummaryBySessionID(_ context.Context, id uuid.UUID) (*model.SessionSummary, error) {
 	if s, ok := f.summaries[id]; ok {
 		return s, nil
 	}
 	return nil, model.ErrNotFound
+}
+func (f *fakeTelemetryRepo) ListSummariesBySessionIDs(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error) {
+	out := map[uuid.UUID]*model.SessionSummary{}
+	for _, id := range ids {
+		if s, ok := f.summaries[id]; ok {
+			out[id] = s
+		}
+	}
+	return out, nil
 }
 func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSummary) error {
 	f.upsertedSummary = s

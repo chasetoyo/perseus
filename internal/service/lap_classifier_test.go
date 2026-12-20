@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -205,24 +204,6 @@ func TestClassifyLaps_DoesNotMutateInput(t *testing.T) {
 	assert.Empty(t, laps[0].Quality, "input laps must be left alone")
 }
 
-func TestGroupSamplesByLap(t *testing.T) {
-	t.Parallel()
-	sessionID := uuid.New()
-	unassigned := model.TelemetrySample{ID: uuid.New(), SessionID: sessionID, RecordedAt: time.Now()}
-
-	samples := []model.TelemetrySample{
-		telemetryAt(sessionID, 1, 0, 60, 0),
-		telemetryAt(sessionID, 1, 0.1, 61, 0),
-		telemetryAt(sessionID, 2, 0.2, 62, 0),
-		unassigned,
-	}
-
-	grouped := service.GroupSamplesByLap(samples)
-	assert.Len(t, grouped[1], 2)
-	assert.Len(t, grouped[2], 1)
-	assert.Len(t, grouped, 2, "a sample with no lap number belongs to no lap")
-}
-
 func cooldownLaps(sessionID uuid.UUID, durations ...int) ([]model.Lap, map[int][]model.TelemetrySample) {
 	var laps []model.Lap
 	samples := map[int][]model.TelemetrySample{}
@@ -263,4 +244,47 @@ func TestClassifyLaps_SlowLapBeforeStandingStartIsInLap(t *testing.T) {
 	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityIn, got[4])
 	assert.Equal(t, model.LapQualityOut, got[5])
+}
+
+func TestGroupSamplesByLap(t *testing.T) {
+	t.Parallel()
+	lap := func(n int) *int { return &n }
+	tests := []struct {
+		name string
+		laps []*int
+		want map[int][]float64 // lap → elapsed values in order
+	}{
+		{"contiguous runs", []*int{lap(0), lap(1), lap(1), lap(2)},
+			map[int][]float64{0: {0}, 1: {1, 2}, 2: {3}}},
+		{"a lap that reappears is joined in order", []*int{lap(1), lap(2), lap(1)},
+			map[int][]float64{1: {0, 2}, 2: {1}}},
+		{"samples without a lap are dropped", []*int{nil, lap(1), nil, lap(1)},
+			map[int][]float64{1: {1, 3}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			samples := make([]model.TelemetrySample, len(tc.laps))
+			for i, l := range tc.laps {
+				samples[i] = model.TelemetrySample{LapNumber: l, ElapsedS: float64(i)}
+			}
+			got := service.GroupSamplesByLap(samples)
+			require.Len(t, got, len(tc.want))
+			for n, want := range tc.want {
+				var elapsed []float64
+				for _, s := range got[n] {
+					elapsed = append(elapsed, s.ElapsedS)
+				}
+				assert.Equal(t, want, elapsed, "lap %d", n)
+			}
+
+			// A bucket is capped at its run: appending must not overwrite
+			// the samples behind it.
+			before := append([]model.TelemetrySample(nil), samples...)
+			for n := range got {
+				_ = append(got[n], model.TelemetrySample{ElapsedS: -1})
+			}
+			assert.Equal(t, before, samples)
+		})
+	}
 }

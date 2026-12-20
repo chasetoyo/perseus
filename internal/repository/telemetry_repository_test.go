@@ -547,3 +547,48 @@ func TestGetSamplesForLapAndMotionSamples(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, all, 3)
 }
+
+func TestListSamples_TotalOnlyWhereKnownCheaply(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	uploadID := "recording-" + uuid.NewString()
+	base := time.Now().UTC().Truncate(time.Second)
+
+	sess, err := repo.CreateBackfillSession(ctx, userID, nil, nil, model.SessionTypeCircuit, base, &uploadID)
+	require.NoError(t, err)
+	lap, err := repo.CreateLap(ctx, sess.ID, 1, base)
+	require.NoError(t, err)
+	n := 1
+	var rows []model.TelemetrySample
+	for i := 0; i < 3; i++ {
+		rows = append(rows, model.TelemetrySample{ID: uuid.New(), SessionID: sess.ID, LapID: &lap.ID,
+			LapNumber: &n, ElapsedS: float64(i), RecordedAt: base.Add(time.Duration(i) * time.Second)})
+	}
+	require.NoError(t, repo.BulkInsertSamples(ctx, rows))
+
+	tests := []struct {
+		name          string
+		limit, offset int
+		want          *int
+	}{
+		{"first full page counts", 2, 0, ptr(3)},
+		{"short last page knows the total", 2, 2, ptr(3)},
+		{"middle page omits it", 1, 1, nil},
+		{"past the end omits it", 2, 10, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, total, err := repo.ListSamples(ctx, sess.ID, model.TelemetryQueryParams{Limit: tc.limit, Offset: tc.offset})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, total)
+		})
+	}
+
+	_, total, err := repo.ListSamples(ctx, uuid.New(), model.TelemetryQueryParams{Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, ptr(0), total, "an empty first page is a total of zero")
+}
+
+func ptr(v int) *int { return &v }

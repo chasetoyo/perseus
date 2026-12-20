@@ -822,6 +822,9 @@ definitions:
       session_id:
         type: string
       total_count:
+        description: |-
+          TotalCount is set on the first page and on the last; a page between
+          omits it rather than count the whole session again.
         type: integer
     type: object
   model.SegmentOpportunity:

@@ -432,13 +432,32 @@ func setQuality(lap *model.Lap, quality, reason string) {
 }
 
 // GroupSamplesByLap buckets samples by lap number, preserving order.
+//
+// A lap's samples are normally one contiguous run, and its bucket is then a
+// view of samples rather than a copy: a whole session is tens of megabytes.
+// Callers must treat the buckets as read-only. A lap whose samples reappear
+// after another lap's is joined into a copy.
 func GroupSamplesByLap(samples []model.TelemetrySample) map[int][]model.TelemetrySample {
 	out := make(map[int][]model.TelemetrySample)
-	for _, s := range samples {
-		if s.LapNumber == nil {
+	for i := 0; i < len(samples); {
+		if samples[i].LapNumber == nil {
+			i++
 			continue
 		}
-		out[*s.LapNumber] = append(out[*s.LapNumber], s)
+		n := *samples[i].LapNumber
+		j := i + 1
+		for j < len(samples) && samples[j].LapNumber != nil && *samples[j].LapNumber == n {
+			j++
+		}
+		// Capacity capped at the run, so an append copies rather than
+		// overwriting the next lap's samples.
+		run := samples[i:j:j]
+		if prev, ok := out[n]; ok {
+			out[n] = append(prev, run...)
+		} else {
+			out[n] = run
+		}
+		i = j
 	}
 	return out
 }

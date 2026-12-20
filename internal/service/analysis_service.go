@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -57,6 +58,7 @@ type analysisRepository interface {
 type analysisService struct {
 	repo   analysisRepository
 	params AnalysisParams
+	cache  *resultCache
 	log    *zap.Logger
 }
 
@@ -65,7 +67,7 @@ func NewAnalysisService(repo analysisRepository, log *zap.Logger) AnalysisServic
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &analysisService{repo: repo, params: DefaultAnalysisParams(), log: log}
+	return &analysisService{repo: repo, params: DefaultAnalysisParams(), cache: newResultCache(analysisCacheEntries), log: log}
 }
 
 // GetGG returns the friction-circle envelope and a scatter to draw beneath it.
@@ -79,7 +81,16 @@ func NewAnalysisService(repo analysisRepository, log *zap.Logger) AnalysisServic
 // rotated blob; the client should say so, because a driver reading a mounting
 // angle as a driving flaw is worse served than one shown nothing.
 func (s *analysisService) GetGG(ctx context.Context, sessionID uuid.UUID) (*model.GGResponse, error) {
-	samples, alignment, err := s.alignedSamples(ctx, sessionID, nil, false)
+	sess, err := s.session(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return cached(s, sess, "gg", func() (*model.GGResponse, error) { return s.gg(ctx, sess) })
+}
+
+func (s *analysisService) gg(ctx context.Context, sess *model.Session) (*model.GGResponse, error) {
+	sessionID := sess.ID
+	samples, alignment, err := s.alignedSamples(ctx, sess, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -142,8 +153,17 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 	if err != nil {
 		return nil, err
 	}
+	sess, err := s.session(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("trace|%s|%s|%d", channel, lapKey(params.Lap), tracePoints(params.Points))
+	return cached(s, sess, key, func() (*model.TraceResponse, error) { return s.trace(ctx, sess, channel, params) })
+}
 
-	filtered, _, err := s.alignedSamples(ctx, sessionID, params.Lap, false)
+func (s *analysisService) trace(ctx context.Context, sess *model.Session, channel string, params model.TraceQueryParams) (*model.TraceResponse, error) {
+	sessionID := sess.ID
+	filtered, _, err := s.alignedSamples(ctx, sess, params.Lap, false)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +263,16 @@ func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID
 	if err != nil {
 		return nil, err
 	}
+	sess, err := s.session(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("multi|%s|%s|%d", strings.Join(ids, ","), lapKey(params.Lap), tracePoints(params.Points))
+	return cached(s, sess, key, func() (*model.MultiTraceResponse, error) { return s.multiTrace(ctx, sess, ids, params) })
+}
+
+func (s *analysisService) multiTrace(ctx context.Context, sess *model.Session, ids []string, params model.TraceQueryParams) (*model.MultiTraceResponse, error) {
+	sessionID := sess.ID
 
 	// Series are built over the whole session before the lap filter, so an
 	// OBD reading from the end of the previous lap carries into this one.
@@ -256,7 +286,7 @@ func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID
 	if withOBD {
 		lap = nil
 	}
-	samples, _, err := s.alignedSamples(ctx, sessionID, lap, withOBD)
+	samples, _, err := s.alignedSamples(ctx, sess, lap, withOBD)
 	if err != nil {
 		return nil, err
 	}
@@ -493,16 +523,15 @@ func channelUnit(id string) string {
 // the session rather than baked into the rows — so every reader of acceleration
 // has to apply the rotation itself. Doing it here means the g-g plot and the
 // lateral-G heatmap show the same axes the Control score was computed from.
-func (s *analysisService) alignedSamples(ctx context.Context, sessionID uuid.UUID, lap *int, withOBD bool) ([]model.TelemetrySample, FrameAlignment, error) {
-	sess, err := s.repo.GetSessionByID(ctx, sessionID)
-	if err != nil {
-		return nil, FrameAlignment{}, fmt.Errorf("get session for analysis: %w", err)
-	}
-	var samples []model.TelemetrySample
+func (s *analysisService) alignedSamples(ctx context.Context, sess *model.Session, lap *int, withOBD bool) ([]model.TelemetrySample, FrameAlignment, error) {
+	var (
+		samples []model.TelemetrySample
+		err     error
+	)
 	if withOBD {
-		samples, err = s.repo.GetAllSamplesForSession(ctx, sessionID)
+		samples, err = s.repo.GetAllSamplesForSession(ctx, sess.ID)
 	} else {
-		samples, err = s.repo.GetMotionSamples(ctx, sessionID, lap)
+		samples, err = s.repo.GetMotionSamples(ctx, sess.ID, lap)
 	}
 	if err != nil {
 		return nil, FrameAlignment{}, fmt.Errorf("get samples for analysis: %w", err)
@@ -511,6 +540,21 @@ func (s *analysisService) alignedSamples(ctx context.Context, sessionID uuid.UUI
 	alignment := AlignmentFromSession(sess)
 	alignment.Apply(samples)
 	return samples, alignment, nil
+}
+
+func (s *analysisService) session(ctx context.Context, sessionID uuid.UUID) (*model.Session, error) {
+	sess, err := s.repo.GetSessionByID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("get session for analysis: %w", err)
+	}
+	return sess, nil
+}
+
+func lapKey(lap *int) string {
+	if lap == nil {
+		return "all"
+	}
+	return strconv.Itoa(*lap)
 }
 
 func traceChannel(requested string) (string, error) {

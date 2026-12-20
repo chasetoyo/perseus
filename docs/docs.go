@@ -3772,6 +3772,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "total_count": {
+                    "description": "TotalCount is set on the first page and on the last; a page between\nomits it rather than count the whole session again.",
                     "type": "integer"
                 }
             }
