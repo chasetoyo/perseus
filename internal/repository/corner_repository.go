@@ -58,27 +58,18 @@ func (r *cornerRepository) ReplaceCornersForSession(ctx context.Context, session
 		return fmt.Errorf("clear corners: %w", err)
 	}
 
-	if len(corners) > 0 {
-		stmt, err := tx.PrepareContext(ctx, `
+	for from := 0; from < len(corners); from += analysisInsertBatch {
+		to := min(from+analysisInsertBatch, len(corners))
+		if _, err := tx.NamedExecContext(ctx, `
 			INSERT INTO lap_corners (
 				id, lap_id, session_id, corner_index, apex_distance_m,
 				min_speed_mph, entry_speed_mph, exit_speed_mph,
 				brake_point_m, max_brake_g, max_lat_g, exit_accel_time_ms
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`)
-		if err != nil {
-			return fmt.Errorf("prepare statement: %w", err)
-		}
-		defer stmt.Close()
-
-		for i := range corners {
-			c := &corners[i]
-			if _, err := stmt.ExecContext(ctx,
-				c.ID, c.LapID, c.SessionID, c.CornerIndex, c.ApexDistanceM,
-				c.MinSpeedMPH, c.EntrySpeedMPH, c.ExitSpeedMPH,
-				c.BrakePointM, c.MaxBrakeG, c.MaxLatG, c.ExitAccelTimeMS,
-			); err != nil {
-				return fmt.Errorf("insert corner %d: %w", i, err)
-			}
+			) VALUES (:id, :lap_id, :session_id, :corner_index, :apex_distance_m,
+				:min_speed_mph, :entry_speed_mph, :exit_speed_mph,
+				:brake_point_m, :max_brake_g, :max_lat_g, :exit_accel_time_ms)`,
+			corners[from:to]); err != nil {
+			return fmt.Errorf("insert corners %d-%d: %w", from, to, err)
 		}
 	}
 

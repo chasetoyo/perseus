@@ -216,29 +216,15 @@ func (f *fakeTelemetryRepo) CloseLap(_ context.Context, lapID uuid.UUID, endedAt
 	}
 	return nil
 }
-func (f *fakeTelemetryRepo) SetLapBounds(_ context.Context, lapID uuid.UUID, startedAt, endedAt time.Time) error {
-	for _, l := range f.laps {
-		if l.ID == lapID {
-			start, end := startedAt, endedAt
-			l.StartedAt = start
-			l.EndedAt = &end
-			durMS := int(end.Sub(start).Milliseconds())
-			l.DurationMS = &durMS
-			return nil
-		}
-	}
-	return nil
-}
 
-// SetLapTiming stores what the device measured, nils included — an unclosed lap
-// is written as an unclosed lap rather than left at whatever it held before.
-func (f *fakeTelemetryRepo) SetLapTiming(_ context.Context, lapID uuid.UUID, startedAt time.Time, endedAt *time.Time, durationMS *int) error {
-	for _, l := range f.laps {
-		if l.ID == lapID {
-			l.StartedAt = startedAt
-			l.EndedAt = endedAt
-			l.DurationMS = durationMS
-			return nil
+// SetLapTimings stores each lap's timing as given, nils included — an unclosed
+// lap is written as an unclosed lap rather than left at whatever it held before.
+func (f *fakeTelemetryRepo) SetLapTimings(_ context.Context, laps []model.Lap) error {
+	for _, in := range laps {
+		for _, l := range f.laps {
+			if l.ID == in.ID {
+				l.StartedAt, l.EndedAt, l.DurationMS = in.StartedAt, in.EndedAt, in.DurationMS
+			}
 		}
 	}
 	return nil
@@ -316,6 +302,9 @@ func (f *fakeTelemetryRepo) UpsertSummary(_ context.Context, s *model.SessionSum
 	return nil
 }
 func (f *fakeTelemetryRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUID) ([]model.TelemetrySample, error) {
+	return f.samples, nil
+}
+func (f *fakeTelemetryRepo) GetMotionSamples(_ context.Context, _ uuid.UUID, _ *int) ([]model.TelemetrySample, error) {
 	return f.samples, nil
 }
 

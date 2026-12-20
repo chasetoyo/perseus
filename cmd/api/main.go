@@ -9,8 +9,8 @@ import (
 	"time"
 
 	firebase "firebase.google.com/go/v4"
+	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
-	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
 	limiter "github.com/ulule/limiter/v3"
 	redisstore "github.com/ulule/limiter/v3/drivers/store/redis"
@@ -165,6 +165,8 @@ func main() {
 	// After rate limiting, so a flood is turned away before any body is read.
 	router.Use(middleware.BodyLimit(middleware.DefaultMaxBodyBytes, middleware.RouteBodyLimits))
 	router.Use(middleware.RejectNUL())
+	// Trace, g-g and list payloads compress 5-10x; Cloud Run does not do it for us.
+	router.Use(gzip.Gzip(gzip.DefaultCompression))
 
 	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion, cfg.CommitSHA))

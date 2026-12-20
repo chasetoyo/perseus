@@ -51,6 +51,7 @@ type AnalysisService interface {
 type analysisRepository interface {
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
+	GetMotionSamples(ctx context.Context, sessionID uuid.UUID, lap *int) ([]model.TelemetrySample, error)
 }
 
 type analysisService struct {
@@ -78,7 +79,7 @@ func NewAnalysisService(repo analysisRepository, log *zap.Logger) AnalysisServic
 // rotated blob; the client should say so, because a driver reading a mounting
 // angle as a driving flaw is worse served than one shown nothing.
 func (s *analysisService) GetGG(ctx context.Context, sessionID uuid.UUID) (*model.GGResponse, error) {
-	samples, alignment, err := s.alignedSamples(ctx, sessionID)
+	samples, alignment, err := s.alignedSamples(ctx, sessionID, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -115,10 +116,10 @@ func (s *analysisService) GetGG(ctx context.Context, sessionID uuid.UUID) (*mode
 // extremes would draw a filled circle for a driver who touched each limit once.
 // The envelope above already reports the limits.
 func ggPoints(samples []model.TelemetrySample, p scoring.Params) []model.GGPoint {
-	var loaded []model.TelemetrySample
-	for _, s := range samples {
-		if s.SpeedMPH >= p.ControlMinSpeedMPH {
-			loaded = append(loaded, s)
+	var loaded []int
+	for i := range samples {
+		if samples[i].SpeedMPH >= p.ControlMinSpeedMPH {
+			loaded = append(loaded, i)
 		}
 	}
 
@@ -129,7 +130,8 @@ func ggPoints(samples []model.TelemetrySample, p scoring.Params) []model.GGPoint
 
 	out := make([]model.GGPoint, 0, min(len(loaded), maxGGPoints))
 	for i := 0; i < len(loaded); i += stride {
-		out = append(out, model.GGPoint{LongG: loaded[i].AccelX, LatG: loaded[i].AccelY})
+		s := &samples[loaded[i]]
+		out = append(out, model.GGPoint{LongG: s.AccelX, LatG: s.AccelY})
 	}
 	return out
 }
@@ -141,17 +143,9 @@ func (s *analysisService) GetTrace(ctx context.Context, sessionID uuid.UUID, par
 		return nil, err
 	}
 
-	samples, _, err := s.alignedSamples(ctx, sessionID)
+	filtered, _, err := s.alignedSamples(ctx, sessionID, params.Lap, false)
 	if err != nil {
 		return nil, err
-	}
-
-	filtered := samples
-	if params.Lap != nil {
-		filtered = nil
-		for _, i := range lapIndices(samples, params.Lap) {
-			filtered = append(filtered, samples[i])
-		}
 	}
 
 	out := &model.TraceResponse{
@@ -250,17 +244,29 @@ func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID
 		return nil, err
 	}
 
-	samples, _, err := s.alignedSamples(ctx, sessionID)
+	// Series are built over the whole session before the lap filter, so an
+	// OBD reading from the end of the previous lap carries into this one.
+	// Without an OBD channel nothing carries, so the lap is filtered in SQL
+	// and the obd column is not read.
+	withOBD := false
+	for _, id := range ids {
+		withOBD = withOBD || strings.HasPrefix(id, model.TraceChannelOBDPrefix)
+	}
+	lap := params.Lap
+	if withOBD {
+		lap = nil
+	}
+	samples, _, err := s.alignedSamples(ctx, sessionID, lap, withOBD)
 	if err != nil {
 		return nil, err
 	}
-	if err := requireRecorded(ids, samples); err != nil {
-		return nil, err
-	}
-
-	// Series are built over the whole session before the lap filter, so an
-	// OBD reading from the end of the previous lap carries into this one.
 	readings := obdReadings(samples)
+	// An empty lap says nothing about what the session recorded.
+	if len(samples) > 0 || lap == nil {
+		if err := requireRecorded(ids, samples, readings); err != nil {
+			return nil, err
+		}
+	}
 	series := make([][]float64, len(ids))
 	for c, id := range ids {
 		series[c] = channelSeries(samples, readings, id)
@@ -281,9 +287,9 @@ func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID
 	}
 
 	perChannel := tracePoints(params.Points) / len(ids)
-	chosen := map[int]bool{}
+	chosen := make([]bool, len(keep))
+	values := make([]float64, len(keep))
 	for c := range ids {
-		values := make([]float64, len(keep))
 		for j, i := range keep {
 			values[j] = series[c][i]
 		}
@@ -291,11 +297,12 @@ func (s *analysisService) GetMultiTrace(ctx context.Context, sessionID uuid.UUID
 			chosen[j] = true
 		}
 	}
-	order := make([]int, 0, len(chosen))
-	for j := range chosen {
-		order = append(order, j)
+	var order []int
+	for j, ok := range chosen {
+		if ok {
+			order = append(order, j)
+		}
 	}
-	sort.Ints(order)
 
 	for _, j := range order {
 		i := keep[j]
@@ -365,9 +372,9 @@ func parseTraceChannels(raw string) ([]string, error) {
 
 // requireRecorded fails on a channel the session does not have, so a stale
 // selection in the app fails loudly instead of drawing a flat line.
-func requireRecorded(ids []string, samples []model.TelemetrySample) error {
+func requireRecorded(ids []string, samples []model.TelemetrySample, readings []map[string]float64) error {
 	recorded := map[string]bool{}
-	for _, id := range TraceChannels(samples) {
+	for _, id := range traceChannels(samples, readings) {
 		recorded[id] = true
 	}
 	for _, id := range ids {
@@ -383,6 +390,11 @@ func requireRecorded(ids []string, samples []model.TelemetrySample) error {
 // when it is not zero throughout (the column's default, from a phone that
 // never reported it), then each OBD key, sorted.
 func TraceChannels(samples []model.TelemetrySample) []string {
+	return traceChannels(samples, obdReadings(samples))
+}
+
+// traceChannels is TraceChannels over readings already decoded.
+func traceChannels(samples []model.TelemetrySample, readings []map[string]float64) []string {
 	if len(samples) == 0 {
 		return []string{}
 	}
@@ -392,7 +404,7 @@ func TraceChannels(samples []model.TelemetrySample) []string {
 		accel = accel || s.AccelX != 0 || s.AccelY != 0 || s.AccelZ != 0
 		altitude = altitude || s.AltitudeM != 0
 	}
-	for _, reading := range obdReadings(samples) {
+	for _, reading := range readings {
 		for k := range reading {
 			keys[k] = true
 		}
@@ -473,18 +485,25 @@ func channelUnit(id string) string {
 	return ""
 }
 
-// alignedSamples loads a session's samples and puts them in the vehicle frame.
+// alignedSamples loads a session's samples, only lap's when lap is set, and
+// puts them in the vehicle frame. withOBD loads the obd column, which only the
+// OBD trace channels read.
 //
 // The stored samples are in the device's own frame — alignment is recorded on
 // the session rather than baked into the rows — so every reader of acceleration
 // has to apply the rotation itself. Doing it here means the g-g plot and the
 // lateral-G heatmap show the same axes the Control score was computed from.
-func (s *analysisService) alignedSamples(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, FrameAlignment, error) {
+func (s *analysisService) alignedSamples(ctx context.Context, sessionID uuid.UUID, lap *int, withOBD bool) ([]model.TelemetrySample, FrameAlignment, error) {
 	sess, err := s.repo.GetSessionByID(ctx, sessionID)
 	if err != nil {
 		return nil, FrameAlignment{}, fmt.Errorf("get session for analysis: %w", err)
 	}
-	samples, err := s.repo.GetAllSamplesForSession(ctx, sessionID)
+	var samples []model.TelemetrySample
+	if withOBD {
+		samples, err = s.repo.GetAllSamplesForSession(ctx, sessionID)
+	} else {
+		samples, err = s.repo.GetMotionSamples(ctx, sessionID, lap)
+	}
 	if err != nil {
 		return nil, FrameAlignment{}, fmt.Errorf("get samples for analysis: %w", err)
 	}

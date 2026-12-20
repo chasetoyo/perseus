@@ -51,3 +51,9 @@ local/
 
 # Environment files (except example)
 !.env.example
+
+# Locally built binaries and coverage output in the repo root
+/api
+/telemetry-worker
+/seed-telemetry
+*.out

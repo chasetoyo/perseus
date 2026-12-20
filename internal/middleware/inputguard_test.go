@@ -1,11 +1,13 @@
 package middleware_test
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +23,10 @@ func guardedRouter(limit int64, overrides map[string]int64) *gin.Engine {
 	r.Use(middleware.BodyLimit(limit, overrides), middleware.RejectNUL())
 	handler := func(c *gin.Context) {
 		body, err := io.ReadAll(c.Request.Body)
+		if errors.Is(err, middleware.ErrNULInBody) {
+			c.Status(http.StatusBadRequest) // what a handler's failed decode answers
+			return
+		}
 		if err != nil {
 			c.Status(http.StatusRequestEntityTooLarge)
 			return
@@ -118,6 +124,19 @@ func TestRejectNUL_Query(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/q?"+query, nil))
 		assert.Equal(t, want, w.Code, query)
 	}
+}
+
+func TestRejectNUL_EscapeSplitAcrossReads(t *testing.T) {
+	t.Parallel()
+	r := guardedRouter(1<<20, nil)
+
+	// iotest.OneByteReader hands the guard one byte per Read.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/small", iotest.OneByteReader(strings.NewReader(`{"name":"a\\\u0000b"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestRejectNUL_IgnoresNonJSONBodies(t *testing.T) {

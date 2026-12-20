@@ -987,13 +987,6 @@ CREATE INDEX idx_profiles_user_id ON public.profiles USING btree (user_id);
 
 
 --
--- Name: idx_samples_session_lap_dist; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_samples_session_lap_dist ON public.telemetry_samples USING btree (session_id, lap_number, distance_m);
-
-
---
 -- Name: idx_sessions_track_config_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1001,10 +994,10 @@ CREATE INDEX idx_sessions_track_config_id ON public.sessions USING btree (track_
 
 
 --
--- Name: idx_sessions_user_id; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_sessions_user_config_started; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
+CREATE INDEX idx_sessions_user_config_started ON public.sessions USING btree (user_id, track_config_id, started_at) WHERE (deleted = false);
 
 
 --
@@ -1012,6 +1005,13 @@ CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
 --
 
 CREATE INDEX idx_sessions_user_session_type ON public.sessions USING btree (user_id, session_type);
+
+
+--
+-- Name: idx_sessions_user_started; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sessions_user_started ON public.sessions USING btree (user_id, started_at DESC) WHERE (deleted = false);
 
 
 --
@@ -1026,13 +1026,6 @@ CREATE INDEX idx_sessions_user_status ON public.sessions USING btree (user_id, s
 --
 
 CREATE INDEX idx_sessions_user_updated ON public.sessions USING btree (user_id, updated_at, id);
-
-
---
--- Name: idx_sessions_user_updated_at; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_sessions_user_updated_at ON public.sessions USING btree (user_id, updated_at);
 
 
 --
@@ -1054,13 +1047,6 @@ CREATE INDEX idx_sessions_vehicle_id ON public.sessions USING btree (vehicle_id)
 --
 
 CREATE INDEX idx_telemetry_session_lap_elapsed ON public.telemetry_samples USING btree (session_id, lap_number, elapsed_s);
-
-
---
--- Name: idx_telemetry_session_recorded_at; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_telemetry_session_recorded_at ON public.telemetry_samples USING btree (session_id, recorded_at);
 
 
 --
@@ -1476,4 +1462,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261217000001'),
     ('20261218000001'),
     ('20261219000001'),
-    ('20261220000001');
+    ('20261220000001'),
+    ('20261221000001');

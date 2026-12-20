@@ -38,6 +38,10 @@ func NewSegmentRepository(db *sqlx.DB, log *zap.Logger) SegmentRepository {
 	return &segmentRepository{db: db, log: log}
 }
 
+// analysisInsertBatch caps rows per multi-row insert of segments and corners,
+// keeping 12 columns a row well under Postgres's 65,535 bind parameters.
+const analysisInsertBatch = 1000
+
 // ReplaceSegmentsForSession deletes the session's existing segments and writes
 // the new set in one transaction.
 //
@@ -57,25 +61,18 @@ func (r *segmentRepository) ReplaceSegmentsForSession(ctx context.Context, sessi
 		return fmt.Errorf("clear segments: %w", err)
 	}
 
-	if len(segments) > 0 {
-		stmt, err := tx.PrepareContext(ctx, `
+	// Multi-row inserts, analysisInsertBatch rows at a time: one statement
+	// per row cost a round trip each inside the job.
+	for from := 0; from < len(segments); from += analysisInsertBatch {
+		to := min(from+analysisInsertBatch, len(segments))
+		if _, err := tx.NamedExecContext(ctx, `
 			INSERT INTO lap_segments (
 				id, lap_id, session_id, segment_index, entry_offset_ms, duration_ms,
 				entry_speed_mph, min_speed_mph, exit_speed_mph, max_lat_g, max_brake_g
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`)
-		if err != nil {
-			return fmt.Errorf("prepare statement: %w", err)
-		}
-		defer stmt.Close()
-
-		for i := range segments {
-			s := &segments[i]
-			if _, err := stmt.ExecContext(ctx,
-				s.ID, s.LapID, s.SessionID, s.SegmentIndex, s.EntryOffsetMS, s.DurationMS,
-				s.EntrySpeedMPH, s.MinSpeedMPH, s.ExitSpeedMPH, s.MaxLatG, s.MaxBrakeG,
-			); err != nil {
-				return fmt.Errorf("insert segment %d: %w", i, err)
-			}
+			) VALUES (:id, :lap_id, :session_id, :segment_index, :entry_offset_ms, :duration_ms,
+				:entry_speed_mph, :min_speed_mph, :exit_speed_mph, :max_lat_g, :max_brake_g)`,
+			segments[from:to]); err != nil {
+			return fmt.Errorf("insert segments %d-%d: %w", from, to, err)
 		}
 	}
 

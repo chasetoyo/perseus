@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"firebase.google.com/go/v4/auth"
@@ -102,12 +103,41 @@ func requestIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+// userIDCacheTTL bounds how long a resolved user id is reused: how long a
+// deleted user can keep resolving on an instance that saw them recently.
+const userIDCacheTTL = time.Minute
+
+// userIDCacheMax caps the entries; past it the cache is emptied and refills.
+const userIDCacheMax = 10_000
+
+type userIDEntry struct {
+	id      string
+	expires time.Time
+}
+
 // UserUUIDMiddleware resolves the Firebase UID (set by AuthMiddleware) to an internal user UUID
 // and stores it in the Gin context under the key "user_uuid".
+//
+// The mapping never changes for a user, so it is cached in process for
+// userIDCacheTTL rather than read from the database on every request. Misses
+// are not cached, so a user who has just registered resolves at once.
 func UserUUIDMiddleware(userRepo repository.UserRepository, log *zap.Logger) gin.HandlerFunc {
+	var (
+		mu    sync.Mutex
+		cache = map[string]userIDEntry{}
+	)
 	return func(c *gin.Context) {
 		firebaseUID, ok := FirebaseUIDFromContext(c.Request.Context())
 		if !ok {
+			c.Next()
+			return
+		}
+		now := time.Now()
+		mu.Lock()
+		entry, hit := cache[firebaseUID]
+		mu.Unlock()
+		if hit && now.Before(entry.expires) {
+			c.Set("user_uuid", entry.id)
 			c.Next()
 			return
 		}
@@ -123,7 +153,14 @@ func UserUUIDMiddleware(userRepo repository.UserRepository, log *zap.Logger) gin
 			c.Abort()
 			return
 		}
-		c.Set("user_uuid", user.ID.String())
+		id := user.ID.String()
+		mu.Lock()
+		if len(cache) >= userIDCacheMax {
+			clear(cache)
+		}
+		cache[firebaseUID] = userIDEntry{id: id, expires: now.Add(userIDCacheTTL)}
+		mu.Unlock()
+		c.Set("user_uuid", id)
 		c.Next()
 	}
 }
@@ -146,13 +183,6 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 		c.Header(requestIDHeader, reqID)
 
-		log.Info("request started",
-			zap.String("request_id", reqID),
-			zap.String("method", c.Request.Method),
-			zap.String("path", path),
-			zap.String("client_ip", c.ClientIP()),
-		)
-
 		c.Next()
 
 		duration := time.Since(start)
@@ -163,6 +193,7 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 			zap.Int("status", c.Writer.Status()),
 			zap.Duration("duration", duration),
 			zap.Int("response_size", c.Writer.Size()),
+			zap.String("client_ip", c.ClientIP()),
 		}
 
 		if len(c.Errors) > 0 {

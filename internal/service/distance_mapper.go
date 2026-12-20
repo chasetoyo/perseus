@@ -115,7 +115,7 @@ func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
 			prevLap = lap
 		}
 
-		d, ok := m.project(samples[i], prevDistance)
+		d, ok := m.project(&samples[i], prevDistance)
 		if !ok {
 			samples[i].DistanceM = nil
 			continue
@@ -132,7 +132,7 @@ func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
 // project finds the arc length of the line point nearest a sample, searching a
 // window around prevDistance when one is known. Reports false when the sample
 // is farther from the line than MaxOffLineM.
-func (m *DistanceMapper) project(s model.TelemetrySample, prevDistance float64) (float64, bool) {
+func (m *DistanceMapper) project(s *model.TelemetrySample, prevDistance float64) (float64, bool) {
 	p := model.GeoPoint{Lat: s.Lat, Lng: s.Lng}
 
 	lo, hi := 0, len(m.line)-1
@@ -141,23 +141,13 @@ func (m *DistanceMapper) project(s model.TelemetrySample, prevDistance float64) 
 		hi = m.indexAtDistance(prevDistance + m.params.SearchForwardM)
 	}
 
-	best, bestDistM := -1, math.MaxFloat64
-	for i := lo; i <= hi; i++ {
-		if d := HaversineM(p, m.line[i]); d < bestDistM {
-			best, bestDistM = i, d
-		}
-	}
+	best, bestDistM := m.nearest(p, lo, hi)
 
 	// A windowed search that found nothing close enough may simply have been
 	// looking in the wrong place — a lap boundary missed, a long dropout. Fall
 	// back to the whole line once before giving up.
 	if bestDistM > m.params.MaxOffLineM && prevDistance >= 0 {
-		best, bestDistM = -1, math.MaxFloat64
-		for i := range m.line {
-			if d := HaversineM(p, m.line[i]); d < bestDistM {
-				best, bestDistM = i, d
-			}
-		}
+		best, bestDistM = m.nearest(p, 0, len(m.line)-1)
 	}
 	if best < 0 || bestDistM > m.params.MaxOffLineM {
 		return 0, false
@@ -188,16 +178,34 @@ func (m *DistanceMapper) project(s model.TelemetrySample, prevDistance float64) 
 // is a property of the geometry, not of the search, and is why the derived
 // boundaries are sorted and de-duplicated before use.
 func (m *DistanceMapper) DistanceAt(p model.GeoPoint) (float64, bool) {
-	best, bestDistM := -1, math.MaxFloat64
-	for i := range m.line {
-		if d := HaversineM(p, m.line[i]); d < bestDistM {
-			best, bestDistM = i, d
-		}
-	}
+	best, bestDistM := m.nearest(p, 0, len(m.line)-1)
 	if best < 0 || bestDistM > m.params.MaxOffLineM {
 		return 0, false
 	}
 	return m.cumulative[best], true
+}
+
+// nearest returns the index of the line point in [lo, hi] closest to p and its
+// haversine distance in metres, or -1 and MaxFloat64 for an empty range.
+//
+// Candidates are ranked by equirectangular squared distance, which orders
+// points the same way as haversine over a track's few kilometres without trig
+// per point; only the winner gets the exact distance.
+// shortcut: ignores the antimeridian, fine while no track straddles ±180°.
+func (m *DistanceMapper) nearest(p model.GeoPoint, lo, hi int) (int, float64) {
+	kx := math.Cos(p.Lat * math.Pi / 180)
+	best, bestSq := -1, math.MaxFloat64
+	for i := lo; i <= hi; i++ {
+		dy := m.line[i].Lat - p.Lat
+		dx := (m.line[i].Lng - p.Lng) * kx
+		if d := dx*dx + dy*dy; d < bestSq {
+			best, bestSq = i, d
+		}
+	}
+	if best < 0 {
+		return -1, math.MaxFloat64
+	}
+	return best, HaversineM(p, m.line[best])
 }
 
 // indexAtDistance is the line index at or after an arc length, clamped to the

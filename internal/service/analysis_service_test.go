@@ -31,6 +31,19 @@ func (f *fakeAnalysisRepo) GetAllSamplesForSession(_ context.Context, _ uuid.UUI
 	return f.samples, nil
 }
 
+// GetMotionSamples mirrors the real query: obd is not read, lap filters.
+func (f *fakeAnalysisRepo) GetMotionSamples(_ context.Context, _ uuid.UUID, lap *int) ([]model.TelemetrySample, error) {
+	var out []model.TelemetrySample
+	for _, s := range f.samples {
+		if lap != nil && (s.LapNumber == nil || *s.LapNumber != *lap) {
+			continue
+		}
+		s.OBD = nil
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 // loadedSamples sweeps the acceleration vector round the friction circle at a
 // fixed magnitude, so the envelope is round and predictable.
 func loadedSamples(count int, magnitude float64) []model.TelemetrySample {

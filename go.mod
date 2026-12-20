@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	firebase.google.com/go/v4 v4.23.0
 	github.com/eclipse/paho.mqtt.golang v1.5.1
+	github.com/gin-contrib/gzip v1.2.5
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0

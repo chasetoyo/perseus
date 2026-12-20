@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -53,67 +52,67 @@ func BodyLimit(defaultLimit int64, overrides map[string]int64) gin.HandlerFunc {
 	}
 }
 
+// ErrNULInBody is returned by a JSON request body's Read once it has passed the
+// escape \u0000. The handler's decode then fails, and it answers 400.
+var ErrNULInBody = errors.New("request body contains a NUL character")
+
 // RejectNUL stops NUL characters before they reach the database. They are valid
 // in JSON ("\u0000") and in URLs ("%00") but Postgres refuses them in text, so
 // they would otherwise surface as a 500 from deep inside a query.
 //
-// Run it after BodyLimit: it buffers JSON bodies in memory to inspect them, which
-// is only safe because the body is already capped.
+// The URL is checked here. A JSON body is checked as the handler reads it, so
+// nothing is buffered and nothing is read before route auth has run.
 func RejectNUL() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if strings.Contains(c.Request.URL.RawQuery, "%00") ||
 			strings.ContainsRune(c.Request.URL.Path, 0) {
-			badRequest(c)
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid characters in request"})
 			return
 		}
-
 		if c.Request.Body != nil && c.Request.Body != http.NoBody &&
 			c.ContentType() == "application/json" {
-			body, err := io.ReadAll(c.Request.Body)
-			if err != nil {
-				var tooBig *http.MaxBytesError
-				if errors.As(err, &tooBig) {
-					c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge,
-						gin.H{"error": "request body too large"})
-					return
-				}
-				badRequest(c)
-				return
-			}
-			if hasEscapedNUL(body) {
-				badRequest(c)
-				return
-			}
-			// Hand the bytes back so the handler can still decode them.
-			c.Request.Body = io.NopCloser(bytes.NewReader(body))
+			c.Request.Body = &nulGuard{ReadCloser: c.Request.Body}
 		}
 		c.Next()
 	}
 }
 
-func badRequest(c *gin.Context) {
-	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid characters in request"})
+// nulGuard scans JSON for the escape \u0000 as it streams past. A backslash
+// starts an escape only when it is not itself escaped, so the text "\\u0000"
+// (an escaped backslash, then plain characters) is not one. State carries
+// across reads, so an escape split between two reads is still caught.
+type nulGuard struct {
+	io.ReadCloser
+	escaped bool // the previous byte began an escape
+	matched int  // bytes of "u0000" matched after an escaping backslash
+	found   bool
 }
 
-// hasEscapedNUL reports whether b contains the JSON escape \u0000. A backslash
-// only starts an escape when an even number of backslashes precede it, so the
-// text "\\u0000" (an escaped backslash followed by plain characters) is not one.
-func hasEscapedNUL(b []byte) bool {
-	needle := []byte(`\u0000`)
-	for off := 0; off < len(b); {
-		i := bytes.Index(b[off:], needle)
-		if i < 0 {
-			return false
-		}
-		i += off
-		preceding := 0
-		for k := i - 1; k >= 0 && b[k] == '\\'; k-- {
-			preceding++
-		}
-		if preceding%2 == 0 {
-			return true
-		}
-		off = i + 1
+func (g *nulGuard) Read(p []byte) (int, error) {
+	if g.found {
+		return 0, ErrNULInBody
 	}
-	return false
+	n, err := g.ReadCloser.Read(p)
+	for _, b := range p[:n] {
+		if g.matched > 0 {
+			if b == "u0000"[g.matched] {
+				if g.matched++; g.matched == len("u0000") {
+					g.found = true
+					return 0, ErrNULInBody
+				}
+				continue
+			}
+			g.matched = 0
+		}
+		switch {
+		case g.escaped:
+			g.escaped = false
+			if b == 'u' {
+				g.matched = 1
+			}
+		case b == '\\':
+			g.escaped = true
+		}
+	}
+	return n, err
 }

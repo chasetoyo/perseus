@@ -189,7 +189,9 @@ func (r *progressRepository) ListConfigBestsBefore(ctx context.Context, userID, 
 			WHERE s.user_id = $1 AND s.track_config_id = $2
 			  AND s.deleted = false
 			  AND s.id <> $3
-			  AND (s.started_at AT TIME ZONE 'UTC')::date = ($4::timestamptz AT TIME ZONE 'UTC')::date
+			  -- From UTC midnight of the session's day, as a range so the
+			  -- started_at index applies.
+			  AND s.started_at >= date_trunc('day', $4::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
 			  AND s.started_at < $4
 		)
 		SELECT DISTINCT ON (c.vehicle_id)
