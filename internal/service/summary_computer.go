@@ -148,6 +148,7 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 
 	summary := computeSessionSummary(summaryInputs{
 		sessionID:   sessionID,
+		sessionType: sessionTypeOf(sess),
 		laps:        laps,
 		samples:     samples,
 		segments:    segments,
@@ -162,6 +163,15 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 
 	c.recordBests(ctx, sess, laps)
 	return nil
+}
+
+// sessionTypeOf returns the session's type, or "" when the session could not be
+// loaded. An unknown type is scored as before rather than silently dropped.
+func sessionTypeOf(sess *model.Session) model.SessionType {
+	if sess == nil {
+		return ""
+	}
+	return sess.SessionType
 }
 
 // loadSession fetches the session itself, which scoring needs for the driver,
@@ -353,6 +363,7 @@ func (c *summaryComputer) recordBests(ctx context.Context, sess *model.Session, 
 // eight positional arguments, which had become impossible to call correctly.
 type summaryInputs struct {
 	sessionID   uuid.UUID
+	sessionType model.SessionType
 	laps        []model.Lap
 	samples     []model.TelemetrySample
 	segments    []model.LapSegment
@@ -425,12 +436,21 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 // applyScores computes every sub-score, the confidence behind them, and the
 // overall they combine into.
 //
-// A session with no laps at all — a free drive — is not a failed circuit
-// session. Pace, Consistency and Improvement are undefined for it and are
-// reported as such with model.ReasonNoLaps, which is what lets the app render a
-// free-drive card rather than a scorecard with three blanks in it. Control is
-// the one score it can earn, and is the reason its summary is worth computing.
+// A free drive is measured, never scored: it has no lap or benchmark to judge
+// it by, so every score is left null with model.ReasonNotScoredFreeDrive. A
+// session with no laps that is not a free drive is still scored as before, with
+// Pace, Consistency and Improvement reported as model.ReasonNoLaps.
 func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p scoring.Params) {
+	if in.sessionType == model.SessionTypeFreeDrive {
+		for _, key := range []string{
+			"score_overall", "score_pace", "score_consistency", "score_execution",
+			"score_improvement", "score_control", "score_handling",
+		} {
+			s.ScoreReasons[key] = model.ReasonNotScoredFreeDrive
+		}
+		return
+	}
+
 	lapReason := ""
 	if len(in.laps) == 0 {
 		lapReason = model.ReasonNoLaps
