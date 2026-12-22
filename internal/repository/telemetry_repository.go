@@ -1137,7 +1137,8 @@ func (r *telemetryRepository) ListSummaryBriefs(ctx context.Context, sessionIDs 
 	}
 	query, args, err := sqlx.In(`
 		SELECT session_id, best_lap_ms, lap_count, total_time_ms, top_speed_mph,
-		       score_overall, score_confidence, computed_at
+		       score_overall, score_confidence,
+		       score_reasons->>'score_overall' AS score_overall_reason, computed_at
 		FROM session_summaries WHERE session_id IN (?)`, sessionIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list summary briefs: %w", err)

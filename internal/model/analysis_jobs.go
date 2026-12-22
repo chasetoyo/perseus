@@ -65,6 +65,9 @@ type SessionSummaryBrief struct {
 	ScoreOverall    *float64   `db:"score_overall"    json:"score_overall,omitempty"`
 	ScoreConfidence *float64   `db:"score_confidence" json:"score_confidence,omitempty"`
 	ComputedAt      *time.Time `db:"computed_at"      json:"computed_at,omitempty"`
+	// ScoreOverallReason says why ScoreOverall is absent: one of the Reason
+	// constants. Absent when there is an overall score.
+	ScoreOverallReason *string `db:"score_overall_reason" json:"score_overall_reason,omitempty"`
 }
 
 // SessionDeletionRetention is how long a device can be told a session was

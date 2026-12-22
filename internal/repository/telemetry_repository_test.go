@@ -592,3 +592,36 @@ func TestListSamples_TotalOnlyWhereKnownCheaply(t *testing.T) {
 }
 
 func ptr(v int) *int { return &v }
+
+func TestListSummaryBriefs_OverallReason(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	userID := newUser(t, db)
+	configID := newTrackConfig(t, db)
+
+	scored := sessionAt(t, db, repo, userID, configID, day(2026, 8, 1), 90_000)
+	withheld := sessionAt(t, db, repo, userID, configID, day(2026, 8, 2), 90_000)
+	overall := 7.5
+	// A reason for another score must not leak into the overall's.
+	require.NoError(t, repo.UpsertSummary(ctx, &model.SessionSummary{
+		ID: uuid.New(), SessionID: scored.ID, ScoreOverall: &overall,
+		ScoreReasons: model.ScoreReasons{"score_pace": model.ReasonNoReference},
+	}))
+	require.NoError(t, repo.UpsertSummary(ctx, &model.SessionSummary{
+		ID: uuid.New(), SessionID: withheld.ID,
+		ScoreReasons: model.ScoreReasons{"score_overall": model.ReasonLowConfidence},
+	}))
+
+	briefs, err := repo.ListSummaryBriefs(ctx, []uuid.UUID{scored.ID, withheld.ID})
+	require.NoError(t, err)
+	require.Len(t, briefs, 2)
+	for _, b := range briefs {
+		if b.SessionID == scored.ID {
+			assert.Nil(t, b.ScoreOverallReason)
+			continue
+		}
+		require.NotNil(t, b.ScoreOverallReason)
+		assert.Equal(t, model.ReasonLowConfidence, *b.ScoreOverallReason)
+	}
+}
