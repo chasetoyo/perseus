@@ -970,3 +970,39 @@ func TestCompute_UnclosedFinalLapCannotBecomeTheBestLap(t *testing.T) {
 	}
 	t.Fatal("lap 4 was never classified")
 }
+
+// A free drive is measured but never scored, even though its samples would give
+// Control a value. Every score must be null with the free-drive reason, and the
+// measurements must still be set.
+func TestCompute_FreeDrive_IsNotScored(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+	repo.session = &model.Session{ID: sessionID, UserID: uuid.New(), StartedAt: time.Now(),
+		SessionType: model.SessionTypeFreeDrive}
+
+	for i := 0; i <= 200; i++ {
+		s := telemetryAt(sessionID, 0, float64(i)/10, 55.0, 0.2*math.Sin(float64(i)/6))
+		s.Lat = float64(i) * 0.0001
+		s.AccuracyM = 4.0
+		repo.samples = append(repo.samples, s)
+	}
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	assert.Nil(t, s.ScoreOverall)
+	assert.Nil(t, s.ScoreControl)
+	assert.Nil(t, s.ScorePace)
+	assert.Nil(t, s.ScoreConsistency)
+	assert.Nil(t, s.ScoreExecution)
+	assert.Nil(t, s.ScoreImprovement)
+	assert.Equal(t, model.ReasonNotScoredFreeDrive, s.ScoreReasons["score_overall"])
+	assert.Equal(t, model.ReasonNotScoredFreeDrive, s.ScoreReasons["score_control"])
+
+	require.NotNil(t, s.TotalDistanceM)
+	assert.Greater(t, *s.TotalDistanceM, 0.0)
+	require.NotNil(t, s.TopSpeedMPH)
+	assert.InDelta(t, 55.0, *s.TopSpeedMPH, 0.001)
+}

@@ -747,6 +747,9 @@ const (
 	// ReasonNoSubscores means every sub-score was null, so the weighted
 	// overall has no inputs.
 	ReasonNoSubscores = "no_subscores"
+	// ReasonNotScoredFreeDrive means the session is a free drive, which is
+	// measured but never scored: there is no lap or benchmark to judge it by.
+	ReasonNotScoredFreeDrive = "not_scored_free_drive"
 	// ReasonNoLaps means the session recorded no laps at all, which is the
 	// defining shape of a free drive rather than a defect. Pace, Consistency
 	// and Improvement are all undefined without laps; Control is not.
