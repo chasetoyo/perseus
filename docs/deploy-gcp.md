@@ -305,8 +305,8 @@ count on its own.
   your project. If that first deploy fails on the Redis image, re-run the Deploy workflow.
 * **One database user** runs both the app and migrations. A separate, restricted
   app user is a good later hardening.
-* **`/swagger` is public.** Not a vulnerability, but it documents your API. Remove
-  the route in `cmd/api/main.go` if you'd rather not.
+* **`/swagger` is off in production.** `cmd/api/main.go` registers it only when
+  `APP_ENV` is not `production`. Run the API locally to browse the docs.
 * **Shared IPs share a rate limit** (everyone on one mobile carrier or Wi-Fi). Fine now.
   Per-user limits would need an authenticated key.
 * **Firebase Web API key**: in Cloud Console > APIs & Services > Credentials, restrict it
