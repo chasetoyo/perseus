@@ -247,3 +247,24 @@ func TestJobs_RescoreRecomputesPreV4Summaries(t *testing.T) {
 
 	assert.Equal(t, model.ScoreVersionV3, f.summary(t, later.ID).ScoreVersion, "recomputed, not just relabelled")
 }
+
+// A free drive may be filed under a layout. Re-scoring that layout must not
+// replace "not scored" with a reason that blames the recording.
+func TestJobs_RescoreLeavesFreeDrivesUnscored(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	drive, err := f.telemetry.CreateSession(ctx, f.userID, &f.configID, nil,
+		model.SessionTypeFreeDrive, model.SessionStatusClosed, time.Date(2026, 8, 3, 14, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.NoError(t, f.runner.EnqueueSummary(ctx, f.userID, drive.ID))
+	f.drain(t)
+	before := f.summary(t, drive.ID)
+	require.Equal(t, model.ReasonNotScoredFreeDrive, before.ScoreReasons["score_overall"])
+
+	require.NoError(t, f.runner.EnqueueRescore(ctx, f.userID, f.configID, nil))
+	f.drain(t)
+
+	after := f.summary(t, drive.ID)
+	assert.Equal(t, before.ScoreReasons, after.ScoreReasons)
+	assert.Equal(t, before.ComputedAt, after.ComputedAt, "nothing changed, so no client refetches it")
+}

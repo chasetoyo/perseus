@@ -4145,6 +4145,10 @@ const docTemplate = `{
                 "score_overall": {
                     "type": "number"
                 },
+                "score_overall_reason": {
+                    "description": "ScoreOverallReason says why ScoreOverall is absent: one of the Reason\nconstants. Absent when there is an overall score.",
+                    "type": "string"
+                },
                 "top_speed_mph": {
                     "type": "number"
                 },

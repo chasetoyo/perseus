@@ -453,6 +453,10 @@ func (r *analysisJobRunner) rescore(ctx context.Context, job model.AnalysisJob) 
 			changed++
 			continue
 		}
+		// Never scored, so there is no Pace to re-measure.
+		if sess.SessionType == model.SessionTypeFreeDrive {
+			continue
+		}
 		ref := r.progress.ResolvePaceReference(ctx, sess, r.params.Scoring)
 		if !RescorePace(summary, ref, r.params.Scoring) {
 			continue

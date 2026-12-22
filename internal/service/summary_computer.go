@@ -555,7 +555,7 @@ func RescorePace(s *model.SessionSummary, reference *scoring.Reference, p scorin
 	if s.ScoreReasons == nil {
 		s.ScoreReasons = make(model.ScoreReasons)
 	}
-	// A free drive's Pace is "no laps", not "too few": keep saying so.
+	// A lap-less session's Pace is "no laps", not "too few": keep saying so.
 	lapReason := ""
 	if s.ScoreReasons["score_pace"] == model.ReasonNoLaps {
 		lapReason = model.ReasonNoLaps
