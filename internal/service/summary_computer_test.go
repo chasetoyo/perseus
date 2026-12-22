@@ -915,8 +915,8 @@ func TestRescorePace_GainsAndLosesAReference(t *testing.T) {
 		"other reasons are left as they were")
 }
 
-// A free drive's Pace keeps saying "no laps" through a re-score.
-func TestRescorePace_KeepsAFreeDriveAFreeDrive(t *testing.T) {
+// A lap-less session's Pace keeps saying "no laps" through a re-score.
+func TestRescorePace_KeepsNoLaps(t *testing.T) {
 	t.Parallel()
 	p := service.DefaultAnalysisParams().Scoring
 	s := rescoreFixture()
