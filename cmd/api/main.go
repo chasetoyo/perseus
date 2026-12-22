@@ -170,10 +170,13 @@ func main() {
 
 	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion, cfg.CommitSHA))
-	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
-	router.GET("/oauth2-redirect.html", func(c *gin.Context) {
-		c.File("./docs/oauth2-redirect.html")
-	})
+	// API docs are for local development only; production does not publish them.
+	if cfg.Environment != "production" {
+		router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+		router.GET("/oauth2-redirect.html", func(c *gin.Context) {
+			c.File("./docs/oauth2-redirect.html")
+		})
+	}
 
 	adminMiddleware := middleware.RequireAdmin(logger)
 	userUUIDMiddleware := middleware.UserUUIDMiddleware(userRepo, logger)

@@ -16,7 +16,16 @@ The `jwt_public_key.pem` file is mounted into the EMQX container at
 
 ## Dashboard
 
-http://localhost:18083 — default credentials: `admin` / `public`
+http://localhost:18083
+
+EMQX ships with the dashboard login `admin` / `public`. Do not keep it:
+
+- Set your own password when you start the container, with
+  `-e EMQX_DASHBOARD__DEFAULT_PASSWORD='<strong password>'`. This applies only on
+  first start; for an existing data dir, change it in the dashboard or with
+  `emqx ctl admins passwd admin '<strong password>'`.
+- Publish the dashboard port on loopback only: `-p 127.0.0.1:18083:18083`, never
+  `-p 18083:18083`. Do not expose 18083 on any deployed host.
 
 ## Topic structure
 
