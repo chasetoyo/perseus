@@ -44,6 +44,22 @@ type SegmentComputerParams struct {
 	// this a completed lap routinely loses its final segment.
 	LapEndToleranceM float64
 
+	// MaxPositionGapS is the longest the car's position may go unseen before a
+	// boundary passed in that time is left untimed. The crossing is placed as if
+	// the car held one speed across the gap: over 2.5 s of hard braking that is
+	// wrong by about 0.15 s, over 20 s by several seconds. A 1 Hz receiver that
+	// misses one fix leaves 2 s.
+	MaxPositionGapS float64
+
+	// MaxCarSpeedMPS is faster than any car, so a position that moves farther
+	// than this allows was wrong before the move. Receivers often report the old
+	// position once more when they come back from a dropout.
+	MaxCarSpeedMPS float64
+
+	// StoppedMPH is the speed below which a repeated position means the car is
+	// standing still rather than that the GPS is lost.
+	StoppedMPH float64
+
 	// MinCleanLapsForOpportunities is the fewest clean laps needed before a
 	// time-loss ranking means anything. With one lap the best is the median
 	// and every gap is zero; with two, the "median" is an average of the only
@@ -64,6 +80,9 @@ func DefaultSegmentComputerParams() SegmentComputerParams {
 		MinSamplesPerLap:             10,
 		LapDurationToleranceS:        2.0,
 		LapEndToleranceM:             30.0,
+		MaxPositionGapS:              2.5,
+		MaxCarSpeedMPS:               100.0,
+		StoppedMPH:                   5.0,
 		MinCleanLapsForOpportunities: 3,
 	}
 }
@@ -264,23 +283,21 @@ func ComputeSessionSegments(sessionID uuid.UUID, laps []model.Lap, samplesByLap 
 //
 // Segments after the last boundary the lap reached are omitted, not
 // zero-filled: a lap abandoned at half distance has no time through the
-// segments it never entered.
+// segments it never entered. The segments either side of a boundary passed while
+// the car's position was lost are omitted too, so a lap can lack a segment in
+// the middle. A guessed crossing makes one of the two too short, and the
+// theoretical best takes the shortest time in each segment.
 func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.TelemetrySample, plan *SegmentPlan, p SegmentComputerParams) []model.LapSegment {
 	if plan.Count() == 0 {
 		return nil
 	}
 
-	mapped := make([]model.TelemetrySample, 0, len(samples))
-	for _, s := range samples {
-		if s.DistanceM != nil {
-			mapped = append(mapped, s)
-		}
-	}
+	mapped, lost := mappedSamples(samples, p)
 	if len(mapped) < p.MinSamplesPerLap {
 		return nil
 	}
 
-	crossings := findCrossings(mapped, plan.Boundaries)
+	crossings := findCrossings(mapped, lost, plan.Boundaries)
 
 	// Anchor the final boundary to the recorded lap duration.
 	//
@@ -307,7 +324,7 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 	for k := 0; k < plan.Count(); k++ {
 		entry, exit := crossings[k], crossings[k+1]
 		if !entry.ok || !exit.ok {
-			break
+			continue
 		}
 		durationMS := int(math.Round((exit.elapsedS - entry.elapsedS) * 1000))
 		if durationMS <= 0 {
@@ -330,6 +347,35 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 		out = append(out, seg)
 	}
 	return out
+}
+
+// mappedSamples keeps the samples placed on the racing line and reports, for
+// each, whether the car's position was lost on the way to it from the one before.
+//
+// A dropout shows up as missing samples, as one position repeated while the car
+// moves, or as a jump no car could make. The gap is measured over every sample,
+// so a car that is off the line but still tracked is not mistaken for one.
+func mappedSamples(samples []model.TelemetrySample, p SegmentComputerParams) (mapped []model.TelemetrySample, lost []bool) {
+	mapped = make([]model.TelemetrySample, 0, len(samples))
+	lost = make([]bool, 0, len(samples))
+
+	fix, gap := 0, false // fix is the last sample that showed where the car was
+	for i, s := range samples {
+		last := samples[fix]
+		if s.Lat != last.Lat || s.Lng != last.Lng || s.SpeedMPH < p.StoppedMPH {
+			dt := s.ElapsedS - last.ElapsedS
+			moved := HaversineM(model.GeoPoint{Lat: last.Lat, Lng: last.Lng}, model.GeoPoint{Lat: s.Lat, Lng: s.Lng})
+			if dt > p.MaxPositionGapS || moved > p.LapEndToleranceM+p.MaxCarSpeedMPS*dt {
+				gap = true
+			}
+			fix = i
+		}
+		if s.DistanceM != nil {
+			mapped, lost = append(mapped, s), append(lost, gap)
+			gap = false
+		}
+	}
+	return mapped, lost
 }
 
 // applyInteriorMetrics fills the behaviour columns from the samples inside a
@@ -383,8 +429,9 @@ type crossing struct {
 // the distance mapper's monotonicity guard, the sample distances are ascending.
 // A boundary at or before the lap's first sample resolves to that sample rather
 // than being reported as missed — a lap whose recording began a metre past the
-// start line has still started.
-func findCrossings(samples []model.TelemetrySample, boundaries []float64) []crossing {
+// start line has still started. A boundary passed while the position was lost is
+// reported as missed.
+func findCrossings(samples []model.TelemetrySample, lost []bool, boundaries []float64) []crossing {
 	out := make([]crossing, len(boundaries))
 
 	idx := 1
@@ -400,6 +447,9 @@ func findCrossings(samples []model.TelemetrySample, boundaries []float64) []cros
 			// The lap never reached this boundary; nor will it reach any
 			// later one, since boundaries ascend.
 			break
+		}
+		if lost[idx] {
+			continue
 		}
 
 		prev, cur := samples[idx-1], samples[idx]
