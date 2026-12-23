@@ -1,0 +1,78 @@
+name: Dependabot auto-merge
+
+# Turns on GitHub's auto-merge for patch updates of Go modules. It never merges
+# by itself: the ruleset on main still decides, so tests and scans must pass
+# first. Everything else (minor, major, Actions, Docker) waits for a human.
+#
+# `pull_request`, not `pull_request_target`, and no checkout: this job holds a
+# write token, so it must never run code from the PR.
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  auto_merge:
+    name: Enable auto-merge
+    # The PR author, not github.actor, which is whoever triggered the last event.
+    # Only the Dependabot app can use this login, and forks are shut out.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # A PR opened by Dependabot can still get commits pushed to it by someone
+      # else, so require exactly one commit, written by Dependabot and signed by
+      # GitHub. Anything else also turns off auto-merge set by an earlier run.
+      - name: Only Dependabot's own commit
+        run: |
+          if ! gh api "repos/$REPO/pulls/$PR_NUMBER/commits" | jq -e '
+            length == 1 and (.[0] |
+              .sha == env.HEAD_SHA
+              and .author.login == "dependabot[bot]"
+              and .committer.login == "web-flow"
+              and .commit.verification.verified)
+          '; then
+            echo "::error::PR has commits that are not Dependabot's. Review it by hand."
+            gh pr merge --disable-auto "$PR_URL"
+            exit 1
+          fi
+
+      # Also fails unless the commit is signed and from Dependabot.
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Enable auto-merge
+        if: >-
+          steps.metadata.outputs.package-ecosystem == 'gomod' &&
+          steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        run: |
+          # update-type covers only the named module, and a Go patch can drag in
+          # minor bumps of others. Require one changed line in go.mod.
+          if ! gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" | jq -e '
+            all(.[]; .filename == "go.mod" or .filename == "go.sum")
+            and any(.[]; .filename == "go.mod" and .additions == 1 and .deletions == 1)
+          '; then
+            echo "::notice::Changes more than one module. Left for a human."
+            exit 0
+          fi
+
+          # Without required checks, --auto would merge at once. Refuse instead.
+          gh api "repos/$REPO/rules/branches/main" | jq -e '
+            [.[] | select(.type == "required_status_checks")
+              | .parameters.required_status_checks[].context]
+            | contains(["Test", "Build", "Gitleaks (secrets)", "Semgrep (SAST)",
+                        "Trivy (deps + config)", "Go (gosec + govulncheck)"])
+          '
+          gh pr merge --auto --merge --match-head-commit "$HEAD_SHA" "$PR_URL"
