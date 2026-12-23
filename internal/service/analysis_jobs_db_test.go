@@ -237,15 +237,15 @@ func TestJobs_RescoreRecomputesPreV4Summaries(t *testing.T) {
 	require.NoError(t, f.runner.EnqueueSummary(ctx, f.userID, early.ID))
 	require.NoError(t, f.runner.EnqueueSummary(ctx, f.userID, later.ID))
 	f.drain(t)
-	require.Equal(t, model.ScoreVersionV3, f.summary(t, later.ID).ScoreVersion)
+	require.Equal(t, model.ScoreVersionV4, f.summary(t, later.ID).ScoreVersion)
 
-	// Age the stored row to v3, then trigger a rescore of the layout.
+	// Age the stored row, then trigger a rescore of the layout.
 	_, err := f.db.Exec(`UPDATE session_summaries SET score_version = 3 WHERE session_id = $1`, later.ID)
 	require.NoError(t, err)
 	require.NoError(t, f.runner.EnqueueRescore(ctx, f.userID, f.configID, nil))
 	f.drain(t)
 
-	assert.Equal(t, model.ScoreVersionV3, f.summary(t, later.ID).ScoreVersion, "recomputed, not just relabelled")
+	assert.Equal(t, model.ScoreVersionV4, f.summary(t, later.ID).ScoreVersion, "recomputed, not just relabelled")
 }
 
 // A free drive may be filed under a layout. Re-scoring that layout must not

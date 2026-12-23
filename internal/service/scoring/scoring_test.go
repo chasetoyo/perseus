@@ -397,6 +397,38 @@ func TestImprovement_OneOutlierDoesNotFlipTheSign(t *testing.T) {
 		"the driver got steadily quicker; one lap behind a backmarker does not undo that")
 }
 
+// Ordinary lap-to-lap variation is not a trend. These are real laps whose
+// middle slope alone reads as a 3.6% gain (9.7), though shuffling them gives
+// one as steep 40% of the time.
+func TestImprovement_NoiseIsNotATrend(t *testing.T) {
+	t.Parallel()
+	p := params()
+
+	toLaps := func(ms ...int) []scoring.LapTime {
+		laps := make([]scoring.LapTime, len(ms))
+		for i, d := range ms {
+			laps[i] = scoring.LapTime{LapNumber: i + 1, DurationMS: d}
+		}
+		return laps
+	}
+
+	noisy, _ := scoring.Improvement(toLaps(146900, 141200, 145200, 146300, 137200, 143700, 141800), p)
+	require.NotNil(t, noisy)
+	assert.InDelta(t, 7.0, *noisy, 0.2, "only the part that stands out from the noise counts")
+
+	unclear, _ := scoring.Improvement(toLaps(137500, 138600, 142500, 143300, 140300, 142500, 140100), p)
+	require.NotNil(t, unclear)
+	assert.Equal(t, 5.0, *unclear, "a range that includes no change is no change")
+
+	clear, _ := scoring.Improvement(toLaps(147000, 139700, 134900, 132900, 132600, 129100, 129900, 129900), p)
+	require.NotNil(t, clear)
+	assert.Greater(t, *clear, 9.5, "a clear gain keeps its score")
+
+	fading, _ := scoring.Improvement(toLaps(129900, 129900, 129100, 132600, 132900, 134900, 139700, 147000), p)
+	require.NotNil(t, fading)
+	assert.InDelta(t, 10-*clear, *fading, 0.2, "slowing down is judged the same way")
+}
+
 // ── Confidence & overall ─────────────────────────────────────────────────────
 
 func TestConfidence_OneBadInputDragsTheWholeFigureDown(t *testing.T) {

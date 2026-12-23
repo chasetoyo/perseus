@@ -138,6 +138,11 @@ type Params struct {
 	// 2% faster from first lap to last scores about 8.8.
 	ImprovementTanhScalePct float64
 
+	// ImprovementMarginSD is how many standard deviations of chance a trend
+	// must clear before it counts; only the part beyond that is scored. At
+	// 1.0 a clear trend keeps its score and a noisy one falls back to 5.0.
+	ImprovementMarginSD float64
+
 	// ── Confidence ────────────────────────────────────────────────────────
 
 	// ConfidenceLapFloor and ConfidenceLapRange map clean lap count to 0–1:
@@ -211,6 +216,7 @@ func DefaultParams() Params {
 
 		MinLapsForImprovement:   4,
 		ImprovementTanhScalePct: 2.0,
+		ImprovementMarginSD:     1.0,
 
 		ConfidenceLapFloor:    2,
 		ConfidenceLapRange:    6,

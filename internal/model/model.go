@@ -716,6 +716,9 @@ const (
 	// trend, Control on clean-lap samples, Execution (best lap vs theoretical
 	// best) added, and Improvement reported but unweighted.
 	ScoreVersionV3 = 4
+	// ScoreVersionV4 is the v4 scorer: Improvement counts only the part of the
+	// lap-time trend that stands out from lap-to-lap variation.
+	ScoreVersionV4 = 5
 )
 
 // Rungs of the Pace reference ladder, recorded on the summary so a client can

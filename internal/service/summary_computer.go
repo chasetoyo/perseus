@@ -387,7 +387,7 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 	s := &model.SessionSummary{
 		ID:           uuid.New(),
 		SessionID:    in.sessionID,
-		ScoreVersion: model.ScoreVersionV3,
+		ScoreVersion: model.ScoreVersionV4,
 		ScoreReasons: make(model.ScoreReasons),
 	}
 

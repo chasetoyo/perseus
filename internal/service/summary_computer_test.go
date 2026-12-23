@@ -255,7 +255,7 @@ func TestCompute_NormalSession_CorrectStats(t *testing.T) {
 	assert.GreaterOrEqual(t, *s.ScoreOverall, 0.0)
 	assert.LessOrEqual(t, *s.ScoreOverall, 10.0)
 	assert.NotNil(t, s.ComputedAt)
-	assert.Equal(t, model.ScoreVersionV3, s.ScoreVersion)
+	assert.Equal(t, model.ScoreVersionV4, s.ScoreVersion)
 
 	require.NotNil(t, s.ScoreConfidence)
 	assert.Greater(t, *s.ScoreConfidence, 0.0,

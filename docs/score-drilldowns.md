@@ -180,7 +180,9 @@ Two bars, not one number. They fail for opposite reasons and need contrary advic
 5 + 5·tanh(improvement_gain_pct / 2.0)
 ```
 
-Did the driver get faster across the session, fitted with a Theil–Sen slope so one traffic lap cannot flip the sign. A flat session is 5.0; 2% quicker from first lap to last is about 8.8.
+Did the driver get faster across the session, fitted with a Theil–Sen slope so one traffic lap cannot flip the sign. A flat session is 5.0; a steady 2% quicker from first lap to last is about 8.8.
+
+From `score_version` 5, only the part of the trend that stands out from lap-to-lap variation is scored (the end of Sen's confidence range nearest zero, one standard deviation wide). A trend that could easily be chance scores 5.0, so the score can be milder than the fitted line looks: do not caption a 5.0 with "slower by the end".
 
 Improvement is shown but does not feed `score_overall` (v4): it overlaps Consistency, and a flat session would otherwise be capped. Present it as a trend badge.
 
