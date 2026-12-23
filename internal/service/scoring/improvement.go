@@ -27,7 +27,11 @@ type LapTime struct {
 // and telling a driver who got faster that they got slower is worse than
 // telling them nothing.
 //
-// A flat session scores 5.0 and 2% faster from first lap to last scores about
+// Only the part of the trend that stands out from the driver's lap-to-lap
+// variation counts. The middle slope on its own scored the same laps in random
+// order below 2 or above 8 more often than not.
+//
+// A flat session scores 5.0 and a steady 2% faster from first lap to last scores about
 // 8.8. Returns nil below MinLapsForImprovement clean laps, where a "trend" is
 // two laps and a mood.
 func Improvement(laps []LapTime, p Params) (*float64, string) {
@@ -42,7 +46,7 @@ func Improvement(laps []LapTime, p Params) (*float64, string) {
 		y[i] = float64(l.DurationMS)
 	}
 
-	slope, ok := theilSen(x, y)
+	slope, ok := cautiousSlope(x, y, p.ImprovementMarginSD)
 	if !ok {
 		return nil, model.ReasonInsufficientLaps
 	}

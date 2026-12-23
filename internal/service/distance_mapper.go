@@ -28,8 +28,19 @@ type DistanceMapperParams struct {
 	// point to a sample can be on the far side of the lap, and a global
 	// search would teleport the car there and back. Searching near where the
 	// car just was resolves the ambiguity the same way a human would.
+	//
+	// These are the most the window may be; SearchBackLaps and
+	// SearchForwardLaps shrink it on short tracks.
 	SearchBackM    float64
 	SearchForwardM float64
+
+	// SearchBackLaps and SearchForwardLaps bound the same window as a fraction
+	// of the lap. On a 170 m loop, 150 m ahead is the whole lap, so the window
+	// would reach the far side a few metres away. The forward bound grows by how
+	// far the car may have driven since the previous sample, so a dropout or a
+	// 1 Hz receiver does not leave the car beyond it.
+	SearchBackLaps    float64
+	SearchForwardLaps float64
 
 	// MaxBacktrackM is how far distance may decrease between consecutive
 	// samples before the decrease is rejected as GPS scatter rather than
@@ -41,11 +52,13 @@ type DistanceMapperParams struct {
 // DefaultDistanceMapperParams is the Phase 1 parameter set.
 func DefaultDistanceMapperParams() DistanceMapperParams {
 	return DistanceMapperParams{
-		Resolution:     2000,
-		MaxOffLineM:    50.0,
-		SearchBackM:    30.0,
-		SearchForwardM: 150.0,
-		MaxBacktrackM:  5.0,
+		Resolution:        2000,
+		MaxOffLineM:       50.0,
+		SearchBackM:       30.0,
+		SearchForwardM:    150.0,
+		SearchBackLaps:    1.0 / 20,
+		SearchForwardLaps: 1.0 / 8,
+		MaxBacktrackM:     5.0,
 	}
 }
 
@@ -60,6 +73,7 @@ type DistanceMapper struct {
 	line       []model.GeoPoint
 	cumulative []float64 // arc length at each line point
 	totalM     float64
+	closed     bool // the line ends where it starts
 	params     DistanceMapperParams
 }
 
@@ -88,7 +102,10 @@ func NewDistanceMapper(line []model.GeoPoint, p DistanceMapperParams) *DistanceM
 		return nil
 	}
 
-	return &DistanceMapper{line: resampled, cumulative: cumulative, totalM: total, params: p}
+	return &DistanceMapper{
+		line: resampled, cumulative: cumulative, totalM: total,
+		closed: line[0] == line[len(line)-1], params: p,
+	}
 }
 
 // LengthM is the mapped line's total arc length.
@@ -104,6 +121,7 @@ func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
 	placed := 0
 	prevDistance := -1.0
 	prevLap := math.MinInt32
+	prev := 0 // the last sample placed
 
 	for i := range samples {
 		lap := math.MinInt32
@@ -115,7 +133,11 @@ func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
 			prevLap = lap
 		}
 
-		d, ok := m.project(&samples[i], prevDistance)
+		// Either speed may be the higher one: the car can brake or accelerate
+		// while its samples are missing.
+		travelledM := math.Max(samples[prev].SpeedMPH, samples[i].SpeedMPH) * mphToMPS *
+			(samples[i].ElapsedS - samples[prev].ElapsedS)
+		d, ok := m.project(&samples[i], prevDistance, travelledM)
 		if !ok {
 			samples[i].DistanceM = nil
 			continue
@@ -124,21 +146,25 @@ func (m *DistanceMapper) MapSession(samples []model.TelemetrySample) int {
 		distance := d
 		samples[i].DistanceM = &distance
 		prevDistance = distance
+		prev = i
 		placed++
 	}
 	return placed
 }
 
 // project finds the arc length of the line point nearest a sample, searching a
-// window around prevDistance when one is known. Reports false when the sample
-// is farther from the line than MaxOffLineM.
-func (m *DistanceMapper) project(s *model.TelemetrySample, prevDistance float64) (float64, bool) {
+// window around prevDistance when one is known. travelledM is about how far the
+// car drove since then. Reports false when the sample is farther from the line
+// than MaxOffLineM.
+func (m *DistanceMapper) project(s *model.TelemetrySample, prevDistance, travelledM float64) (float64, bool) {
 	p := model.GeoPoint{Lat: s.Lat, Lng: s.Lng}
 
 	lo, hi := 0, len(m.line)-1
 	if prevDistance >= 0 {
-		lo = m.indexAtDistance(prevDistance - m.params.SearchBackM)
-		hi = m.indexAtDistance(prevDistance + m.params.SearchForwardM)
+		back := math.Min(m.params.SearchBackM, m.totalM*m.params.SearchBackLaps)
+		forward := math.Min(m.params.SearchForwardM, m.totalM*m.params.SearchForwardLaps+math.Max(0, travelledM))
+		lo = m.indexAtDistance(prevDistance - back)
+		hi = m.indexAtDistance(prevDistance + forward)
 	}
 
 	best, bestDistM := m.nearest(p, lo, hi)
@@ -154,6 +180,13 @@ func (m *DistanceMapper) project(s *model.TelemetrySample, prevDistance float64)
 	}
 
 	distance := m.cumulative[best]
+
+	// On a closed line the start is also the end, and a lap's first samples can
+	// sit a few metres before it. They begin this lap; placed at the end, they
+	// would hold the whole lap there.
+	if prevDistance < 0 && m.closed && m.totalM-distance <= m.params.SearchBackM {
+		return 0, true
+	}
 
 	// Monotonicity guard. Small backwards steps are GPS scatter and are held
 	// at the previous value; a large one is a genuine relocation — the fallback
@@ -193,19 +226,25 @@ func (m *DistanceMapper) DistanceAt(p model.GeoPoint) (float64, bool) {
 // per point; only the winner gets the exact distance.
 // shortcut: ignores the antimeridian, fine while no track straddles ±180°.
 func (m *DistanceMapper) nearest(p model.GeoPoint, lo, hi int) (int, float64) {
+	if hi < lo {
+		return -1, math.MaxFloat64
+	}
+	i, d := nearestIndex(m.line[lo:hi+1], p)
+	return lo + i, d
+}
+
+// nearestIndex is the search behind nearest, over a non-empty line.
+func nearestIndex(line []model.GeoPoint, p model.GeoPoint) (int, float64) {
 	kx := math.Cos(p.Lat * math.Pi / 180)
-	best, bestSq := -1, math.MaxFloat64
-	for i := lo; i <= hi; i++ {
-		dy := m.line[i].Lat - p.Lat
-		dx := (m.line[i].Lng - p.Lng) * kx
+	best, bestSq := 0, math.MaxFloat64
+	for i := range line {
+		dy := line[i].Lat - p.Lat
+		dx := (line[i].Lng - p.Lng) * kx
 		if d := dx*dx + dy*dy; d < bestSq {
 			best, bestSq = i, d
 		}
 	}
-	if best < 0 {
-		return -1, math.MaxFloat64
-	}
-	return best, HaversineM(p, m.line[best])
+	return best, HaversineM(p, line[best])
 }
 
 // indexAtDistance is the line index at or after an arc length, clamped to the

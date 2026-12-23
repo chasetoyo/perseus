@@ -498,3 +498,98 @@ func TestSegmentPlanCount(t *testing.T) {
 		})
 	}
 }
+
+// ── GPS dropouts ──────────────────────────────────────────────────────────────
+
+// drivenLap is a 900 m lap in 90 s at 10 Hz whose samples also carry positions,
+// which is what a dropout is recognised by.
+func drivenLap() []model.TelemetrySample {
+	const metresPerDegLat = 111_320.0
+	samples := lapSamples(1, 901, 0.1, 1.0, 22.4)
+	for i := range samples {
+		samples[i].Lat, samples[i].Lng = 36.0+*samples[i].DistanceM/metresPerDegLat, -121.0
+	}
+	return samples
+}
+
+func TestComputeLapSegmentsLeavesOutSectorsTimedAcrossADropout(t *testing.T) {
+	// freeze repeats sample from's position on every sample up to to.
+	freeze := func(s []model.TelemetrySample, from, to int) []model.TelemetrySample {
+		for i := from + 1; i < to; i++ {
+			s[i].Lat, s[i].Lng, s[i].DistanceM = s[from].Lat, s[from].Lng, s[from].DistanceM
+		}
+		return s
+	}
+
+	tests := map[string]struct {
+		samples func() []model.TelemetrySample
+		want    []int
+	}{
+		"no rows for 20 s around the first boundary": {
+			func() []model.TelemetrySample {
+				s := drivenLap()
+				return append(s[:200:200], s[400:]...)
+			}, []int{2, 3},
+		},
+		"last position repeated for 20 s while moving": {
+			func() []model.TelemetrySample { return freeze(drivenLap(), 200, 400) }, []int{2, 3},
+		},
+		"stale fix after the dropout, then a jump to the real position": {
+			func() []model.TelemetrySample {
+				s := drivenLap()
+				stale := s[219]
+				stale.ElapsedS = s[399].ElapsedS
+				return append(append(s[:200:200], stale), s[400:]...)
+			}, []int{2, 3},
+		},
+		"dropout inside one sector": {
+			func() []model.TelemetrySample {
+				s := drivenLap()
+				return append(s[:30:30], s[170:]...)
+			}, []int{0, 1, 2, 3},
+		},
+		"one missed fix at 1 Hz": {
+			func() []model.TelemetrySample {
+				s := drivenLap()
+				return append(s[:215:215], s[235:]...)
+			}, []int{0, 1, 2, 3},
+		},
+	}
+
+	plan := &service.SegmentPlan{Boundaries: []float64{0, 225, 450, 675, 900}, LengthM: 900}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			segments := service.ComputeLapSegments(uuid.New(), cleanLap(1, 90_000), tt.samples(), plan, service.DefaultSegmentComputerParams())
+			var got []int
+			for _, s := range segments {
+				got = append(got, s.SegmentIndex)
+				assert.InDelta(t, 22_500, s.DurationMS, 150)
+				assert.InDelta(t, s.SegmentIndex*22_500, s.EntryOffsetMS, 150)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestComputeLapSegmentsTimesALapThatStopsInOnePlace(t *testing.T) {
+	// Stopped for 20 s, 1 m before the boundary. The position repeats because
+	// the car is still, not because the GPS was lost.
+	samples := drivenLap()
+	var stopped []model.TelemetrySample
+	for i := 1; i <= 200; i++ {
+		s := samples[224]
+		s.ElapsedS += float64(i) * 0.1
+		s.SpeedMPH = 0
+		stopped = append(stopped, s)
+	}
+	rest := samples[225:]
+	for i := range rest {
+		rest[i].ElapsedS += 20
+	}
+	lap := append(append(samples[:225:225], stopped...), rest...)
+	plan := &service.SegmentPlan{Boundaries: []float64{0, 225, 900}, LengthM: 900}
+
+	segments := service.ComputeLapSegments(uuid.New(), cleanLap(1, 110_000), lap, plan, service.DefaultSegmentComputerParams())
+	require.Len(t, segments, 2)
+	assert.InDelta(t, 42_500, segments[0].DurationMS, 1)
+}

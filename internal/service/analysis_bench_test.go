@@ -85,7 +85,7 @@ func BenchmarkClassifyLaps(b *testing.B) {
 	p := service.DefaultLapClassifierParams()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		service.ClassifyLaps(laps, grouped, p)
+		service.ClassifyLaps(laps, grouped, 0, p)
 	}
 }
 

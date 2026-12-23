@@ -615,6 +615,7 @@ type ConfigGeometry struct {
 	DrivingLine *json.RawMessage `db:"sample_driving_line"`
 	SplitLines  *json.RawMessage `db:"split_lines"`
 	Corners     *json.RawMessage `db:"corners"`
+	StartLine   *json.RawMessage `db:"start_line"`
 }
 
 // Sources a segmentation can be derived from, recorded so a client can tell an
@@ -715,6 +716,12 @@ const (
 	// trend, Control on clean-lap samples, Execution (best lap vs theoretical
 	// best) added, and Improvement reported but unweighted.
 	ScoreVersionV3 = 4
+	// ScoreVersionV4 is the v4 scorer: Improvement counts only the part of the
+	// lap-time trend that stands out from lap-to-lap variation.
+	ScoreVersionV4 = 5
+	// ScoreVersionV5 is the v5 scorer: no score at all below three clean laps,
+	// where Pace and Control used to be computed from one or two.
+	ScoreVersionV5 = 6
 )
 
 // Rungs of the Pace reference ladder, recorded on the summary so a client can
@@ -958,7 +965,8 @@ type BackfillLapInput struct {
 }
 
 // Timing returns the lap's end and duration as they should be stored. Both are
-// nil for a lap that never crossed the line. A duration the device did not send
+// nil for a lap that never crossed the line, including one that ends where it
+// starts. A duration the device did not send
 // is derived from the timestamps, which is right for a recorder that reports
 // bounds but not the interval between them.
 func (b BackfillLapInput) Timing() (endedAt *time.Time, durationMS *int) {
@@ -969,6 +977,9 @@ func (b BackfillLapInput) Timing() (endedAt *time.Time, durationMS *int) {
 		return b.EndedAt, b.DurationMS
 	}
 	ms := int(b.EndedAt.Sub(b.StartedAt).Milliseconds())
+	if ms <= 0 {
+		return nil, nil
+	}
 	return b.EndedAt, &ms
 }
 

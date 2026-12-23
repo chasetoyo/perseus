@@ -434,12 +434,13 @@ func TestGetConfigGeometryForSession(t *testing.T) {
 	assert.Nil(t, geom.SplitLines)
 	assert.Nil(t, geom.Corners)
 
-	// Splits and corners come back on the same read.
+	// Splits, corners and the start line come back on the same read.
 	_, err = db.Exec(
-		`UPDATE track_configs SET split_lines = $2::jsonb, corners = $3::jsonb WHERE id = $1`,
+		`UPDATE track_configs SET split_lines = $2::jsonb, corners = $3::jsonb, start_line = $4::jsonb WHERE id = $1`,
 		configID,
 		`[[36.585,-121.755,36.586,-121.756]]`,
-		`[[36.588,-121.758]]`)
+		`[[36.588,-121.758]]`,
+		`[36.581,-121.751,36.582,-121.752]`)
 	require.NoError(t, err)
 
 	geom, err = repo.GetConfigGeometryForSession(ctx, sess.ID)
@@ -448,6 +449,8 @@ func TestGetConfigGeometryForSession(t *testing.T) {
 	require.NotNil(t, geom.Corners)
 	assert.Contains(t, string(*geom.SplitLines), "36.585")
 	assert.Contains(t, string(*geom.Corners), "36.588")
+	require.NotNil(t, geom.StartLine)
+	assert.Contains(t, string(*geom.StartLine), "36.581")
 
 	_ = trackID
 }

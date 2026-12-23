@@ -157,6 +157,42 @@ func TestMatchUsesSplitLinesWhenLengthIsUnknown(t *testing.T) {
 	}
 }
 
+func TestMatchTellsTheTwoDirectionsOfALayoutApart(t *testing.T) {
+	_, c := ovalCircuit(t)
+	a, b := gateAt(0)
+	// The oval is driven east along the bottom straight, so its turns come in
+	// this order.
+	const turnX = ovalStraightM / 2
+	turns := []model.GeoPoint{
+		atMetres(turnX, -ovalRadiusM), atMetres(turnX, ovalRadiusM),
+		atMetres(-turnX, ovalRadiusM), atMetres(-turnX, -ovalRadiusM),
+	}
+	withTurns := func(name string, order ...int) repository.ConfigCandidate {
+		pts := make([][2]float64, len(order))
+		for i, k := range order {
+			pts[i] = [2]float64{turns[k].Lat, turns[k].Lng}
+		}
+		raw := json.RawMessage(mustJSON(pts))
+		cand := candidate(name, f32(ovalLengthM), lineJSON(a, b), nil)
+		cand.Corners = &raw
+		return cand
+	}
+	reversed, driven := withTurns("Reversed", 3, 2, 1, 0), withTurns("Driven", 0, 1, 2, 3)
+
+	matches := MatchLayouts(c, []repository.ConfigCandidate{reversed, driven})
+	if !matches[0].Accepted || matches[0].Candidate.Name != "Driven" {
+		t.Errorf("best = %s accepted=%v, want Driven accepted", matches[0].Candidate.Name, matches[0].Accepted)
+	}
+	if matches[1].Accepted {
+		t.Error("the layout driven the other way was accepted")
+	}
+
+	// Two corners read the same both ways, so they rule nothing out.
+	if m := MatchLayouts(c, []repository.ConfigCandidate{withTurns("Two corners", 1, 0)}); !m[0].Accepted {
+		t.Error("a layout whose direction is unknown was rejected")
+	}
+}
+
 func TestNearestTrackFallsBackToClosestStartLine(t *testing.T) {
 	_, c := ovalCircuit(t)
 	near1, near2 := gateAt(120)

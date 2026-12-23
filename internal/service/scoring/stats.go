@@ -95,8 +95,47 @@ func relativeMAD(values []float64) (float64, bool) {
 //
 // Reports false when no two points have distinct x values.
 func theilSen(x, y []float64) (float64, bool) {
-	if len(x) != len(y) || len(x) < 2 {
+	slopes := pairwiseSlopes(x, y)
+	if len(slopes) == 0 {
 		return 0, false
+	}
+	return median(slopes), true
+}
+
+// cautiousSlope is the end of Sen's confidence range for the Theil–Sen slope
+// that lies nearest zero, or zero when the range includes it: the trend the
+// data supports once ordinary scatter is allowed for. marginSD is the half-width
+// of the range in standard deviations.
+//
+// Reports false when no two points have distinct x values.
+func cautiousSlope(x, y []float64, marginSD float64) (float64, bool) {
+	slopes := pairwiseSlopes(x, y)
+	if len(slopes) == 0 {
+		return 0, false
+	}
+	sort.Float64s(slopes)
+
+	// The standard deviation of the Mann–Kendall count for n points says how
+	// many ranks either side of the median slope chance alone can move it.
+	n := float64(len(x))
+	sd := math.Sqrt(n * (n - 1) * (2*n + 5) / 18)
+	// Nearest rank: rounding outward lets one traffic lap in six cancel a steady gain.
+	k := max(0, int(math.Round((float64(len(slopes))-marginSD*sd)/2)))
+	lo, hi := slopes[k], slopes[len(slopes)-1-k]
+	switch {
+	case lo > 0:
+		return lo, true
+	case hi < 0:
+		return hi, true
+	default:
+		return 0, true
+	}
+}
+
+// pairwiseSlopes is the slope between every two points with distinct x values.
+func pairwiseSlopes(x, y []float64) []float64 {
+	if len(x) != len(y) || len(x) < 2 {
+		return nil
 	}
 	slopes := make([]float64, 0, len(x)*(len(x)-1)/2)
 	for i := 0; i < len(x); i++ {
@@ -108,10 +147,7 @@ func theilSen(x, y []float64) (float64, bool) {
 			slopes = append(slopes, (y[j]-y[i])/dx)
 		}
 	}
-	if len(slopes) == 0 {
-		return 0, false
-	}
-	return median(slopes), true
+	return slopes
 }
 
 // span is the difference between the largest and smallest value.

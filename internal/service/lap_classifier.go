@@ -34,10 +34,20 @@ type LapClassifierParams struct {
 	// sit to be called traffic. The classic 1.5×IQR outlier fence.
 	TrafficIQRMultiple float64
 
+	// MinTrafficSlowFraction is how far above the median a lap must be before
+	// the outlier fence may call it traffic. A very steady driver's quartiles
+	// are tenths apart, which would make an ordinary lap an outlier.
+	MinTrafficSlowFraction float64
+
 	// MinLapsForOutlierRules is the fewest laps needed before spread-based
-	// rules mean anything. Below it, no lap is called traffic: with three
+	// rules mean anything. Below it only StoppedLapRatio applies: with three
 	// laps the quartiles are the laps.
 	MinLapsForOutlierRules int
+
+	// StoppedLapRatio is how many times the median a lap in a session too short
+	// for the outlier fence must take before it is called traffic. No flying
+	// lap is that slow, so it needs no spread to judge by.
+	StoppedLapRatio float64
 
 	// ── Segment-aware refinement ──────────────────────────────────────────
 
@@ -87,7 +97,9 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		MaxAccuracyM:           25.0,
 		MinCoverageHz:          1.0,
 		TrafficIQRMultiple:     1.5,
+		MinTrafficSlowFraction: 0.02,
 		MinLapsForOutlierRules: 5,
+		StoppedLapRatio:        1.5,
 
 		IncidentSigmaMultiple:          3.0,
 		IncidentSpeedCollapseRatio:     0.6,
@@ -117,14 +129,15 @@ func DefaultLapClassifierParams() LapClassifierParams {
 //
 // F3 replaces both with the segment-aware versions.
 //
-// samplesByLap must be keyed by lap number.
+// samplesByLap must be keyed by lap number. layoutM is the layout's length, or
+// 0 when unknown; only a lone last lap is judged by it.
 //
 // Whether the session has any telemetry at all changes what an empty lap
 // means. With no samples anywhere, the telemetry rules are skipped entirely
 // and laps are judged on timing alone — a session recorded without sample
 // upload is not evidence about the driving. But once other laps do have
 // samples, a lap with none has a real coverage hole and is invalid.
-func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, p LapClassifierParams) []model.Lap {
+func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, layoutM float64, p LapClassifierParams) []model.Lap {
 	out := make([]model.Lap, len(laps))
 	copy(out, laps)
 
@@ -137,6 +150,11 @@ func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 	}
 
 	refDistance := referenceLapDistance(out, samplesByLap, hasTelemetry, p)
+	last := lastLapNumber(out)
+	lastRef := refDistance
+	if hasTelemetry && lastRef == 0 {
+		lastRef = leftoverReference(out, samplesByLap, last, layoutM)
+	}
 
 	// The traffic fence is built from laps that are otherwise clean, so that
 	// out-laps and in-laps — reliably the slowest of a session — cannot drag
@@ -144,7 +162,11 @@ func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 	fence, hasFence := trafficFence(out, samplesByLap, hasTelemetry, refDistance, p)
 
 	for i := range out {
-		quality, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, refDistance, fence, hasFence, p)
+		ref := refDistance
+		if out[i].LapNumber == last {
+			ref = lastRef
+		}
+		quality, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, ref, fence, hasFence, p)
 		out[i].Quality = quality
 		out[i].QualityReason = &reason
 	}
@@ -161,6 +183,7 @@ func markCooldownLaps(laps []model.Lap, p LapClassifierParams) {
 	for i, l := range laps {
 		byNumber[l.LapNumber] = i
 	}
+	last := lastLapNumber(laps)
 	// Candidates are judged against the qualities as classified, not as relabelled.
 	qualities := make([]string, len(laps))
 	for i, l := range laps {
@@ -171,7 +194,10 @@ func markCooldownLaps(laps []model.Lap, p LapClassifierParams) {
 			continue
 		}
 		if j, ok := byNumber[l.LapNumber+1]; ok && qualities[j] != model.LapQualityIn && qualities[j] != model.LapQualityOut {
-			continue
+			// An unusable last lap is the recorder running on past the line.
+			if laps[j].LapNumber != last || qualities[j] != model.LapQualityInvalid {
+				continue
+			}
 		}
 		var ref []float64
 		for k, o := range laps {
@@ -240,7 +266,7 @@ func classifyLap(
 
 // trafficFence is the upper outlier bound on lap duration, in milliseconds,
 // built from laps that pass every non-spread rule. Reports false when there
-// are too few such laps for quartiles to mean anything.
+// are fewer than three such laps: with two, nothing says which one is wrong.
 func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, refDistance float64, p LapClassifierParams) (float64, bool) {
 	var durations []float64
 	for _, l := range laps {
@@ -249,14 +275,18 @@ func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 			durations = append(durations, float64(*l.DurationMS))
 		}
 	}
-	if len(durations) < p.MinLapsForOutlierRules {
+	if len(durations) < 3 {
 		return 0, false
+	}
+	if len(durations) < p.MinLapsForOutlierRules {
+		return medianOf(durations) * p.StoppedLapRatio, true
 	}
 
 	sort.Float64s(durations)
 	q1 := percentileSorted(durations, 0.25)
 	q3 := percentileSorted(durations, 0.75)
-	return q3 + p.TrafficIQRMultiple*(q3-q1), true
+	fence := q3 + p.TrafficIQRMultiple*(q3-q1)
+	return math.Max(fence, medianOf(durations)*(1+p.MinTrafficSlowFraction)), true
 }
 
 // referenceLapDistance is the median ground distance of the laps that pass
@@ -281,6 +311,32 @@ func referenceLapDistance(laps []model.Lap, samplesByLap map[int][]model.Telemet
 		return 0
 	}
 	return medianOf(distances)
+}
+
+// leftoverReference is what the session's last lap is measured against when
+// there are too few laps for referenceLapDistance. A recording that runs on past
+// the line leaves a last lap of a few seconds, quicker than any real one. It is
+// compared with the longest earlier lap, or with the layout when there is none.
+// Only the last lap: between two others nothing says which is the short one.
+func leftoverReference(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, last int, layoutM float64) float64 {
+	longest := 0.0
+	for _, l := range laps {
+		if l.LapNumber > 0 && l.LapNumber != last {
+			longest = math.Max(longest, totalDistanceM(samplesByLap[l.LapNumber]))
+		}
+	}
+	if longest > 0 {
+		return longest
+	}
+	return layoutM
+}
+
+func lastLapNumber(laps []model.Lap) int {
+	last := 0
+	for _, l := range laps {
+		last = max(last, l.LapNumber)
+	}
+	return last
 }
 
 // startsFromRest reports whether a lap's opening samples show a standing start.

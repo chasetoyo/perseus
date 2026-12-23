@@ -443,8 +443,8 @@ func earliestPerLap(samples []model.IngestSampleInput) map[int]time.Time {
 // The device's own timing wins wherever it sent some: it detected the
 // finish-line crossings at full GPS rate, which is both more precise than
 // anything recoverable from the samples and the number the driver already saw.
-// It is also the only way a lap can arrive unclosed, since a lap derived from
-// its own samples always looks complete.
+// It is also the only way a lap of more than one sample can arrive unclosed,
+// since a lap derived from its own samples looks complete.
 //
 // The fallback for a lap the client did not describe comes from bounds, read
 // from the samples already stored rather than the request body: a lap spanning a chunk boundary
@@ -480,6 +480,12 @@ func (s *telemetryService) closeBackfilledLaps(
 		}
 		b, ok := bounds[lap.LapNumber]
 		if !ok {
+			continue
+		}
+		// A recording that stops just past the line leaves a last lap of one
+		// sample. It has no time, so it stays unclosed rather than taking 0 ms.
+		if !b.EndedAt.After(b.StartedAt) {
+			timed = append(timed, model.Lap{ID: lap.ID, StartedAt: b.StartedAt})
 			continue
 		}
 		endedAt := b.EndedAt

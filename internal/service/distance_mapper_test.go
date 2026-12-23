@@ -173,6 +173,84 @@ func TestDistanceMapper_RestartsAtEachLapBoundary(t *testing.T) {
 	assert.Less(t, *samples[1].DistanceM, 100.0)
 }
 
+// driveLine drives once around a line at a steady speed, one sample every
+// intervalS, and returns the samples with the arc length each was taken at.
+func driveLine(line []model.GeoPoint, speedMPS, intervalS float64) (samples []model.TelemetrySample, trueM []float64) {
+	sessionID := uuid.New()
+	d := 0.0
+	next := 0.0
+	for i := range line {
+		if i > 0 {
+			d += service.HaversineM(line[i-1], line[i])
+		}
+		if d < next {
+			continue
+		}
+		s := sampleAtPoint(sessionID, 1, line[i])
+		s.SpeedMPH = speedMPS * 2.23694
+		s.ElapsedS = d / speedMPS
+		samples, trueM = append(samples, s), append(trueM, d)
+		next += speedMPS * intervalS
+	}
+	return samples, trueM
+}
+
+// A tiny loop passes within a few metres of itself, so ordinary GPS error can
+// put the car nearer the far side. It must not be moved there.
+func TestDistanceMapper_TinyLoopStaysOnItsOwnSide(t *testing.T) {
+	t.Parallel()
+	for name, straight := range map[string]float64{"100 m": 40, "170 m": 75, "400 m": 190} {
+		t.Run(name, func(t *testing.T) {
+			line := ovalLine(testCentre, straight, 3, 4000)
+			mapper := service.NewDistanceMapper(line, service.DefaultDistanceMapperParams())
+			require.NotNil(t, mapper)
+
+			samples, trueM := driveLine(line, 12, 0.04)
+			for i, d := range trueM {
+				if d > straight*0.2 && d < straight*0.3 {
+					samples[i].Lat += 3.5 / 111_320.0 // past the middle of a 6 m wide loop
+				}
+			}
+			require.Equal(t, len(samples), mapper.MapSession(samples))
+			for i, s := range samples {
+				require.InDelta(t, trueM[i], *s.DistanceM, 3, "sample %d", i)
+			}
+		})
+	}
+}
+
+// The shorter look-ahead on a tiny loop must still reach a car that moved on
+// while its samples were missing, or that is sampled only once a second.
+func TestDistanceMapper_TinyLoopFollowsSparseSamples(t *testing.T) {
+	t.Parallel()
+	line := ovalLine(testCentre, 40, 3, 4000)
+	mapper := service.NewDistanceMapper(line, service.DefaultDistanceMapperParams())
+	require.NotNil(t, mapper)
+
+	t.Run("GPS gap", func(t *testing.T) {
+		all, allM := driveLine(line, 12, 0.04)
+		var samples []model.TelemetrySample
+		var trueM []float64
+		for i, s := range all {
+			if allM[i] < 10 || allM[i] > 46 { // 3 s missing
+				samples, trueM = append(samples, s), append(trueM, allM[i])
+			}
+		}
+		mapper.MapSession(samples)
+		for i, s := range samples {
+			require.InDelta(t, trueM[i], *s.DistanceM, 3, "sample %d", i)
+		}
+	})
+
+	t.Run("1 Hz", func(t *testing.T) {
+		samples, trueM := driveLine(line, 20, 1)
+		mapper.MapSession(samples)
+		for i, s := range samples {
+			require.InDelta(t, trueM[i], *s.DistanceM, 3, "sample %d", i)
+		}
+	})
+}
+
 func TestParseDrivingLine(t *testing.T) {
 	t.Parallel()
 

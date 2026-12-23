@@ -1187,6 +1187,33 @@ func TestBackfill_WithoutClientLapsFallsBackToSampleBounds(t *testing.T) {
 	assert.Equal(t, 90_000, *lap.DurationMS)
 }
 
+// A recording that stops one sample past the line leaves a lap with no time.
+func TestBackfill_SingleSampleLapStaysUnclosed(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo()
+	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
+	now := time.Now()
+	start := now.Add(-5 * time.Minute)
+	tail := start.Add(90 * time.Second)
+
+	_, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   start,
+		EndedAt:     now,
+		Samples: []model.IngestSampleInput{
+			{LapNumber: 1, RecordedAt: start, ElapsedS: 0},
+			{LapNumber: 1, RecordedAt: tail.Add(-100 * time.Millisecond), ElapsedS: 89.9},
+			{LapNumber: 2, RecordedAt: tail, ElapsedS: 90},
+		},
+	})
+	require.NoError(t, err)
+
+	require.NotNil(t, findLap(t, repo, 1).DurationMS)
+	last := findLap(t, repo, 2)
+	assert.Nil(t, last.EndedAt)
+	assert.Nil(t, last.DurationMS)
+}
+
 // A lap the client did not describe still gets its bounds from the samples, so
 // a partial laps array cannot leave laps untimed.
 func TestBackfill_LapsNotDescribedByTheClientFallBackIndividually(t *testing.T) {
@@ -1287,7 +1314,7 @@ func findLap(t *testing.T, repo *fakeTelemetryRepo, lapNumber int) *model.Lap {
 // are skipped for a lap with no samples, which leaves the timing rules — the
 // ones that decide out and in — deciding on their own.
 func classifyOne(lap *model.Lap) (quality, reason string) {
-	out := service.ClassifyLaps([]model.Lap{*lap}, nil, service.DefaultLapClassifierParams())
+	out := service.ClassifyLaps([]model.Lap{*lap}, nil, 0, service.DefaultLapClassifierParams())
 	if out[0].QualityReason != nil {
 		reason = *out[0].QualityReason
 	}

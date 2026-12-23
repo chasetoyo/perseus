@@ -25,6 +25,11 @@ package scoring
 // change rather than a code change. Any change to these values must be
 // accompanied by a bump to the score version so stored rows stay interpretable.
 type Params struct {
+	// MinCleanLapsToScore is the fewest clean laps a timed session needs before
+	// any of its scores is computed. When two laps disagree nothing says which
+	// one is wrong, so a stopped lap could be the best evidence there is.
+	MinCleanLapsToScore int
+
 	// ── Pace ──────────────────────────────────────────────────────────────
 
 	// PaceTanhScale is the fractional lap-time difference that maps to one
@@ -138,6 +143,11 @@ type Params struct {
 	// 2% faster from first lap to last scores about 8.8.
 	ImprovementTanhScalePct float64
 
+	// ImprovementMarginSD is how many standard deviations of chance a trend
+	// must clear before it counts; only the part beyond that is scored. At
+	// 1.0 a clear trend keeps its score and a noisy one falls back to 5.0.
+	ImprovementMarginSD float64
+
 	// ── Confidence ────────────────────────────────────────────────────────
 
 	// ConfidenceLapFloor and ConfidenceLapRange map clean lap count to 0–1:
@@ -187,6 +197,8 @@ type Params struct {
 // DefaultParams is the v2 parameter set.
 func DefaultParams() Params {
 	return Params{
+		MinCleanLapsToScore: 3,
+
 		PaceTanhScale:       0.04,
 		PaceScalingExponent: 0.35,
 
@@ -211,6 +223,7 @@ func DefaultParams() Params {
 
 		MinLapsForImprovement:   4,
 		ImprovementTanhScalePct: 2.0,
+		ImprovementMarginSD:     1.0,
 
 		ConfidenceLapFloor:    2,
 		ConfidenceLapRange:    6,
