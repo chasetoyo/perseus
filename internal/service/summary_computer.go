@@ -40,6 +40,7 @@ type summaryRepository interface {
 	GetAllSamplesForSession(ctx context.Context, sessionID uuid.UUID) ([]model.TelemetrySample, error)
 	ListLapsBySessionID(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
+	SetLapTimings(ctx context.Context, laps []model.Lap) error
 	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
 	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
 	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
@@ -134,6 +135,8 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 	sess := c.loadSession(ctx, sessionID)
 	geom := c.loadGeometry(ctx, sessionID)
 
+	laps, unseen := c.timeLaps(ctx, sess, laps, samples, geom)
+
 	c.alignFrame(ctx, sessionID, samples)
 	mapper := c.mapDistances(ctx, sessionID, samples, geom)
 
@@ -143,6 +146,7 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		layoutM = mapper.LengthM()
 	}
 	laps = ClassifyLaps(laps, samplesByLap, layoutM, c.params.Classifier)
+	rejectUnseenLaps(laps, unseen, c.params.Segment)
 
 	plan, segments := c.computeSegments(ctx, sessionID, laps, samplesByLap, geom, mapper)
 	laps = RefineLapQualities(laps, segments, c.params.Classifier)
@@ -167,6 +171,22 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 
 	c.recordBests(ctx, sess, laps)
 	return nil
+}
+
+// timeLaps re-times the laps of an imported file; see timeImportedLaps. The
+// times come from the samples alone, so a recompute lands on the same ones. Laps
+// the app recorded are returned as they are.
+func (c *summaryComputer) timeLaps(ctx context.Context, sess *model.Session, laps []model.Lap, samples []model.TelemetrySample, geom model.ConfigGeometry) ([]model.Lap, map[int]bool) {
+	if !isImported(sess) {
+		return laps, nil
+	}
+	line, hasLine := lineOf(geom.StartLine)
+	timed, unseen := timeImportedLaps(laps, samples, line, hasLine, c.params.Segment)
+	if err := c.repo.SetLapTimings(ctx, timed); err != nil {
+		c.log.Warn("persist lap timings failed",
+			zap.String("session_id", sess.ID.String()), zap.Error(err))
+	}
+	return timed, unseen
 }
 
 // sessionTypeOf returns the session's type, or "" when the session could not be

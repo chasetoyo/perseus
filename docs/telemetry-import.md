@@ -80,6 +80,17 @@ least five and from one representative lap otherwise (reported as a warning).
 A later file from the same place matches the layout the first one created, so
 repeat imports do not multiply tracks.
 
+## Lap times
+
+The file only numbers its laps. When the session is scored, each lap is timed from
+one crossing of the layout's start line to the next, placed between the two samples
+either side of it (`internal/service/imported_laps.go`). Until then the lap shows
+its first sample to its last, which is up to a sample short at each end.
+
+If the GPS was lost for more than 2.5 s as the car crossed the line, the laps before
+and after it are marked `invalid`: their times are a guess, and a guess that is too
+short would become the best lap.
+
 ## Idempotence
 
 The upload id is `racerender:` plus the first 40 hex characters of the file's

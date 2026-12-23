@@ -299,6 +299,12 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 
 	crossings := findCrossings(mapped, lost, plan.Boundaries)
 
+	// The lap started at the line, a little before its first sample. A larger
+	// difference means StartedAt was read from another clock.
+	if sinceStart := mapped[0].RecordedAt.Sub(lap.StartedAt).Seconds(); sinceStart > 0 && sinceStart <= p.LapDurationToleranceS {
+		crossings[0].elapsedS -= sinceStart
+	}
+
 	// Anchor the final boundary to the recorded lap duration.
 	//
 	// Both conditions matter. Reaching the end says the lap really finished,
@@ -311,7 +317,7 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 	last := len(crossings) - 1
 	lastSample := mapped[len(mapped)-1]
 	if lap.DurationMS != nil && *lap.DurationMS > 0 {
-		endS := mapped[0].ElapsedS + float64(*lap.DurationMS)/1000
+		endS := crossings[0].elapsedS + float64(*lap.DurationMS)/1000
 		reachedEnd := *lastSample.DistanceM >= plan.Boundaries[last]-p.LapEndToleranceM
 		timeAgrees := math.Abs(endS-lastSample.ElapsedS) <= p.LapDurationToleranceS
 		if reachedEnd && timeAgrees {
@@ -351,31 +357,44 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 
 // mappedSamples keeps the samples placed on the racing line and reports, for
 // each, whether the car's position was lost on the way to it from the one before.
-//
-// A dropout shows up as missing samples, as one position repeated while the car
-// moves, or as a jump no car could make. The gap is measured over every sample,
-// so a car that is off the line but still tracked is not mistaken for one.
+// The gap is measured over every sample, so a car that is off the line but still
+// tracked is not mistaken for a dropout.
 func mappedSamples(samples []model.TelemetrySample, p SegmentComputerParams) (mapped []model.TelemetrySample, lost []bool) {
 	mapped = make([]model.TelemetrySample, 0, len(samples))
 	lost = make([]bool, 0, len(samples))
 
-	fix, gap := 0, false // fix is the last sample that showed where the car was
+	since, gap := positionLostSince(samples, p), false
 	for i, s := range samples {
-		last := samples[fix]
-		if s.Lat != last.Lat || s.Lng != last.Lng || s.SpeedMPH < p.StoppedMPH {
-			dt := s.ElapsedS - last.ElapsedS
-			moved := HaversineM(model.GeoPoint{Lat: last.Lat, Lng: last.Lng}, model.GeoPoint{Lat: s.Lat, Lng: s.Lng})
-			if dt > p.MaxPositionGapS || moved > p.LapEndToleranceM+p.MaxCarSpeedMPS*dt {
-				gap = true
-			}
-			fix = i
-		}
+		gap = gap || since[i] >= 0
 		if s.DistanceM != nil {
 			mapped, lost = append(mapped, s), append(lost, gap)
 			gap = false
 		}
 	}
 	return mapped, lost
+}
+
+// positionLostSince gives, for each sample that ends a GPS dropout, the index of
+// the last sample before it that showed where the car was, and -1 for the rest.
+//
+// A dropout shows up as missing samples, as one position repeated while the car
+// moves, or as a jump no car could make.
+func positionLostSince(samples []model.TelemetrySample, p SegmentComputerParams) []int {
+	since := make([]int, len(samples))
+	fix := 0
+	for i, s := range samples {
+		since[i] = -1
+		last := samples[fix]
+		if s.Lat != last.Lat || s.Lng != last.Lng || s.SpeedMPH < p.StoppedMPH {
+			dt := s.ElapsedS - last.ElapsedS
+			moved := HaversineM(model.GeoPoint{Lat: last.Lat, Lng: last.Lng}, model.GeoPoint{Lat: s.Lat, Lng: s.Lng})
+			if dt > p.MaxPositionGapS || moved > p.LapEndToleranceM+p.MaxCarSpeedMPS*dt {
+				since[i] = fix
+			}
+			fix = i
+		}
+	}
+	return since
 }
 
 // applyInteriorMetrics fills the behaviour columns from the samples inside a

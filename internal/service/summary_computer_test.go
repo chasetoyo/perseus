@@ -37,6 +37,9 @@ type fakeSummaryRepo struct {
 	storedSegments  []model.LapSegment
 	storedCorners   []model.LapCorner
 
+	timedLaps []model.Lap
+	startLine *json.RawMessage
+
 	// session is what GetSessionByID returns. Nil means the lookup fails,
 	// which the pipeline must survive: a session it cannot read still gets a
 	// summary, just without a Pace reference or a personal best.
@@ -101,6 +104,13 @@ func (f *fakeSummaryRepo) UpdateLapQualities(_ context.Context, laps []model.Lap
 	return nil
 }
 
+func (f *fakeSummaryRepo) SetLapTimings(_ context.Context, laps []model.Lap) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.timedLaps = laps
+	return nil
+}
+
 func (f *fakeSummaryRepo) UpdateSampleDistances(_ context.Context, samples []model.TelemetrySample) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,6 +130,7 @@ func (f *fakeSummaryRepo) GetConfigGeometryForSession(_ context.Context, _ uuid.
 		DrivingLine: f.drivingLine,
 		SplitLines:  f.splitLines,
 		Corners:     f.corners,
+		StartLine:   f.startLine,
 	}, nil
 }
 
