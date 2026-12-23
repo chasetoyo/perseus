@@ -476,6 +476,11 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 		if in.aligned {
 			s.MaxLatG, s.MaxLongG = maxLatLongG(in.samples, in.params.Scoring.ControlMinSpeedMPH)
 		}
+		// Every sample, as the g-g endpoint does. Control's own envelope covers
+		// only the clean laps, so its peak can differ from the one the app draws.
+		if envelope := scoring.ComputeGripEnvelope(in.samples, p); envelope.OK {
+			s.PeakG = &envelope.PeakG
+		}
 	}
 
 	s.TraceChannels = TraceChannels(in.samples)

@@ -896,6 +896,15 @@ type SessionSummary struct {
 	MaxLatG  *float64 `db:"max_lat_g"  json:"max_lat_g,omitempty"`
 	MaxLongG *float64 `db:"max_long_g" json:"max_long_g,omitempty"`
 
+	// PeakG is the 95th-percentile combined lateral and longitudinal load in G
+	// while moving, over every sample: the same number the g-g endpoint returns
+	// as peak_g. It excludes gravity, unlike TopAccelG, which is the single
+	// largest reading with gravity included. A measurement, not a score, so it is
+	// set for free drives and when Control is withheld. Null, never 0, when there
+	// was too little acceleration data to describe a grip envelope, and on rows
+	// computed before it existed.
+	PeakG *float64 `db:"peak_g" json:"peak_g,omitempty"`
+
 	// CornerCount is how many corners the config offered this session, or null
 	// when it carried none.
 	CornerCount *int `db:"corner_count" json:"corner_count,omitempty"`

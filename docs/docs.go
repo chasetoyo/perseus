@@ -4061,6 +4061,10 @@ const docTemplate = `{
                 "pace_reference_source": {
                     "type": "string"
                 },
+                "peak_g": {
+                    "description": "PeakG is the 95th-percentile combined lateral and longitudinal load in G\nwhile moving, over every sample: the same number the g-g endpoint returns\nas peak_g. It excludes gravity, unlike TopAccelG, which is the single\nlargest reading with gravity included. A measurement, not a score, so it is\nset for free drives and when Control is withheld. Null, never 0, when there\nwas too little acceleration data to describe a grip envelope, and on rows\ncomputed before it existed.",
+                    "type": "number"
+                },
                 "score_confidence": {
                     "description": "ScoreConfidence is 0–1 and says how much the rest of the scores should\nbe trusted, from clean lap count, GPS accuracy and sample rate. Below\nthe floor ScoreOverall is null however many sub-scores survived.",
                     "type": "number"

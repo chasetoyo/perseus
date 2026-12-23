@@ -383,6 +383,7 @@ CREATE TABLE public.session_summaries (
     trace_channels text[],
     max_lat_g double precision,
     max_long_g double precision,
+    peak_g double precision,
     CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
@@ -486,6 +487,13 @@ COMMENT ON COLUMN public.session_summaries.max_lat_g IS 'Peak lateral load in G 
 --
 
 COMMENT ON COLUMN public.session_summaries.max_long_g IS 'Peak longitudinal load in G while moving, braking or accelerating. Null when the accelerometer frame was not aligned.';
+
+
+--
+-- Name: COLUMN session_summaries.peak_g; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.peak_g IS '95th-percentile combined lateral and longitudinal load in G while moving, gravity excluded. Null when there was no grip envelope.';
 
 
 --
@@ -1499,4 +1507,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261222000009'),
     ('20261222000010'),
     ('20261223000001'),
-    ('20261223000002');
+    ('20261223000002'),
+    ('20261223000003');
