@@ -435,6 +435,7 @@ func TestGetMultiTrace_RejectsBadChannelLists(t *testing.T) {
 func TestTraceChannels(t *testing.T) {
 	t.Parallel()
 	samples := loadedSamples(50, 1.0)
+	samples[0].AccelZ = 1.2
 	assert.Equal(t, []string{"speed", "lat_g", "long_g", "accel_z"}, service.TraceChannels(samples),
 		"no OBD adapter and no altitude")
 
@@ -449,6 +450,23 @@ func TestTraceChannels(t *testing.T) {
 	}
 	assert.NotContains(t, service.TraceChannels(samples), "lat_g", "no accelerometer")
 	assert.Empty(t, service.TraceChannels(nil))
+}
+
+// A phone has no accelerometer on its GPS path, so the app sends a constant 1 g
+// as accel_z. That is a default, not a reading.
+func TestTraceChannels_ConstantVerticalGIsNotListed(t *testing.T) {
+	t.Parallel()
+	samples := loadedSamples(50, 1.0)
+	for i := range samples {
+		samples[i].AccelZ = 1
+	}
+	assert.Equal(t, []string{"speed", "lat_g", "long_g"}, service.TraceChannels(samples))
+
+	// Summaries stored before this rule still list it, so a request for it
+	// has to keep working or the app loses its other graphs too.
+	_, err := service.NewAnalysisService(&fakeAnalysisRepo{samples: samples}, nil).
+		GetMultiTrace(context.Background(), uuid.New(), model.TraceQueryParams{Channels: "speed,accel_z"})
+	assert.NoError(t, err)
 }
 
 func TestAnalysisCache(t *testing.T) {
