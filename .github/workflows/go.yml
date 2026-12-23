@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Auto-merged Dependabot PRs start no push run, and a release needs one.
+  workflow_dispatch:
 
 jobs:
   test:

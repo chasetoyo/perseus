@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # Patch updates merge themselves (dependabot-auto-merge.yml), so give a
+    # hijacked release time to be caught. Security updates skip this wait.
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
