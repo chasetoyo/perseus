@@ -48,15 +48,19 @@ Columns are found by name, so files from different apps work. Required: `Time`,
 ## Which track a session belongs to
 
 A file carries no track identity, so a layout is recognised by agreement of
-three signals (`internal/service/track_matcher.go`):
+four signals (`internal/service/track_matcher.go`):
 
 1. the logger's finish point lies within 75 m of the layout's start line,
-2. at least half the layout's split lines are crossed by a typical lap, and
-3. the median lap is within 10 % of the layout's `length_m` (when it has one).
+2. at least half the layout's split lines are crossed by a typical lap,
+3. the median lap is within 10 % of the layout's `length_m` (when it has one), and
+4. a typical lap meets the layout's corners in order, not in reverse (when it
+   has at least three).
 
 The length check separates sibling layouts that share a gate: on the seeded
 High Plains Raceway the Full, West, North and Short layouts all start at the
-same line. Only complete laps count; out-laps, in-laps and a lap cut off by the
+same line. The corner order separates a layout from the same one driven the
+other way; if only the other direction exists, the import adds a private layout
+to that track. Only complete laps count; out-laps, in-laps and a lap cut off by the
 end of the file are dropped by length.
 
 | Outcome | When | Effect |

@@ -84,9 +84,12 @@ func bezierAt(p0, p1, p2, p3 model.GeoPoint, t float64) model.GeoPoint {
 // about once along the lap and about n-1 times against it. Fewer than three
 // corners cannot tell the two apart, and the stored order is kept.
 func runsAgainstCorners(loop, corners []model.GeoPoint) bool {
-	if len(corners) < 3 {
-		return false
-	}
+	return len(corners) >= 3 && 2*turnsThroughCorners(loop, corners) > len(corners)
+}
+
+// turnsThroughCorners is how many times round the loop it takes to visit the
+// corners in their stored order and return to the first.
+func turnsThroughCorners(loop, corners []model.GeoPoint) int {
 	at := make([]int, len(corners))
 	for i, c := range corners {
 		at[i], _ = nearestIndex(loop, c)
@@ -95,7 +98,7 @@ func runsAgainstCorners(loop, corners []model.GeoPoint) bool {
 	for i := range at {
 		travelled += (at[(i+1)%len(at)] - at[i] + len(loop)) % len(loop)
 	}
-	return 2*travelled > len(corners)*len(loop)
+	return travelled / len(loop)
 }
 
 // startLoopAt rotates a loop to begin and end where it crosses the start line,

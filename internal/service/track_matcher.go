@@ -17,12 +17,14 @@ import (
 // agreement between several weak signals rather than any one strong one:
 //
 //   - the recording's finish point lies on the layout's start line,
-//   - the laps cross the layout's split lines, and
-//   - a lap is about as long as the layout says it is.
+//   - the laps cross the layout's split lines,
+//   - a lap is about as long as the layout says it is, and
+//   - the laps go round the way the layout does.
 //
 // The length check is what separates sibling layouts, which at a circuit
 // usually share a start line and most of their splits (High Plains' Full, West
-// and North all start at the same gate).
+// and North all start at the same gate). The direction is what separates a layout
+// from the same one driven backwards, which agrees on everything else.
 //
 // Everything here is pure; the caller loads candidates and persists results.
 
@@ -93,6 +95,7 @@ type LayoutMatch struct {
 	StartDistM    float64
 	LengthErrFrac float64 // negative when the layout has no recorded length
 	SplitCoverage float64 // share of the layout's split lines the lap crosses; 1 with none
+	Backwards     bool    // the lap meets the layout's corners in reverse order
 	Score         float64 // lower is better
 	Accepted      bool
 }
@@ -245,6 +248,8 @@ func scoreLayout(c *Circuit, cand repository.ConfigCandidate) LayoutMatch {
 		m.SplitCoverage = float64(crossed) / float64(len(splits))
 	}
 
+	m.Backwards = clearlyBackwards(c.Lap, ParseCorners(cand.Corners))
+
 	// With no recorded length there is no evidence either way, so the layout
 	// carries a flat penalty: a layout whose length agrees outranks one that
 	// merely has not been measured.
@@ -256,8 +261,22 @@ func scoreLayout(c *Circuit, cand repository.ConfigCandidate) LayoutMatch {
 
 	m.Accepted = m.StartDistM <= MaxStartDistanceM &&
 		(m.LengthErrFrac < 0 || m.LengthErrFrac <= MaxLengthErrorFrac) &&
-		m.SplitCoverage >= 0.5
+		m.SplitCoverage >= 0.5 &&
+		!m.Backwards
 	return m
+}
+
+// clearlyBackwards reports whether a lap meets a layout's corners in reverse.
+// Unlike runsAgainstCorners, which must pick a direction, it stays false when
+// the order is muddled: where the track doubles back on itself a corner can be
+// nearest the wrong stretch of the lap, and that must not cost a layout its
+// match. A clean reverse lap falls one turn short of one turn per corner.
+func clearlyBackwards(lap, corners []model.GeoPoint) bool {
+	n := len(corners)
+	if n < 3 {
+		return false
+	}
+	return n-turnsThroughCorners(lap, corners) <= max(1, n/4)
 }
 
 // NearestTrack picks, among layouts that were not accepted, the track the
