@@ -381,6 +381,8 @@ CREATE TABLE public.session_summaries (
     duration_ms integer,
     avg_speed_mph double precision,
     trace_channels text[],
+    max_lat_g double precision,
+    max_long_g double precision,
     CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
@@ -473,6 +475,20 @@ COMMENT ON COLUMN public.session_summaries.trace_channels IS 'Channel ids the tr
 
 
 --
+-- Name: COLUMN session_summaries.max_lat_g; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.max_lat_g IS 'Peak lateral load in G while moving. Null when the accelerometer frame was not aligned.';
+
+
+--
+-- Name: COLUMN session_summaries.max_long_g; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.session_summaries.max_long_g IS 'Peak longitudinal load in G while moving, braking or accelerating. Null when the accelerometer frame was not aligned.';
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -494,6 +510,7 @@ CREATE TABLE public.sessions (
     accel_rotation_confidence double precision,
     summary_status text DEFAULT 'pending'::text NOT NULL,
     summary_attempts smallint DEFAULT 0 NOT NULL,
+    accel_scale double precision,
     CONSTRAINT sessions_session_type_check CHECK ((session_type = ANY (ARRAY['circuit'::text, 'hill_climb'::text, 'free_drive'::text, 'drag'::text]))),
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text]))),
     CONSTRAINT sessions_summary_status_check CHECK ((summary_status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'failed'::text])))
@@ -512,6 +529,13 @@ COMMENT ON COLUMN public.sessions.summary_status IS 'Lifecycle of the async summ
 --
 
 COMMENT ON COLUMN public.sessions.summary_attempts IS 'Failed compute attempts. Capped by the service so a poisoned session stops re-dispatching on every read.';
+
+
+--
+-- Name: COLUMN sessions.accel_scale; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sessions.accel_scale IS 'Factor the stored acceleration was multiplied by to put it in G. Null when it was recorded in G.';
 
 
 --
@@ -1473,4 +1497,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261222000007'),
     ('20261222000008'),
     ('20261222000009'),
-    ('20261222000010');
+    ('20261222000010'),
+    ('20261223000001'),
+    ('20261223000002');

@@ -888,6 +888,14 @@ type SessionSummary struct {
 	// drag it down. Null when the car never moved.
 	AvgSpeedMPH *float64 `db:"avg_speed_mph" json:"avg_speed_mph,omitempty"`
 
+	// MaxLatG and MaxLongG are the hardest the car was loaded sideways and
+	// fore-and-aft while moving, as magnitudes in G over every sample. Unlike
+	// TopAccelG they exclude gravity. Both null when the accelerometer frame
+	// could not be aligned to the car, since the axes are then the device's;
+	// one alone is null when the recording had no data on that axis.
+	MaxLatG  *float64 `db:"max_lat_g"  json:"max_lat_g,omitempty"`
+	MaxLongG *float64 `db:"max_long_g" json:"max_long_g,omitempty"`
+
 	// CornerCount is how many corners the config offered this session, or null
 	// when it carried none.
 	CornerCount *int `db:"corner_count" json:"corner_count,omitempty"`
