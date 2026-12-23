@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -572,6 +573,76 @@ func TestCompute_MaxLatLongG_NullWhenFrameNotAligned(t *testing.T) {
 	require.NotNil(t, s.TopAccelG)
 	assert.Nil(t, s.MaxLatG)
 	assert.Nil(t, s.MaxLongG)
+}
+
+// The app shows both numbers for one session, so they must be the same number,
+// whether or not the session earned a Control score.
+func TestCompute_PeakG_MatchesTheGGEndpoint(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name        string
+		laps        int
+		sessionType model.SessionType
+		scored      bool
+	}{
+		{name: "scored", laps: 3, sessionType: model.SessionTypeCircuit, scored: true},
+		{name: "control withheld", laps: 1, sessionType: model.SessionTypeCircuit},
+		{name: "free drive", sessionType: model.SessionTypeFreeDrive},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sessionID := uuid.New()
+			sess := &model.Session{ID: sessionID, UserID: uuid.New(), StartedAt: time.Now(), SessionType: tt.sessionType}
+			repo := newFakeSummaryRepo()
+			repo.session = sess
+			for i := 1; i <= tt.laps; i++ {
+				repo.laps = append(repo.laps, closedLap(sessionID, i, 90000))
+				repo.samples = append(repo.samples, flyingLapSamples(sessionID, i, 90000, float64((i-1)*91), 108)...)
+			}
+			// Driven off any clean lap, and harder: Control ignores it, the g-g
+			// diagram does not.
+			outLap := flyingLapSamples(sessionID, 0, 60000, float64(tt.laps*91), 100)
+			for i := range outLap {
+				outLap[i].AccelY *= 3
+			}
+			repo.samples = append(repo.samples, outLap...)
+			stored := slices.Clone(repo.samples) // Compute rotates its samples in place
+
+			computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+			require.NoError(t, computer.Compute(context.Background(), sessionID))
+			sess.AccelRotationRad, sess.AccelRotationConfidence = repo.frameRotation, repo.frameConfidence
+			gg, err := service.NewAnalysisService(&fakeAnalysisRepo{session: sess, samples: stored}, nil).
+				GetGG(context.Background(), sessionID)
+			require.NoError(t, err)
+
+			s := repo.summaries[sessionID]
+			assert.Equal(t, tt.scored, s.ScoreControl != nil)
+			require.NotNil(t, s.PeakG)
+			assert.Positive(t, *s.PeakG)
+			assert.InDelta(t, gg.PeakG, *s.PeakG, 1e-9)
+		})
+	}
+}
+
+func TestCompute_PeakG_NullWithoutAnEnvelope(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	for name, samples := range map[string][]model.TelemetrySample{
+		"no samples":       nil,
+		"too few samples":  flyingLapSamples(sessionID, 1, 1000, 0, 100),
+		"no acceleration":  lateralSweep(sessionID, 10, 60, 0),
+		"too few a sector": loadedSamples(service.DefaultAnalysisParams().Scoring.MinSamplesForControl, 1.0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newFakeSummaryRepo()
+			repo.samples = samples
+			computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+			require.NoError(t, computer.Compute(context.Background(), sessionID))
+			require.NotNil(t, repo.summaries[sessionID])
+			assert.Nil(t, repo.summaries[sessionID].PeakG)
+		})
+	}
 }
 
 func TestCompute_NoDrivingLine_LeavesDistancesNull(t *testing.T) {

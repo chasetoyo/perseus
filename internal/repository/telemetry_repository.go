@@ -996,7 +996,7 @@ const summaryColumns = `id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 	score_execution, control_grip_score, control_smooth_score,
 	pace_reference_ms, pace_reference_source, total_distance_m,
 	duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at,
-	max_lat_g, max_long_g`
+	max_lat_g, max_long_g, peak_g`
 
 func (r *telemetryRepository) ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error) {
 	out := make(map[uuid.UUID]*model.SessionSummary, len(sessionIDs))
@@ -1041,9 +1041,9 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_execution, control_grip_score, control_smooth_score,
 			pace_reference_ms, pace_reference_source, total_distance_m,
 			duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at,
-			max_lat_g, max_long_g, created_at, updated_at
+			max_lat_g, max_long_g, peak_g, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -1077,6 +1077,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			trace_channels        = EXCLUDED.trace_channels,
 			max_lat_g             = EXCLUDED.max_lat_g,
 			max_long_g            = EXCLUDED.max_long_g,
+			peak_g                = EXCLUDED.peak_g,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
@@ -1088,7 +1089,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		s.ScoreExecution, s.ControlGripScore, s.ControlSmoothScore,
 		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
 		s.DurationMS, s.AvgSpeedMPH, s.CornerCount, s.TraceChannels, s.ComputedAt,
-		s.MaxLatG, s.MaxLongG,
+		s.MaxLatG, s.MaxLongG, s.PeakG,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)

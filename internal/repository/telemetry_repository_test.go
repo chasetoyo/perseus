@@ -642,6 +642,27 @@ func TestUpsertSummary_MaxLatLongG(t *testing.T) {
 	}
 }
 
+func TestUpsertSummary_PeakG(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	sess := sessionAt(t, db, repo, newUser(t, db), newTrackConfig(t, db), day(2026, 8, 1), 90_000)
+
+	// Insert, update, then a recompute that found no envelope.
+	first, second := 1.11, 1.25
+	for i, want := range []*float64{&first, &second, nil} {
+		computedAt := day(2026, 8, 2+i)
+		require.NoError(t, repo.UpsertSummary(ctx, &model.SessionSummary{
+			ID: uuid.New(), SessionID: sess.ID, PeakG: want, ComputedAt: &computedAt,
+		}))
+		got, err := repo.GetSummaryBySessionID(ctx, sess.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.PeakG)
+		require.NotNil(t, got.ComputedAt)
+		assert.True(t, computedAt.Equal(*got.ComputedAt), "a recompute must move computed_at")
+	}
+}
+
 func TestListSummaryBriefs_OverallReason(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())

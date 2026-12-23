@@ -1068,6 +1068,16 @@ definitions:
         type: integer
       pace_reference_source:
         type: string
+      peak_g:
+        description: |-
+          PeakG is the 95th-percentile combined lateral and longitudinal load in G
+          while moving, over every sample: the same number the g-g endpoint returns
+          as peak_g. It excludes gravity, unlike TopAccelG, which is the single
+          largest reading with gravity included. A measurement, not a score, so it is
+          set for free drives and when Control is withheld. Null, never 0, when there
+          was too little acceleration data to describe a grip envelope, and on rows
+          computed before it existed.
+        type: number
       score_confidence:
         description: |-
           ScoreConfidence is 0–1 and says how much the rest of the scores should
