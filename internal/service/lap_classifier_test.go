@@ -214,6 +214,24 @@ func cooldownLaps(sessionID uuid.UUID, durations ...int) ([]model.Lap, map[int][
 	return laps, samples
 }
 
+// Too few laps for quartiles, but a lap at three times the others was a stop.
+func TestClassifyLaps_StoppedLapInShortSessionIsTraffic(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	p := service.DefaultLapClassifierParams()
+
+	laps, samples := cooldownLaps(id, 138300, 137400, 427200, 140100)
+	got := qualityByLap(service.ClassifyLaps(laps, samples, p))
+	assert.Equal(t, map[int]string{
+		1: model.LapQualityClean, 2: model.LapQualityClean,
+		3: model.LapQualityTraffic, 4: model.LapQualityClean,
+	}, got)
+
+	laps, samples = cooldownLaps(id, 427200, 138300)
+	got = qualityByLap(service.ClassifyLaps(laps, samples, p))
+	assert.Equal(t, model.LapQualityClean, got[1], "two laps cannot say which one is wrong")
+}
+
 func TestClassifyLaps_CooldownLap(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()

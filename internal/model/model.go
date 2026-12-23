@@ -962,7 +962,8 @@ type BackfillLapInput struct {
 }
 
 // Timing returns the lap's end and duration as they should be stored. Both are
-// nil for a lap that never crossed the line. A duration the device did not send
+// nil for a lap that never crossed the line, including one that ends where it
+// starts. A duration the device did not send
 // is derived from the timestamps, which is right for a recorder that reports
 // bounds but not the interval between them.
 func (b BackfillLapInput) Timing() (endedAt *time.Time, durationMS *int) {
@@ -973,6 +974,9 @@ func (b BackfillLapInput) Timing() (endedAt *time.Time, durationMS *int) {
 		return b.EndedAt, b.DurationMS
 	}
 	ms := int(b.EndedAt.Sub(b.StartedAt).Milliseconds())
+	if ms <= 0 {
+		return nil, nil
+	}
 	return b.EndedAt, &ms
 }
 

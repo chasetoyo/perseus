@@ -35,9 +35,14 @@ type LapClassifierParams struct {
 	TrafficIQRMultiple float64
 
 	// MinLapsForOutlierRules is the fewest laps needed before spread-based
-	// rules mean anything. Below it, no lap is called traffic: with three
+	// rules mean anything. Below it only StoppedLapRatio applies: with three
 	// laps the quartiles are the laps.
 	MinLapsForOutlierRules int
+
+	// StoppedLapRatio is how many times the median a lap in a session too short
+	// for the outlier fence must take before it is called traffic. No flying
+	// lap is that slow, so it needs no spread to judge by.
+	StoppedLapRatio float64
 
 	// ── Segment-aware refinement ──────────────────────────────────────────
 
@@ -88,6 +93,7 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		MinCoverageHz:          1.0,
 		TrafficIQRMultiple:     1.5,
 		MinLapsForOutlierRules: 5,
+		StoppedLapRatio:        1.5,
 
 		IncidentSigmaMultiple:          3.0,
 		IncidentSpeedCollapseRatio:     0.6,
@@ -240,7 +246,7 @@ func classifyLap(
 
 // trafficFence is the upper outlier bound on lap duration, in milliseconds,
 // built from laps that pass every non-spread rule. Reports false when there
-// are too few such laps for quartiles to mean anything.
+// are fewer than three such laps: with two, nothing says which one is wrong.
 func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, refDistance float64, p LapClassifierParams) (float64, bool) {
 	var durations []float64
 	for _, l := range laps {
@@ -249,8 +255,11 @@ func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 			durations = append(durations, float64(*l.DurationMS))
 		}
 	}
-	if len(durations) < p.MinLapsForOutlierRules {
+	if len(durations) < 3 {
 		return 0, false
+	}
+	if len(durations) < p.MinLapsForOutlierRules {
+		return medianOf(durations) * p.StoppedLapRatio, true
 	}
 
 	sort.Float64s(durations)
