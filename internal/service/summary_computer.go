@@ -239,7 +239,7 @@ func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, s
 // boundaries and apexes, and building it three times would be both wasteful and
 // a way for the three to disagree. Returns nil when there is no usable line.
 func (c *summaryComputer) mapDistances(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample, geom model.ConfigGeometry) *DistanceMapper {
-	line := ParseDrivingLine(geom.DrivingLine)
+	line := LapLine(geom)
 	mapper := NewDistanceMapper(line, c.params.Distance)
 	if mapper == nil {
 		c.log.Debug("distance mapping skipped: no usable driving line",

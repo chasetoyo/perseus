@@ -60,6 +60,7 @@ type DistanceMapper struct {
 	line       []model.GeoPoint
 	cumulative []float64 // arc length at each line point
 	totalM     float64
+	closed     bool // the line ends where it starts
 	params     DistanceMapperParams
 }
 
@@ -88,7 +89,10 @@ func NewDistanceMapper(line []model.GeoPoint, p DistanceMapperParams) *DistanceM
 		return nil
 	}
 
-	return &DistanceMapper{line: resampled, cumulative: cumulative, totalM: total, params: p}
+	return &DistanceMapper{
+		line: resampled, cumulative: cumulative, totalM: total,
+		closed: line[0] == line[len(line)-1], params: p,
+	}
 }
 
 // LengthM is the mapped line's total arc length.
@@ -155,6 +159,13 @@ func (m *DistanceMapper) project(s *model.TelemetrySample, prevDistance float64)
 
 	distance := m.cumulative[best]
 
+	// On a closed line the start is also the end, and a lap's first samples can
+	// sit a few metres before it. They begin this lap; placed at the end, they
+	// would hold the whole lap there.
+	if prevDistance < 0 && m.closed && m.totalM-distance <= m.params.SearchBackM {
+		return 0, true
+	}
+
 	// Monotonicity guard. Small backwards steps are GPS scatter and are held
 	// at the previous value; a large one is a genuine relocation — the fallback
 	// search above, or a car that really did go backwards — and is believed.
@@ -193,19 +204,25 @@ func (m *DistanceMapper) DistanceAt(p model.GeoPoint) (float64, bool) {
 // per point; only the winner gets the exact distance.
 // shortcut: ignores the antimeridian, fine while no track straddles ±180°.
 func (m *DistanceMapper) nearest(p model.GeoPoint, lo, hi int) (int, float64) {
+	if hi < lo {
+		return -1, math.MaxFloat64
+	}
+	i, d := nearestIndex(m.line[lo:hi+1], p)
+	return lo + i, d
+}
+
+// nearestIndex is the search behind nearest, over a non-empty line.
+func nearestIndex(line []model.GeoPoint, p model.GeoPoint) (int, float64) {
 	kx := math.Cos(p.Lat * math.Pi / 180)
-	best, bestSq := -1, math.MaxFloat64
-	for i := lo; i <= hi; i++ {
-		dy := m.line[i].Lat - p.Lat
-		dx := (m.line[i].Lng - p.Lng) * kx
+	best, bestSq := 0, math.MaxFloat64
+	for i := range line {
+		dy := line[i].Lat - p.Lat
+		dx := (line[i].Lng - p.Lng) * kx
 		if d := dx*dx + dy*dy; d < bestSq {
 			best, bestSq = i, d
 		}
 	}
-	if best < 0 {
-		return -1, math.MaxFloat64
-	}
-	return best, HaversineM(p, m.line[best])
+	return best, HaversineM(p, line[best])
 }
 
 // indexAtDistance is the line index at or after an arc length, clamped to the

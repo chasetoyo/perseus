@@ -801,7 +801,7 @@ func (r *telemetryRepository) UpdateSessionFrameAlignment(ctx context.Context, s
 func (r *telemetryRepository) GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error) {
 	var geom model.ConfigGeometry
 	err := r.db.QueryRowxContext(ctx, `
-		SELECT tc.sample_driving_line, tc.split_lines, tc.corners
+		SELECT tc.sample_driving_line, tc.split_lines, tc.corners, tc.start_line
 		FROM sessions s
 		JOIN track_configs tc ON tc.id = s.track_config_id
 		WHERE s.id = $1`, sessionID,

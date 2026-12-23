@@ -615,6 +615,7 @@ type ConfigGeometry struct {
 	DrivingLine *json.RawMessage `db:"sample_driving_line"`
 	SplitLines  *json.RawMessage `db:"split_lines"`
 	Corners     *json.RawMessage `db:"corners"`
+	StartLine   *json.RawMessage `db:"start_line"`
 }
 
 // Sources a segmentation can be derived from, recorded so a client can tell an
