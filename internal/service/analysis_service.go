@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -415,15 +416,24 @@ func requireRecorded(ids []string, samples []model.TelemetrySample, readings []m
 	return nil
 }
 
-// TraceChannels lists the trace channel ids a session's samples can serve:
-// speed, then the accelerometer channels when it reported anything, altitude
-// when it is not zero throughout (the column's default, from a phone that
-// never reported it), then each OBD key, sorted.
+// TraceChannels lists the trace channel ids worth offering for a session:
+// every one its samples can serve, less a vertical G that never changes. Phone
+// GPS has no accelerometer, so the app fills accel_z with a constant 1 g.
 func TraceChannels(samples []model.TelemetrySample) []string {
-	return traceChannels(samples, obdReadings(samples))
+	ids := traceChannels(samples, obdReadings(samples))
+	for _, s := range samples {
+		if s.AccelZ != samples[0].AccelZ {
+			return ids
+		}
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return id == model.TraceChannelAccelZ })
 }
 
-// traceChannels is TraceChannels over readings already decoded.
+// traceChannels lists the trace channel ids a session's samples can serve:
+// speed, then the accelerometer channels when it reported anything, altitude
+// when it is not zero throughout (the column's default, from a phone that
+// never reported it), then each OBD key, sorted. It keeps a constant vertical
+// G, because summaries stored before TraceChannels dropped it still list it.
 func traceChannels(samples []model.TelemetrySample, readings []map[string]float64) []string {
 	if len(samples) == 0 {
 		return []string{}
