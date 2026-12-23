@@ -39,7 +39,7 @@ func TestClassifyLaps_LapZeroIsAlwaysTheOutLap(t *testing.T) {
 		1: goodSamples(sessionID, 1, 90000),
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityOut, got[0])
 	assert.Equal(t, model.LapQualityClean, got[1])
 }
@@ -49,7 +49,7 @@ func TestClassifyLaps_UnclosedLapIsAnInLap(t *testing.T) {
 	sessionID := uuid.New()
 	laps := []model.Lap{lapWith(sessionID, 1, 90000), openLap(sessionID, 2)}
 
-	got := qualityByLap(service.ClassifyLaps(laps, nil, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, nil, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityIn, got[2])
 }
@@ -70,7 +70,7 @@ func TestClassifyLaps_StandingStartIsAnOutLapWhateverItsNumber(t *testing.T) {
 		5: fromRest,
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityOut, got[5], "a mid-session standing start is still an out-lap")
 }
@@ -90,7 +90,7 @@ func TestClassifyLaps_PoorGPSAccuracyIsInvalid(t *testing.T) {
 		2: noisy,
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityInvalid, got[2])
 }
@@ -108,7 +108,7 @@ func TestClassifyLaps_SparseCoverageIsInvalid(t *testing.T) {
 		2: sparse,
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityInvalid, got[2])
 }
 
@@ -127,7 +127,7 @@ func TestClassifyLaps_OutlierLapTimeIsTraffic(t *testing.T) {
 		samples[lapNum] = goodSamples(sessionID, lapNum, d)
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityTraffic, got[4], "the outlier lap")
 	for _, lap := range []int{1, 2, 3, 5, 6, 7} {
 		assert.Equal(t, model.LapQualityClean, got[lap], "lap %d", lap)
@@ -149,7 +149,7 @@ func TestClassifyLaps_TooFewLapsForOutlierRules(t *testing.T) {
 		samples[lapNum] = goodSamples(sessionID, lapNum, d)
 	}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	for lap := 1; lap <= 3; lap++ {
 		assert.Equal(t, model.LapQualityClean, got[lap], "lap %d", lap)
 	}
@@ -162,7 +162,7 @@ func TestClassifyLaps_NoTelemetryAtAllJudgesOnTimingAlone(t *testing.T) {
 
 	// A session whose samples were never uploaded is not evidence about the
 	// driving, so the telemetry rules are skipped rather than failing it.
-	got := qualityByLap(service.ClassifyLaps(laps, nil, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, nil, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityClean, got[2])
 }
@@ -175,7 +175,7 @@ func TestClassifyLaps_MissingSamplesForOneLapIsInvalid(t *testing.T) {
 	// Once other laps have telemetry, a lap with none is a real coverage hole.
 	samples := map[int][]model.TelemetrySample{1: goodSamples(sessionID, 1, 90000)}
 
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityInvalid, got[2])
 }
@@ -189,7 +189,7 @@ func TestClassifyLaps_EveryLapGetsAReason(t *testing.T) {
 		openLap(sessionID, 2),
 	}
 
-	for _, l := range service.ClassifyLaps(laps, nil, service.DefaultLapClassifierParams()) {
+	for _, l := range service.ClassifyLaps(laps, nil, 0, service.DefaultLapClassifierParams()) {
 		require.NotNil(t, l.QualityReason, "lap %d", l.LapNumber)
 		assert.NotEmpty(t, *l.QualityReason, "lap %d", l.LapNumber)
 	}
@@ -200,7 +200,7 @@ func TestClassifyLaps_DoesNotMutateInput(t *testing.T) {
 	sessionID := uuid.New()
 	laps := []model.Lap{lapWith(sessionID, 0, 120000)}
 
-	service.ClassifyLaps(laps, nil, service.DefaultLapClassifierParams())
+	service.ClassifyLaps(laps, nil, 0, service.DefaultLapClassifierParams())
 	assert.Empty(t, laps[0].Quality, "input laps must be left alone")
 }
 
@@ -221,14 +221,14 @@ func TestClassifyLaps_StoppedLapInShortSessionIsTraffic(t *testing.T) {
 	p := service.DefaultLapClassifierParams()
 
 	laps, samples := cooldownLaps(id, 138300, 137400, 427200, 140100)
-	got := qualityByLap(service.ClassifyLaps(laps, samples, p))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, p))
 	assert.Equal(t, map[int]string{
 		1: model.LapQualityClean, 2: model.LapQualityClean,
 		3: model.LapQualityTraffic, 4: model.LapQualityClean,
 	}, got)
 
 	laps, samples = cooldownLaps(id, 427200, 138300)
-	got = qualityByLap(service.ClassifyLaps(laps, samples, p))
+	got = qualityByLap(service.ClassifyLaps(laps, samples, 0, p))
 	assert.Equal(t, model.LapQualityClean, got[1], "two laps cannot say which one is wrong")
 }
 
@@ -238,18 +238,18 @@ func TestClassifyLaps_CooldownLap(t *testing.T) {
 	p := service.DefaultLapClassifierParams()
 
 	laps, samples := cooldownLaps(id, 90000, 90200, 89900, 90100, 120000)
-	got := service.ClassifyLaps(laps, samples, p)
+	got := service.ClassifyLaps(laps, samples, 0, p)
 	assert.Equal(t, model.LapQualityIn, got[4].Quality)
 	assert.Contains(t, *got[4].QualityReason, "cool-down")
 
 	laps, samples = cooldownLaps(id, 90000, 90200, 89900, 90100, 90300)
-	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, p))[5])
+	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[5])
 
 	laps, samples = cooldownLaps(id, 90000, 90200, 120000)
-	assert.Equal(t, model.LapQualityIn, qualityByLap(service.ClassifyLaps(laps, samples, p))[3], "works without a fence")
+	assert.Equal(t, model.LapQualityIn, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[3], "works without a fence")
 
 	laps, samples = cooldownLaps(id, 90000, 120000)
-	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, p))[2])
+	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[2])
 }
 
 func TestClassifyLaps_SlowLapBeforeStandingStartIsInLap(t *testing.T) {
@@ -259,7 +259,7 @@ func TestClassifyLaps_SlowLapBeforeStandingStartIsInLap(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		samples[5][i].SpeedMPH = 0.5
 	}
-	got := qualityByLap(service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams()))
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityIn, got[4])
 	assert.Equal(t, model.LapQualityOut, got[5])
 }
@@ -288,8 +288,11 @@ func TestClassifyLaps_ShortLapIsInvalid(t *testing.T) {
 		{"a lap just over the fraction stays clean",
 			map[int]float64{1: 4100, 2: 4170, 3: 4080, 4: 3000},
 			map[int]string{4: model.LapQualityClean}},
-		{"too few laps to judge distance",
+		{"a leftover after a single full lap",
 			map[int]float64{1: 4100, 2: 228},
+			map[int]string{1: model.LapQualityClean, 2: model.LapQualityInvalid}},
+		{"two laps cannot say an earlier one is short",
+			map[int]float64{1: 2200, 2: 4100},
 			map[int]string{1: model.LapQualityClean, 2: model.LapQualityClean}},
 	}
 	for _, tc := range tests {
@@ -301,7 +304,7 @@ func TestClassifyLaps_ShortLapIsInvalid(t *testing.T) {
 				laps = append(laps, lapWith(id, n, 90000))
 				samples[n] = movingSamples(id, n, 90000, d)
 			}
-			got := service.ClassifyLaps(laps, samples, service.DefaultLapClassifierParams())
+			got := service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams())
 			byLap := qualityByLap(got)
 			for n, want := range tc.want {
 				assert.Equal(t, want, byLap[n], "lap %d", n)
@@ -313,6 +316,49 @@ func TestClassifyLaps_ShortLapIsInvalid(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An out-lap and a leftover have no full lap to compare with, only the layout.
+func TestClassifyLaps_LoneLeftoverIsJudgedByLayoutLength(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	laps := []model.Lap{lapWith(id, 0, 160000), lapWith(id, 1, 8000)}
+	samples := map[int][]model.TelemetrySample{
+		0: movingSamples(id, 0, 160000, 3900), 1: movingSamples(id, 1, 8000, 228),
+	}
+	p := service.DefaultLapClassifierParams()
+	assert.Equal(t, model.LapQualityInvalid, qualityByLap(service.ClassifyLaps(laps, samples, 4100, p))[1])
+	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[1], "unknown layout length")
+}
+
+// The recorder ran on past the line, so the cool-down lap is not the last one.
+func TestClassifyLaps_CooldownLapBeforeALeftover(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	var laps []model.Lap
+	samples := map[int][]model.TelemetrySample{}
+	for i, lap := range []struct {
+		ms     int
+		metres float64
+	}{{90000, 4100}, {90200, 4100}, {89900, 4100}, {90100, 4100}, {120000, 4100}, {8000, 228}} {
+		laps = append(laps, lapWith(id, i+1, lap.ms))
+		samples[i+1] = movingSamples(id, i+1, lap.ms, lap.metres)
+	}
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
+	assert.Equal(t, model.LapQualityIn, got[5])
+	assert.Equal(t, model.LapQualityInvalid, got[6])
+}
+
+// A driver this steady has a spread of tenths, and under 1% off it is not traffic.
+func TestClassifyLaps_SteadyDriverIsNotHeldUpByTenths(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	p := service.DefaultLapClassifierParams()
+	laps, samples := cooldownLaps(id, 148000, 147100, 147400, 147300, 147500, 146900, 147200, 147100)
+	assert.Equal(t, model.LapQualityClean, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[1])
+
+	laps, samples = cooldownLaps(id, 152000, 147100, 147400, 147300, 147500, 146900, 147200, 147100)
+	assert.Equal(t, model.LapQualityTraffic, qualityByLap(service.ClassifyLaps(laps, samples, 0, p))[1], "3% off still is")
 }
 
 func TestGroupSamplesByLap(t *testing.T) {

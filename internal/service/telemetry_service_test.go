@@ -1314,7 +1314,7 @@ func findLap(t *testing.T, repo *fakeTelemetryRepo, lapNumber int) *model.Lap {
 // are skipped for a lap with no samples, which leaves the timing rules — the
 // ones that decide out and in — deciding on their own.
 func classifyOne(lap *model.Lap) (quality, reason string) {
-	out := service.ClassifyLaps([]model.Lap{*lap}, nil, service.DefaultLapClassifierParams())
+	out := service.ClassifyLaps([]model.Lap{*lap}, nil, 0, service.DefaultLapClassifierParams())
 	if out[0].QualityReason != nil {
 		reason = *out[0].QualityReason
 	}

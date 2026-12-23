@@ -138,7 +138,11 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 	mapper := c.mapDistances(ctx, sessionID, samples, geom)
 
 	samplesByLap := GroupSamplesByLap(samples)
-	laps = ClassifyLaps(laps, samplesByLap, c.params.Classifier)
+	layoutM := 0.0
+	if mapper != nil {
+		layoutM = mapper.LengthM()
+	}
+	laps = ClassifyLaps(laps, samplesByLap, layoutM, c.params.Classifier)
 
 	plan, segments := c.computeSegments(ctx, sessionID, laps, samplesByLap, geom, mapper)
 	laps = RefineLapQualities(laps, segments, c.params.Classifier)
