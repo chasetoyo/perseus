@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"sync"
 	"testing"
@@ -255,7 +256,7 @@ func TestCompute_NormalSession_CorrectStats(t *testing.T) {
 	assert.GreaterOrEqual(t, *s.ScoreOverall, 0.0)
 	assert.LessOrEqual(t, *s.ScoreOverall, 10.0)
 	assert.NotNil(t, s.ComputedAt)
-	assert.Equal(t, model.ScoreVersionV4, s.ScoreVersion)
+	assert.Equal(t, model.ScoreVersionV5, s.ScoreVersion)
 
 	require.NotNil(t, s.ScoreConfidence)
 	assert.Greater(t, *s.ScoreConfidence, 0.0,
@@ -1005,4 +1006,55 @@ func TestCompute_FreeDrive_IsNotScored(t *testing.T) {
 	assert.Greater(t, *s.TotalDistanceM, 0.0)
 	require.NotNil(t, s.TopSpeedMPH)
 	assert.InDelta(t, 55.0, *s.TopSpeedMPH, 0.001)
+}
+
+// Two laps that disagree cannot say which of them is wrong, so nothing built on
+// them is scored, whether or not a benchmark exists. Three can be.
+func TestCompute_ScoresNeedThreeCleanLaps(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		laps   int
+		scored bool
+	}{{1, false}, {2, false}, {3, true}} {
+		t.Run(fmt.Sprintf("%d laps", tt.laps), func(t *testing.T) {
+			t.Parallel()
+			sessionID := uuid.New()
+			repo := newFakeSummaryRepo()
+			for i := 1; i <= tt.laps; i++ {
+				repo.laps = append(repo.laps, closedLap(sessionID, i, 90000))
+				repo.samples = append(repo.samples,
+					flyingLapSamples(sessionID, i, 90000, float64((i-1)*91), 108.0)...)
+			}
+			computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+			require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+			s := repo.summaries[sessionID]
+			require.NotNil(t, s.BestLapMS, "the lap time itself is still reported")
+			if tt.scored {
+				assert.NotNil(t, s.ScoreControl)
+				assert.Equal(t, model.ReasonNoReference, s.ScoreReasons["score_pace"])
+				return
+			}
+			assert.Nil(t, s.ScoreControl)
+			assert.Nil(t, s.ControlGripScore)
+			assert.Nil(t, s.ControlSmoothScore)
+			assert.Nil(t, s.ScoreOverall)
+			for _, key := range []string{"score_pace", "score_control", "score_consistency", "score_execution"} {
+				assert.Equal(t, model.ReasonInsufficientLaps, s.ScoreReasons[key], key)
+			}
+		})
+	}
+}
+
+// A later re-score must not hand a two-lap session the Pace it was denied.
+func TestRescorePace_TooFewCleanLapsStaysUnscored(t *testing.T) {
+	t.Parallel()
+	s := rescoreFixture()
+	two := 2
+	s.CleanLapCount = &two
+
+	ref := &scoring.Reference{DurationMS: 89_000, Source: model.PaceReferencePersonalBestVehicle}
+	service.RescorePace(s, ref, service.DefaultAnalysisParams().Scoring)
+	assert.Nil(t, s.ScorePace)
+	assert.Equal(t, model.ReasonInsufficientLaps, s.ScoreReasons["score_pace"])
 }

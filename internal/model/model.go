@@ -719,6 +719,9 @@ const (
 	// ScoreVersionV4 is the v4 scorer: Improvement counts only the part of the
 	// lap-time trend that stands out from lap-to-lap variation.
 	ScoreVersionV4 = 5
+	// ScoreVersionV5 is the v5 scorer: no score at all below three clean laps,
+	// where Pace and Control used to be computed from one or two.
+	ScoreVersionV5 = 6
 )
 
 // Rungs of the Pace reference ladder, recorded on the summary so a client can

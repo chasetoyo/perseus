@@ -387,7 +387,7 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 	s := &model.SessionSummary{
 		ID:           uuid.New(),
 		SessionID:    in.sessionID,
-		ScoreVersion: model.ScoreVersionV4,
+		ScoreVersion: model.ScoreVersionV5,
 		ScoreReasons: make(model.ScoreReasons),
 	}
 
@@ -462,7 +462,12 @@ func applyScores(s *model.SessionSummary, in summaryInputs, clean []model.Lap, p
 	}
 
 	consistency, consistencyReason := scoring.Consistency(lapTimes, p)
-	controlResult := scoring.ScoreControl(samplesForLaps(in.samples, clean), p)
+	var controlResult scoring.ControlResult
+	if len(in.laps) > 0 && len(clean) < p.MinCleanLapsToScore {
+		controlResult.Reason = model.ReasonInsufficientLaps
+	} else {
+		controlResult = scoring.ScoreControl(samplesForLaps(in.samples, clean), p)
+	}
 	control, controlReason := controlResult.Score, controlResult.Reason
 	improvement, improvementReason := scoring.Improvement(lapTimes, p)
 
@@ -511,6 +516,9 @@ func bestCleanMS(s *model.SessionSummary) int {
 // so a re-score is the same arithmetic as the first score and nothing else.
 func applyPace(s *model.SessionSummary, reference *scoring.Reference, lapReason string, p scoring.Params) {
 	pace, reason := scoring.Pace(bestCleanMS(s), reference, p)
+	if s.CleanLapCount != nil && *s.CleanLapCount < p.MinCleanLapsToScore {
+		pace, reason = nil, model.ReasonInsufficientLaps
+	}
 	s.ScorePace = pace
 	s.PaceReferenceMS, s.PaceReferenceSource = nil, nil
 	if reference != nil {

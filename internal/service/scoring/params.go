@@ -25,6 +25,11 @@ package scoring
 // change rather than a code change. Any change to these values must be
 // accompanied by a bump to the score version so stored rows stay interpretable.
 type Params struct {
+	// MinCleanLapsToScore is the fewest clean laps a timed session needs before
+	// any of its scores is computed. When two laps disagree nothing says which
+	// one is wrong, so a stopped lap could be the best evidence there is.
+	MinCleanLapsToScore int
+
 	// ── Pace ──────────────────────────────────────────────────────────────
 
 	// PaceTanhScale is the fractional lap-time difference that maps to one
@@ -192,6 +197,8 @@ type Params struct {
 // DefaultParams is the v2 parameter set.
 func DefaultParams() Params {
 	return Params{
+		MinCleanLapsToScore: 3,
+
 		PaceTanhScale:       0.04,
 		PaceScalingExponent: 0.35,
 

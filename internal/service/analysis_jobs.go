@@ -446,7 +446,7 @@ func (r *analysisJobRunner) rescore(ctx context.Context, job model.AnalysisJob) 
 		}
 		// An older row would recombine old sub-scores under the new weights and
 		// stay labelled with the old version, so recompute it from scratch.
-		if summary.ScoreVersion < model.ScoreVersionV4 {
+		if summary.ScoreVersion < model.ScoreVersionV5 {
 			if err := r.computer.Compute(ctx, sess.ID); err != nil {
 				return fmt.Errorf("recompute summary %s: %w", sess.ID, err)
 			}

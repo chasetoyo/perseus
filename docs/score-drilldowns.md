@@ -261,7 +261,7 @@ Show the measured value under each bar, not a normalised 0–1. "GPS ±14 m" tel
 |---|---|---|
 | `gps_accuracy_p75_m` | **new** | 75th-percentile reported accuracy — p75 so a few bad fixes under a bridge don't condemn a well-located session. |
 | `sample_rate_hz` | **new** | Effective rate: samples over elapsed time, not the rate the device claims. A phone promising 20 Hz and dropping half its samples is a 10 Hz phone here. |
-| `score_confidence` | shipped | The 0–1 combined figure. Below 0.30, `score_overall` is withheld. |
+| `score_confidence` | shipped | The 0–1 combined figure. Below 0.30, `score_overall` is withheld. Below 0.70 (four clean laps or fewer, or a poor recording) the app dims every score and says "Low confidence". |
 
 > ⚠️ **The critical distinction on the session list.** A null `score_overall` does *not* mean "not computed yet" — that is what `summary_status` is for. It can mean the analysis finished and confidence fell below the floor. `SessionSummaryBrief` carries `score_confidence` alongside `score_overall` precisely so the list can tell the two apart, and `score_overall_reason` gives the reason directly (the `score_overall` entry of `score_reasons`). "Still analysing…" and "not enough signal to score this" must render differently.
 
@@ -274,7 +274,7 @@ The scorer never fabricates a neutral 5.0 — a score it cannot compute is null 
 | `score_reasons` value | What to say |
 |---|---|
 | `no_reference` | "First time here. Come back and we'll show you how much quicker you've got." The benchmark appears after this session banks a personal best. |
-| `insufficient_laps` | Name the threshold: Consistency needs 3 clean laps, Improvement needs 4. "Three more clean laps and we can show your trend." |
+| `insufficient_laps` | Name the threshold: every score needs 3 clean laps, Improvement needs 4. "Three more clean laps and we can show your trend." |
 | `no_laps` | This is a free drive, not a broken session. Render a distinct card — distance, top speed, Control — never a scorecard with three blanks in it. |
 | `insufficient_samples` | "Not enough telemetry." Usually a very short session. |
 | `no_grip_envelope` | The accelerometer never described a usable friction circle — often a session spent parked. Pair with the phone-mount prompt. |
