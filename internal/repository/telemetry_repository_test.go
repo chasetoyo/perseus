@@ -366,6 +366,32 @@ func TestUpdateSampleDistances(t *testing.T) {
 		"a sample the mapper could not place stays NULL rather than being zeroed")
 }
 
+func TestRescaleSessionAccel_AppliesOnce(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	sessionID, _, _ := newSessionWithLapsAndSamples(t, db, repo)
+	otherID, _, _ := newSessionWithLapsAndSamples(t, db, repo)
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_samples SET accel_x = 0.1, accel_y = -0.2, accel_z = 0.3
+		WHERE session_id IN ($1, $2)`, sessionID, otherID)
+	require.NoError(t, err)
+
+	// The second call stands in for a retried job.
+	require.NoError(t, repo.RescaleSessionAccel(ctx, sessionID, 10))
+	require.NoError(t, repo.RescaleSessionAccel(ctx, sessionID, 10))
+
+	for id, factor := range map[uuid.UUID]float64{sessionID: 10, otherID: 1} {
+		stored, err := repo.GetAllSamplesForSession(ctx, id)
+		require.NoError(t, err)
+		require.NotEmpty(t, stored)
+		for _, s := range stored {
+			assert.InDelta(t, 0.1*factor, s.AccelX, 1e-9)
+			assert.InDelta(t, -0.2*factor, s.AccelY, 1e-9)
+			assert.InDelta(t, 0.3*factor, s.AccelZ, 1e-9)
+		}
+	}
+}
+
 func TestUpdateSampleDistances_NothingToWrite(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTelemetryRepository(db, zap.NewNop())
@@ -595,6 +621,26 @@ func TestListSamples_TotalOnlyWhereKnownCheaply(t *testing.T) {
 }
 
 func ptr(v int) *int { return &v }
+
+func TestUpsertSummary_MaxLatLongG(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTelemetryRepository(db, zap.NewNop())
+	ctx := context.Background()
+	sess := sessionAt(t, db, repo, newUser(t, db), newTrackConfig(t, db), day(2026, 8, 1), 90_000)
+
+	// The second pass takes the update path, and distinct values catch a swap.
+	for _, want := range []struct{ lat, long float64 }{{1.3, 1.1}, {1.4, 0.9}} {
+		require.NoError(t, repo.UpsertSummary(ctx, &model.SessionSummary{
+			ID: uuid.New(), SessionID: sess.ID, MaxLatG: &want.lat, MaxLongG: &want.long,
+		}))
+		got, err := repo.GetSummaryBySessionID(ctx, sess.ID)
+		require.NoError(t, err)
+		require.NotNil(t, got.MaxLatG)
+		require.NotNil(t, got.MaxLongG)
+		assert.Equal(t, want.lat, *got.MaxLatG)
+		assert.Equal(t, want.long, *got.MaxLongG)
+	}
+}
 
 func TestListSummaryBriefs_OverallReason(t *testing.T) {
 	db := testDB(t)

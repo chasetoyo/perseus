@@ -879,7 +879,8 @@ headline number for a free drive, which has no lap times to report.
 A session with no laps gets `ReasonNoLaps` on Pace, Consistency and Improvement, distinct from
 `insufficient_laps`, so the app can tell a free drive from a circuit session that went wrong and
 render a different card. Control is the one score it earns, and `total_distance_m`,
-`top_speed_mph` and `top_accel_g` are the measurements that describe it.
+`top_speed_mph`, `max_lat_g` and `max_long_g` are the measurements that describe it.
+(`top_accel_g` includes gravity, so it reads about 1 g parked.)
 
 #### Calibration — run, not assumed
 

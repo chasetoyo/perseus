@@ -1049,6 +1049,16 @@ definitions:
         type: string
       lap_count:
         type: integer
+      max_lat_g:
+        description: |-
+          MaxLatG and MaxLongG are the hardest the car was loaded sideways and
+          fore-and-aft while moving, as magnitudes in G over every sample. Unlike
+          TopAccelG they exclude gravity. Both null when the accelerometer frame
+          could not be aligned to the car, since the axes are then the device's;
+          one alone is null when the recording had no data on that axis.
+        type: number
+      max_long_g:
+        type: number
       pace_reference_ms:
         description: |-
           PaceReferenceMS is the lap time Pace was measured against and

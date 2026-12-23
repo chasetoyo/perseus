@@ -137,6 +137,32 @@ func AlignFrame(samples []model.TelemetrySample, p FrameAlignmentParams) FrameAl
 	return a
 }
 
+// AccelScale is the factor that puts samples' acceleration in G: 1 when it
+// already is, or gravityMPS2 for files whose exporter divided by gravity twice.
+//
+// GPS speed gives the true size of the longitudinal load, so the slope of that
+// against the accelerometer shows the unit. Filtering in either sensor moves
+// the slope well below 1 but never near 10, so it is snapped to whichever of
+// the two is closer in ratio rather than applied: the slope is not a calibration.
+func AccelScale(samples []model.TelemetrySample, p FrameAlignmentParams) float64 {
+	a := AlignFrame(samples, p)
+	if !a.OK {
+		return 1
+	}
+	ax, ay, ref := frameFitInputs(samples, p)
+	cos, sin := math.Cos(a.ThetaRad), math.Sin(a.ThetaRad)
+	long := make([]float64, len(ref))
+	for i := range ref {
+		long[i] = ax[i]*cos + ay[i]*sin
+	}
+	// Regression slope of ref on long. An OK fit has spread in both.
+	slope := a.Confidence * stdDev(ref) / stdDev(long)
+	if slope > math.Sqrt(gravityMPS2) {
+		return gravityMPS2
+	}
+	return 1
+}
+
 // frameFitInputs pairs each usable consecutive sample pair's accelerometer
 // reading with the GPS-derived longitudinal acceleration over that interval.
 func frameFitInputs(samples []model.TelemetrySample, p FrameAlignmentParams) (ax, ay, ref []float64) {

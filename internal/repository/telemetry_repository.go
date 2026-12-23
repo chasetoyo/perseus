@@ -76,6 +76,7 @@ type TelemetryRepository interface {
 	// Analysis (Phase 1 foundations)
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
 	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	RescaleSessionAccel(ctx context.Context, sessionID uuid.UUID, factor float64) error
 	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
 	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
 
@@ -771,6 +772,31 @@ func (r *telemetryRepository) UpdateSampleDistances(ctx context.Context, samples
 	return nil
 }
 
+// RescaleSessionAccel multiplies every stored acceleration of a session by
+// factor and records the factor on the session. One statement, and only while
+// no factor is recorded, so a retried or concurrent job cannot apply it twice.
+func (r *telemetryRepository) RescaleSessionAccel(ctx context.Context, sessionID uuid.UUID, factor float64) error {
+	_, err := r.db.ExecContext(ctx, `
+		WITH claimed AS (
+			UPDATE sessions
+			SET accel_scale = $2, updated_at = NOW()
+			WHERE id = $1 AND accel_scale IS NULL
+			RETURNING id
+		)
+		UPDATE telemetry_samples AS t
+		SET accel_x = t.accel_x * $2,
+		    accel_y = t.accel_y * $2,
+		    accel_z = t.accel_z * $2
+		FROM claimed
+		WHERE t.session_id = claimed.id`,
+		sessionID, factor,
+	)
+	if err != nil {
+		return fmt.Errorf("rescale session accel: %w", err)
+	}
+	return nil
+}
+
 // UpdateSessionFrameAlignment records the derived accelerometer rotation.
 // Nil values clear it, which is the correct record of a session whose frame
 // could not be established.
@@ -969,7 +995,8 @@ const summaryColumns = `id, session_id, best_lap_ms, avg_lap_ms, top_speed_mph,
 	score_pace, score_control, score_improvement, score_confidence,
 	score_execution, control_grip_score, control_smooth_score,
 	pace_reference_ms, pace_reference_source, total_distance_m,
-	duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at`
+	duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at,
+	max_lat_g, max_long_g`
 
 func (r *telemetryRepository) ListSummariesBySessionIDs(ctx context.Context, sessionIDs []uuid.UUID) (map[uuid.UUID]*model.SessionSummary, error) {
 	out := make(map[uuid.UUID]*model.SessionSummary, len(sessionIDs))
@@ -1013,9 +1040,10 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			score_pace, score_control, score_improvement, score_confidence,
 			score_execution, control_grip_score, control_smooth_score,
 			pace_reference_ms, pace_reference_source, total_distance_m,
-			duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at, created_at, updated_at
+			duration_ms, avg_speed_mph, corner_count, trace_channels, computed_at,
+			max_lat_g, max_long_g, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
-		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,NOW(),NOW())
+		          $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,NOW(),NOW())
 		ON CONFLICT (session_id) DO UPDATE SET
 			best_lap_ms       = EXCLUDED.best_lap_ms,
 			avg_lap_ms        = EXCLUDED.avg_lap_ms,
@@ -1047,6 +1075,8 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 			avg_speed_mph         = EXCLUDED.avg_speed_mph,
 			corner_count          = EXCLUDED.corner_count,
 			trace_channels        = EXCLUDED.trace_channels,
+			max_lat_g             = EXCLUDED.max_lat_g,
+			max_long_g            = EXCLUDED.max_long_g,
 			computed_at       = EXCLUDED.computed_at,
 			updated_at        = NOW()`,
 		s.ID, s.SessionID, s.BestLapMS, s.AvgLapMS, s.TopSpeedMPH,
@@ -1058,6 +1088,7 @@ func (r *telemetryRepository) UpsertSummary(ctx context.Context, s *model.Sessio
 		s.ScoreExecution, s.ControlGripScore, s.ControlSmoothScore,
 		s.PaceReferenceMS, s.PaceReferenceSource, s.TotalDistanceM,
 		s.DurationMS, s.AvgSpeedMPH, s.CornerCount, s.TraceChannels, s.ComputedAt,
+		s.MaxLatG, s.MaxLongG,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert summary: %w", err)

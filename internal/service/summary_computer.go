@@ -42,6 +42,7 @@ type summaryRepository interface {
 	UpdateLapQualities(ctx context.Context, laps []model.Lap) error
 	SetLapTimings(ctx context.Context, laps []model.Lap) error
 	UpdateSampleDistances(ctx context.Context, samples []model.TelemetrySample) error
+	RescaleSessionAccel(ctx context.Context, sessionID uuid.UUID, factor float64) error
 	UpdateSessionFrameAlignment(ctx context.Context, sessionID uuid.UUID, rotationRad, confidence *float64) error
 	GetConfigGeometryForSession(ctx context.Context, sessionID uuid.UUID) (*model.ConfigGeometry, error)
 }
@@ -132,12 +133,16 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		return fmt.Errorf("get samples: %w", err)
 	}
 
+	if err := c.correctAccelScale(ctx, sessionID, samples); err != nil {
+		return err
+	}
+
 	sess := c.loadSession(ctx, sessionID)
 	geom := c.loadGeometry(ctx, sessionID)
 
 	laps, unseen := c.timeLaps(ctx, sess, laps, samples, geom)
 
-	c.alignFrame(ctx, sessionID, samples)
+	aligned := c.alignFrame(ctx, sessionID, samples)
 	mapper := c.mapDistances(ctx, sessionID, samples, geom)
 
 	samplesByLap := GroupSamplesByLap(samples)
@@ -159,6 +164,7 @@ func (c *summaryComputer) Compute(ctx context.Context, sessionID uuid.UUID) erro
 		sessionType: sessionTypeOf(sess),
 		laps:        laps,
 		samples:     samples,
+		aligned:     aligned,
 		segments:    segments,
 		plan:        plan,
 		cornerCount: cornerPlan.Count(),
@@ -227,10 +233,33 @@ func (c *summaryComputer) loadGeometry(ctx context.Context, sessionID uuid.UUID)
 	return *geom
 }
 
+// correctAccelScale puts the session's acceleration in G, in memory and on disk,
+// when the recording stored it in another unit. Unlike the other stages this one
+// fails the job, which is retried: carrying on would publish a summary that
+// disagrees with the stored samples every other endpoint reads.
+func (c *summaryComputer) correctAccelScale(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) error {
+	factor := AccelScale(samples, c.params.Frame)
+	if factor == 1 {
+		return nil
+	}
+	if err := c.repo.RescaleSessionAccel(ctx, sessionID, factor); err != nil {
+		return fmt.Errorf("correct accel scale: %w", err)
+	}
+	for i := range samples {
+		samples[i].AccelX *= factor
+		samples[i].AccelY *= factor
+		samples[i].AccelZ *= factor
+	}
+	c.log.Info("corrected accelerometer scale",
+		zap.String("session_id", sessionID.String()), zap.Float64("factor", factor))
+	return nil
+}
+
 // alignFrame derives the accelerometer rotation, applies it to samples in
 // memory, and records it on the session. A failed fit leaves the samples in
-// the device frame and stores nulls, which is the honest record.
-func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) {
+// the device frame and stores nulls, which is the honest record. Reports
+// whether the samples are now in the vehicle frame.
+func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, samples []model.TelemetrySample) bool {
 	alignment := AlignFrame(samples, c.params.Frame)
 
 	var rotation, confidence *float64
@@ -252,6 +281,7 @@ func (c *summaryComputer) alignFrame(ctx context.Context, sessionID uuid.UUID, s
 		c.log.Warn("persist frame alignment failed",
 			zap.String("session_id", sessionID.String()), zap.Error(err))
 	}
+	return alignment.OK
 }
 
 // mapDistances projects samples onto the config's racing line and persists the
@@ -390,6 +420,7 @@ type summaryInputs struct {
 	sessionType model.SessionType
 	laps        []model.Lap
 	samples     []model.TelemetrySample
+	aligned     bool // samples are in the vehicle frame
 	segments    []model.LapSegment
 	plan        *SegmentPlan
 	cornerCount int
@@ -442,6 +473,9 @@ func computeSessionSummary(in summaryInputs) *model.SessionSummary {
 			s.TotalDistanceM = &distance
 		}
 		applyDriveStats(s, in.samples, in.params.Scoring.ControlMinSpeedMPH)
+		if in.aligned {
+			s.MaxLatG, s.MaxLongG = maxLatLongG(in.samples, in.params.Scoring.ControlMinSpeedMPH)
+		}
 	}
 
 	s.TraceChannels = TraceChannels(in.samples)
@@ -716,6 +750,28 @@ func sampleExtremes(samples []model.TelemetrySample) (topSpeed, topAccelG float6
 		}
 	}
 	return
+}
+
+// maxLatLongG is the peak lateral and longitudinal load, in G, over samples
+// already in the vehicle frame. Samples below minMovingMPH are skipped, as the
+// g-g diagram does: a phone handled in the paddock is not the car. An axis that
+// never left zero is nil: it was not recorded, or the car never moved.
+func maxLatLongG(samples []model.TelemetrySample, minMovingMPH float64) (latG, longG *float64) {
+	var lat, long float64
+	for _, s := range samples {
+		if s.SpeedMPH < minMovingMPH {
+			continue
+		}
+		long = max(long, math.Abs(s.AccelX))
+		lat = max(lat, math.Abs(s.AccelY))
+	}
+	if lat > 0 {
+		latG = &lat
+	}
+	if long > 0 {
+		longG = &long
+	}
+	return latG, longG
 }
 
 // totalDistanceM is ground covered, summed over consecutive GPS fixes.

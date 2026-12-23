@@ -325,6 +325,10 @@ func (f *fakeTelemetryRepo) UpdateLapQualities(_ context.Context, laps []model.L
 	f.classifiedLaps = laps
 	return nil
 }
+func (f *fakeTelemetryRepo) RescaleSessionAccel(_ context.Context, _ uuid.UUID, _ float64) error {
+	return nil
+}
+
 func (f *fakeTelemetryRepo) UpdateSampleDistances(_ context.Context, _ []model.TelemetrySample) error {
 	return nil
 }

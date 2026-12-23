@@ -34,6 +34,8 @@ type fakeSummaryRepo struct {
 	mappedSamples   []model.TelemetrySample
 	frameRotation   *float64
 	frameConfidence *float64
+	accelFactor     float64 // 0 until RescaleSessionAccel is called
+	rescaleErr      error
 	storedSegments  []model.LapSegment
 	storedCorners   []model.LapCorner
 
@@ -116,6 +118,13 @@ func (f *fakeSummaryRepo) UpdateSampleDistances(_ context.Context, samples []mod
 	defer f.mu.Unlock()
 	f.mappedSamples = samples
 	return nil
+}
+
+func (f *fakeSummaryRepo) RescaleSessionAccel(_ context.Context, _ uuid.UUID, factor float64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accelFactor = factor
+	return f.rescaleErr
 }
 
 func (f *fakeSummaryRepo) UpdateSessionFrameAlignment(_ context.Context, _ uuid.UUID, rotationRad, confidence *float64) error {
@@ -466,6 +475,103 @@ func TestCompute_PersistsFrameAlignment(t *testing.T) {
 	require.NotNil(t, confidence)
 	assert.InDelta(t, math.Pi/4, *rotation, 0.1)
 	assert.Greater(t, *confidence, 0.3)
+}
+
+func TestCompute_MaxLatLongG_AreMeasuredInTheVehicleFrame(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+	repo.laps = []model.Lap{closedLap(sessionID, 1, 90000)}
+	// Mounted at 45 degrees, so neither device axis reads lat or long directly.
+	repo.samples = mountedSession(math.Pi/4, 3000, 0.9)
+
+	// One hard corner and one hard stop, each a single sample and negative: a
+	// strided scan would miss them, and so would a signed maximum.
+	setLoad := func(i int, long, lat float64) {
+		sin, cos := math.Sincos(math.Pi / 4)
+		repo.samples[i].AccelX = long*cos - lat*sin
+		repo.samples[i].AccelY = long*sin + lat*cos
+	}
+	setLoad(1501, 0, -1.3)
+	setLoad(1801, -1.1, 0)
+	// Handling the phone while parked is not driving.
+	setLoad(2999, 5, 5)
+	repo.samples[2999].SpeedMPH = 0
+	repo.samples[2999].ElapsedS += 60 // a gap, so the stop is not read as a crash
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s)
+	require.NotNil(t, s.MaxLatG)
+	require.NotNil(t, s.MaxLongG)
+	assert.InDelta(t, 1.3, *s.MaxLatG, 0.05)
+	assert.InDelta(t, 1.1, *s.MaxLongG, 0.05)
+}
+
+func TestCompute_CorrectsAccelDividedByGravity(t *testing.T) {
+	t.Parallel()
+	const g = 9.80665
+	compute := func(divisor float64, rescaleErr error) (*fakeSummaryRepo, *model.SessionSummary, error) {
+		sessionID := uuid.New()
+		repo := newFakeSummaryRepo()
+		repo.rescaleErr = rescaleErr
+		repo.samples = mountedSession(math.Pi/4, 3000, 0.9)
+		for i := range repo.samples {
+			repo.samples[i].AccelX /= divisor
+			repo.samples[i].AccelY /= divisor
+		}
+		err := service.NewSummaryComputer(repo, repo, repo, nil, nil).Compute(context.Background(), sessionID)
+		return repo, repo.summaries[sessionID], err
+	}
+
+	good, want, err := compute(1, nil)
+	require.NoError(t, err)
+	assert.Zero(t, good.accelFactor, "a recording already in G is left alone")
+
+	fixed, got, err := compute(g, nil)
+	require.NoError(t, err)
+	assert.Equal(t, g, fixed.accelFactor)
+	require.NotNil(t, got.MaxLatG)
+	assert.InDelta(t, *want.MaxLatG, *got.MaxLatG, 1e-6)
+	assert.InDelta(t, *want.MaxLongG, *got.MaxLongG, 1e-6)
+
+	_, unsaved, err := compute(g, assert.AnError)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Nil(t, unsaved, "no summary that disagrees with the stored samples")
+}
+
+func TestCompute_MaxLatG_NullWhenAxisNotRecorded(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+	repo.samples = mountedSession(0, 3000, 0) // no lateral channel, only zeros
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s)
+	assert.Nil(t, s.MaxLatG)
+	assert.NotNil(t, s.MaxLongG)
+}
+
+func TestCompute_MaxLatLongG_NullWhenFrameNotAligned(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	repo := newFakeSummaryRepo()
+	// Constant speed: nothing says which way the device points.
+	repo.samples = lateralSweep(sessionID, 10, 60, 1.0)
+
+	computer := service.NewSummaryComputer(repo, repo, repo, nil, nil)
+	require.NoError(t, computer.Compute(context.Background(), sessionID))
+
+	s := repo.summaries[sessionID]
+	require.NotNil(t, s)
+	require.NotNil(t, s.TopAccelG)
+	assert.Nil(t, s.MaxLatG)
+	assert.Nil(t, s.MaxLongG)
 }
 
 func TestCompute_NoDrivingLine_LeavesDistancesNull(t *testing.T) {
