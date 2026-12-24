@@ -21,7 +21,7 @@ type RollupRepository interface {
 	RebuildDays(ctx context.Context, userID, trackConfigID uuid.UUID, fromDay *time.Time) error
 
 	// RebuildPersonalBests re-derives the driver's bests at one layout, one per
-	// vehicle, as the minimum over the rollups.
+	// vehicle, as the minimum over the rollups, and flags the best session.
 	RebuildPersonalBests(ctx context.Context, userID, trackConfigID uuid.UUID) error
 
 	// ListSessionsForRescore returns the live, summarised sessions at a layout
@@ -120,6 +120,9 @@ func (r *rollupRepository) RebuildPersonalBests(ctx context.Context, userID, tra
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	if err := lockBests(ctx, tx, userID, trackConfigID); err != nil {
+		return fmt.Errorf("rebuild bests: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM personal_bests WHERE user_id = $1 AND track_config_id = $2`,
 		userID, trackConfigID); err != nil {
@@ -138,6 +141,9 @@ func (r *rollupRepository) RebuildPersonalBests(ctx context.Context, userID, tra
 		ORDER BY r.vehicle_id, r.best_lap_ms ASC, r.best_achieved_at ASC`,
 		userID, trackConfigID); err != nil {
 		return fmt.Errorf("rebuild bests: insert: %w", err)
+	}
+	if err := flagBestSession(ctx, tx, userID, trackConfigID); err != nil {
+		return fmt.Errorf("rebuild bests: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("rebuild bests: commit: %w", err)

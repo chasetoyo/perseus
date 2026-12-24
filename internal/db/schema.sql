@@ -519,6 +519,7 @@ CREATE TABLE public.sessions (
     summary_status text DEFAULT 'pending'::text NOT NULL,
     summary_attempts smallint DEFAULT 0 NOT NULL,
     accel_scale double precision,
+    is_personal_best boolean DEFAULT false NOT NULL,
     CONSTRAINT sessions_session_type_check CHECK ((session_type = ANY (ARRAY['circuit'::text, 'hill_climb'::text, 'free_drive'::text, 'drag'::text]))),
     CONSTRAINT sessions_status_check CHECK ((status = ANY (ARRAY['staging'::text, 'active'::text, 'closed'::text, 'historical'::text]))),
     CONSTRAINT sessions_summary_status_check CHECK ((summary_status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'failed'::text])))
@@ -544,6 +545,13 @@ COMMENT ON COLUMN public.sessions.summary_attempts IS 'Failed compute attempts. 
 --
 
 COMMENT ON COLUMN public.sessions.accel_scale IS 'Factor the stored acceleration was multiplied by to put it in G. Null when it was recorded in G.';
+
+
+--
+-- Name: COLUMN sessions.is_personal_best; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sessions.is_personal_best IS 'Whether this is the driver''s best session at its layout, in any vehicle. Every layout with a live session has exactly one: the one with the quickest clean lap, or the earliest session when none has a clean lap.';
 
 
 --
@@ -1508,4 +1516,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261222000010'),
     ('20261223000001'),
     ('20261223000002'),
-    ('20261223000003');
+    ('20261223000003'),
+    ('20261223000004');

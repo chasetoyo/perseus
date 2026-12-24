@@ -518,6 +518,12 @@ type Session struct {
 	SummaryStatus   string `db:"summary_status"   json:"summary_status"`
 	SummaryAttempts int    `db:"summary_attempts" json:"summary_attempts"`
 
+	// IsPersonalBest marks the driver's best session at its layout, in any
+	// vehicle: the one with the quickest clean lap, or the earliest session
+	// when none has a clean lap. Every layout with a session has exactly one;
+	// a session with no layout is never one.
+	IsPersonalBest bool `db:"is_personal_best" json:"is_personal_best"`
+
 	// Summary is the brief a list row needs, joined in by the list and change
 	// feed endpoints; nil until the session has been summarised.
 	Summary *SessionSummaryBrief `db:"-" json:"summary,omitempty"`

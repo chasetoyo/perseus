@@ -875,6 +875,13 @@ definitions:
         type: string
       id:
         type: string
+      is_personal_best:
+        description: |-
+          IsPersonalBest marks the driver's best session at its layout, in any
+          vehicle: the one with the quickest clean lap, or the earliest session
+          when none has a clean lap. Every layout with a session has exactly one;
+          a session with no layout is never one.
+        type: boolean
       session_type:
         $ref: '#/definitions/model.SessionType'
       started_at:

@@ -3831,6 +3831,10 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "is_personal_best": {
+                    "description": "IsPersonalBest marks the driver's best session at its layout, in any\nvehicle: the one with the quickest clean lap, or the earliest session\nwhen none has a clean lap. Every layout with a session has exactly one;\na session with no layout is never one.",
+                    "type": "boolean"
+                },
                 "session_type": {
                     "$ref": "#/definitions/model.SessionType"
                 },
