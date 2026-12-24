@@ -110,7 +110,7 @@ type TelemetryRepository interface {
 
 const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id,
 	accel_rotation_rad, accel_rotation_confidence, summary_status, summary_attempts,
-	deleted, deleted_at, created_at, updated_at`
+	is_personal_best, deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, created_at`
 
@@ -144,17 +144,50 @@ func NewTelemetryRepository(db *sqlx.DB, log *zap.Logger) TelemetryRepository {
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
 func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
-	var s model.Session
-	err := r.db.QueryRowxContext(ctx, `
+	s, err := r.insertSession(ctx, userID, trackConfigID, `
 		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, created_at, updated_at)
 		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING `+sessionColumns,
 		userID, trackConfigID, vehicleID, string(sessionType), string(status), startedAt,
-	).StructScan(&s)
+	)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
 	}
 	r.touchTrackForConfig(ctx, trackConfigID)
+	return s, nil
+}
+
+// insertSession runs an INSERT ... RETURNING sessionColumns and, in the same
+// transaction, settles which session is the best at its layout: the first one
+// there is the best until another beats it.
+func (r *telemetryRepository) insertSession(ctx context.Context, userID uuid.UUID, trackConfigID *uuid.UUID, query string, args ...interface{}) (*model.Session, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if trackConfigID != nil {
+		if err := lockBests(ctx, tx, userID, *trackConfigID); err != nil {
+			return nil, err
+		}
+	}
+	var s model.Session
+	if err := tx.QueryRowxContext(ctx, query, args...).StructScan(&s); err != nil {
+		return nil, err
+	}
+	if trackConfigID != nil {
+		if err := flagBestSession(ctx, tx, userID, *trackConfigID); err != nil {
+			return nil, err
+		}
+		if err := tx.GetContext(ctx, &s.IsPersonalBest,
+			`SELECT is_personal_best FROM sessions WHERE id = $1`, s.ID); err != nil {
+			return nil, fmt.Errorf("read best flag: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
 	return &s, nil
 }
 
@@ -175,13 +208,12 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 			return nil, model.ErrNotFound
 		}
 	}
-	var s model.Session
-	err := r.db.QueryRowxContext(ctx, `
+	s, err := r.insertSession(ctx, userID, trackConfigID, `
 		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, created_at, updated_at)
 		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
 		RETURNING `+sessionColumns,
 		userID, trackConfigID, vehicleID, string(sessionType), string(model.SessionStatusHistorical), startedAt, uploadID,
-	).StructScan(&s)
+	)
 	if err != nil {
 		// Two requests with one upload id can both miss FindSessionByUploadID
 		// and race to here. The unique index lets exactly one in; the loser is
@@ -193,7 +225,7 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 		return nil, fmt.Errorf("create backfill session: %w", err)
 	}
 	r.touchTrackForConfig(ctx, trackConfigID)
-	return &s, nil
+	return s, nil
 }
 
 // configVisibleTo reports whether a layout exists and the user may see it: not
@@ -416,14 +448,30 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 		startedAt     time.Time
 	)
 	err = tx.QueryRowxContext(ctx, `
-		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND deleted = false
-		RETURNING user_id, track_config_id, started_at`, id).Scan(&userID, &trackConfigID, &startedAt)
+		SELECT user_id, track_config_id, started_at
+		FROM sessions WHERE id = $1 AND deleted = false`, id).Scan(&userID, &trackConfigID, &startedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("delete session: %w", err)
+	}
+	if trackConfigID != nil {
+		if err := lockBests(ctx, tx, userID, *trackConfigID); err != nil {
+			return fmt.Errorf("delete session: %w", err)
+		}
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET deleted = true, deleted_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND deleted = false`, id)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	// Another request may have deleted it while this one waited for the lock.
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("delete session: rows: %w", err)
+	} else if n == 0 {
+		return model.ErrNotFound
 	}
 
 	// The record other devices learn the deletion from: id and time only.
@@ -440,6 +488,9 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 	// one's laps. The job is enqueued here, in the same transaction, so a
 	// delete can never commit without the re-score that follows from it.
 	if trackConfigID != nil {
+		if err := flagBestSession(ctx, tx, userID, *trackConfigID); err != nil {
+			return fmt.Errorf("delete session: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, enqueueRescoreSQL,
 			userID, *trackConfigID, utcDay(startedAt)); err != nil {
 			return fmt.Errorf("delete session: enqueue rescore: %w", err)
