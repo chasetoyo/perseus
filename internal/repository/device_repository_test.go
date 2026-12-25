@@ -13,7 +13,7 @@ import (
 )
 
 // These exercise the real SQL: the CHECK constraint on device_type, the
-// unique index on mac_address, and ownership scoping via WHERE id AND
+// unique indexes, and ownership scoping via WHERE id AND
 // user_id. A fake repository (see internal/service/device_service_test.go)
 // cannot catch a typo in a column name or a constraint that doesn't fire the
 // way the migration intends.
@@ -52,7 +52,7 @@ func TestDeviceRepository_CreateGetListDelete(t *testing.T) {
 }
 
 // The whole reason device_type is int-coded and CHECK-constrained rather than
-// left as an unconstrained smallint: a value outside {1, 2} must never reach
+// left as an unconstrained smallint: a value outside {1, 2, 3} must never reach
 // the table, regardless of what validation the service layer does or doesn't
 // do above it.
 func TestDeviceRepository_RejectsUnsupportedDeviceType(t *testing.T) {
@@ -144,6 +144,52 @@ func TestDeviceRepository_OneDevicePerTypePerUser(t *testing.T) {
 		MacAddress: "AA:BB:CC:DD:EE:12",
 	})
 	assert.NoError(t, err)
+}
+
+// A session records from one GPS device, so a RaceBox and a Dragy rule each
+// other out even though their types differ.
+func TestDeviceRepository_OneGPSDevicePerUser(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewDeviceRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	raceBox, err := repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeRaceBoxMini,
+		DeviceName: "RaceBox",
+		MacAddress: "RACEBOX-9000003",
+	})
+	require.NoError(t, err)
+	adapter, err := repo.Create(ctx, repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeVeepeak,
+		DeviceName: "Adapter",
+		MacAddress: "AA:BB:CC:DD:EE:30",
+	})
+	require.NoError(t, err)
+
+	dragy := repository.CreateDeviceParams{
+		UserID:     owner,
+		DeviceType: model.DeviceTypeDragy,
+		DeviceName: "DRG70-900001",
+		MacAddress: "DRAGY-900001",
+	}
+	_, err = repo.Create(ctx, dragy)
+	assert.ErrorIs(t, err, model.ErrDeviceTypeConflict)
+
+	// Retyping the adapter would leave two GPS devices just the same.
+	dragyType := model.DeviceTypeDragy
+	_, err = repo.Update(ctx, adapter.ID, owner, repository.UpdateDeviceParams{
+		DeviceType: &dragyType,
+	})
+	assert.ErrorIs(t, err, model.ErrDeviceTypeConflict)
+
+	// Unpairing the RaceBox makes room for the Dragy, alongside the adapter.
+	require.NoError(t, repo.Delete(ctx, raceBox.ID, owner))
+	created, err := repo.Create(ctx, dragy)
+	require.NoError(t, err)
+	assert.Equal(t, model.DeviceTypeDragy, created.DeviceType)
 }
 
 func TestDeviceRepository_UpdateIntoATypeAlreadyHeldIsRefused(t *testing.T) {

@@ -28,7 +28,7 @@ var (
 	ErrLocked = errors.New("resource locked")
 
 	// ErrDeviceTypeConflict is the account already holding a device of this
-	// type, as opposed to ErrConflict, which for devices means the hardware
+	// type, or another GPS device when this is one, as opposed to ErrConflict, which for devices means the hardware
 	// itself is paired somewhere — possibly to someone else.
 	//
 	// Two different problems with two different fixes: one is solved by
@@ -167,12 +167,13 @@ type DeviceType int16
 const (
 	DeviceTypeRaceBoxMini DeviceType = 1
 	DeviceTypeVeepeak     DeviceType = 2
+	DeviceTypeDragy       DeviceType = 3
 )
 
 // IsValid reports whether t is one of the supported device types.
 func (t DeviceType) IsValid() bool {
 	switch t {
-	case DeviceTypeRaceBoxMini, DeviceTypeVeepeak:
+	case DeviceTypeRaceBoxMini, DeviceTypeVeepeak, DeviceTypeDragy:
 		return true
 	default:
 		return false

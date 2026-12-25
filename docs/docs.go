@@ -125,7 +125,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the authenticated user's account. One device of each type per account.",
+                "description": "Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK, 3 = Dragy) with the authenticated user's account. One device of each type per account, and only one GPS device (RaceBox or Dragy).",
                 "consumes": [
                     "application/json"
                 ],
@@ -3165,11 +3165,13 @@ const docTemplate = `{
             "format": "int32",
             "enum": [
                 1,
-                2
+                2,
+                3
             ],
             "x-enum-varnames": [
                 "DeviceTypeRaceBoxMini",
-                "DeviceTypeVeepeak"
+                "DeviceTypeVeepeak",
+                "DeviceTypeDragy"
             ]
         },
         "model.ErrorResponse": {

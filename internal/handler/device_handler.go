@@ -56,7 +56,7 @@ func (h *DeviceHandler) deviceAndUser(c *gin.Context) (uuid.UUID, uuid.UUID, boo
 
 // CreateDevice godoc
 // @Summary      Pair a new device
-// @Description  Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the authenticated user's account. One device of each type per account.
+// @Description  Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK, 3 = Dragy) with the authenticated user's account. One device of each type per account, and only one GPS device (RaceBox or Dragy).
 // @Tags         Devices
 // @Accept       json
 // @Produce      json

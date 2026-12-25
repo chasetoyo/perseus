@@ -62,21 +62,23 @@ func NewDeviceRepository(db *sqlx.DB, log *zap.Logger) DeviceRepository {
 const (
 	deviceMacIndex      = "idx_devices_mac_address"
 	deviceUserTypeIndex = "idx_devices_user_type"
+	deviceUserGPSIndex  = "idx_devices_user_gps"
 )
 
 // deviceConflict says which uniqueness rule a 23505 broke.
 //
-// The two are different problems for the caller. A MAC conflict means the
+// They are two different problems for the caller. A MAC conflict means the
 // hardware is paired somewhere, possibly to another account, and this user
-// cannot fix it. A user/type conflict means they already have one of these
-// and can unpair it. Reporting both as ErrConflict left the app unable to
+// cannot fix it. A user/type or user/GPS conflict means they already have one
+// of these and can unpair it. Reporting both as ErrConflict left the app unable to
 // tell a driver which of those it was.
 func deviceConflict(err error) error {
-	if pgErrConstraint(err) == deviceUserTypeIndex {
+	switch pgErrConstraint(err) {
+	case deviceUserTypeIndex, deviceUserGPSIndex:
 		return model.ErrDeviceTypeConflict
 	}
 	// Falls back to the MAC meaning, which is what every 23505 on this table
-	// meant before the second index existed.
+	// meant before the per-account indexes existed.
 	return model.ErrConflict
 }
 
