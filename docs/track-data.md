@@ -65,7 +65,8 @@ uploaded session samples, which arrive at 10Hz rather than every 110m.
 database** from the order of `corners` (`track_corners_direction()`): the signed
 area of the polygon the corners trace, on a flat local projection. It is not
 writable and cannot drift, so it is right for seeded, user-made and edited layouts
-alike. Null means fewer than three corners: unknown, never a default.
+alike. A user-made layout without corners takes it from the outline its editor saved in
+lap order. Null means neither says: unknown, never a default.
 
 Do not derive it from `sample_driving_line`. The point order of that spline does
 **not** follow the lap: against the 26 seeded layouts whose name states a direction

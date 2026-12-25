@@ -281,10 +281,11 @@ type TrackConfig struct {
 	SampleDrivingLine     *json.RawMessage `db:"sample_driving_line" json:"sample_driving_line,omitempty" swaggertype:"object"`
 
 	// Direction is which way the layout is driven: "cw" or "ccw". Derived by the
-	// database from the order of Corners (a generated column), so it is correct
-	// for any layout and cannot be set or drift. Absent when there are fewer
-	// than three corners: unknown is not the same as either direction. Not read
-	// from sample_driving_line, whose point order does not follow the lap.
+	// database (a generated column) from the order of Corners or, on a user-made
+	// layout without them, of sample_driving_line, so it cannot be set or drift.
+	// Absent when neither says, as on an open road: unknown is not the same as
+	// either direction. A curated sample_driving_line is never read for this: its
+	// point order does not follow the lap.
 	Direction *string `db:"direction" json:"direction,omitempty" enums:"cw,ccw"`
 
 	// GeometrySource is where the geometry came from: seed, osm, derived or

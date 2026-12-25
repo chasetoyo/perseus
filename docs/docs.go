@@ -4423,7 +4423,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "direction": {
-                    "description": "Direction is which way the layout is driven: \"cw\" or \"ccw\". Derived by the\ndatabase from the order of Corners (a generated column), so it is correct\nfor any layout and cannot be set or drift. Absent when there are fewer\nthan three corners: unknown is not the same as either direction. Not read\nfrom sample_driving_line, whose point order does not follow the lap.",
+                    "description": "Direction is which way the layout is driven: \"cw\" or \"ccw\". Derived by the\ndatabase (a generated column) from the order of Corners or, on a user-made\nlayout without them, of sample_driving_line, so it cannot be set or drift.\nAbsent when neither says, as on an open road: unknown is not the same as\neither direction. A curated sample_driving_line is never read for this: its\npoint order does not follow the lap.",
                     "type": "string",
                     "enum": [
                         "cw",
