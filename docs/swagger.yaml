@@ -376,11 +376,13 @@ definitions:
     enum:
     - 1
     - 2
+    - 3
     format: int32
     type: integer
     x-enum-varnames:
     - DeviceTypeRaceBoxMini
     - DeviceTypeVeepeak
+    - DeviceTypeDragy
   model.ErrorResponse:
     properties:
       error:
@@ -1694,8 +1696,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK) with the
-        authenticated user's account. One device of each type per account.
+      description: Pairs a supported device (1 = RaceBox Mini, 2 = VEEPEAK, 3 = Dragy)
+        with the authenticated user's account. One device of each type per account,
+        and only one GPS device (RaceBox or Dragy).
       parameters:
       - description: Device payload
         in: body

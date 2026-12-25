@@ -14,28 +14,36 @@ import (
 	"perseus/internal/service"
 )
 
-// fakeDeviceRepo is a handwritten fake for DeviceRepository, mirroring the two
+// fakeDeviceRepo is a handwritten fake for DeviceRepository, mirroring the
 // uniqueness rules and the ownership scoping the real Postgres-backed one
 // enforces. A fake that is laxer than the database lets a service test pass on
 // a request production would reject.
 type fakeDeviceRepo struct {
-	devices   map[uuid.UUID]*model.Device
-	macIndex  map[string]uuid.UUID   // mac address -> owning device id
-	typeIndex map[userType]uuid.UUID // (user, type) -> owning device id
+	devices  map[uuid.UUID]*model.Device
+	macIndex map[string]uuid.UUID // mac address -> owning device id
 }
 
-// userType keys the one-device-per-type index, mirroring
-// idx_devices_user_type.
-type userType struct {
-	user       uuid.UUID
-	deviceType model.DeviceType
+// typeTaken reports whether a device of userID's other than id rules out
+// deviceType, mirroring idx_devices_user_type and idx_devices_user_gps.
+func (f *fakeDeviceRepo) typeTaken(id, userID uuid.UUID, deviceType model.DeviceType) bool {
+	isGPS := func(t model.DeviceType) bool {
+		return t == model.DeviceTypeRaceBoxMini || t == model.DeviceTypeDragy
+	}
+	for _, d := range f.devices {
+		if d.ID == id || d.UserID != userID {
+			continue
+		}
+		if d.DeviceType == deviceType || (isGPS(d.DeviceType) && isGPS(deviceType)) {
+			return true
+		}
+	}
+	return false
 }
 
 func newFakeDeviceRepo() *fakeDeviceRepo {
 	return &fakeDeviceRepo{
-		devices:   make(map[uuid.UUID]*model.Device),
-		macIndex:  make(map[string]uuid.UUID),
-		typeIndex: make(map[userType]uuid.UUID),
+		devices:  make(map[uuid.UUID]*model.Device),
+		macIndex: make(map[string]uuid.UUID),
 	}
 }
 
@@ -43,8 +51,7 @@ func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDevic
 	if _, exists := f.macIndex[params.MacAddress]; exists {
 		return nil, model.ErrConflict
 	}
-	key := userType{user: params.UserID, deviceType: params.DeviceType}
-	if _, exists := f.typeIndex[key]; exists {
+	if f.typeTaken(uuid.Nil, params.UserID, params.DeviceType) {
 		return nil, model.ErrDeviceTypeConflict
 	}
 	now := time.Now()
@@ -59,7 +66,6 @@ func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDevic
 	}
 	f.devices[d.ID] = d
 	f.macIndex[params.MacAddress] = d.ID
-	f.typeIndex[key] = d.ID
 	return d, nil
 }
 
@@ -95,13 +101,10 @@ func (f *fakeDeviceRepo) Update(_ context.Context, id, userID uuid.UUID, params 
 		f.macIndex[d.MacAddress] = id
 	}
 	if params.DeviceType != nil {
-		key := userType{user: d.UserID, deviceType: *params.DeviceType}
-		if owner, exists := f.typeIndex[key]; exists && owner != id {
+		if f.typeTaken(id, userID, *params.DeviceType) {
 			return nil, model.ErrDeviceTypeConflict
 		}
-		delete(f.typeIndex, userType{user: d.UserID, deviceType: d.DeviceType})
 		d.DeviceType = *params.DeviceType
-		f.typeIndex[key] = id
 	}
 	if params.DeviceName != nil {
 		d.DeviceName = *params.DeviceName
@@ -149,12 +152,23 @@ func TestCreateDevice_UnsupportedType_ReturnsBadRequest(t *testing.T) {
 	repo := newFakeDeviceRepo()
 	svc := service.NewDeviceService(repo, nil)
 
-	// 3 is not an assigned device type — only RaceBox Mini (1) and VEEPEAK (2)
-	// exist today.
-	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceType(3), "AA:BB:CC:DD:EE:FF"))
+	// 99 is not an assigned device type.
+	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceType(99), "AA:BB:CC:DD:EE:FF"))
 
 	assert.ErrorIs(t, err, model.ErrBadRequest)
 	assert.Empty(t, repo.devices, "a rejected device must not be persisted")
+}
+
+func TestCreateDevice_Dragy_Succeeds(t *testing.T) {
+	t.Parallel()
+	repo := newFakeDeviceRepo()
+	svc := service.NewDeviceService(repo, nil)
+
+	device, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeDragy, "DRAGY-204518"))
+
+	require.NoError(t, err)
+	assert.Equal(t, model.DeviceTypeDragy, device.DeviceType)
+	assert.Equal(t, "DRAGY-204518", device.MacAddress)
 }
 
 func TestCreateDevice_ZeroType_ReturnsBadRequest(t *testing.T) {

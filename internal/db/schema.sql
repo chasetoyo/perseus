@@ -196,7 +196,7 @@ CREATE TABLE public.devices (
     mac_address text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT devices_device_type_check CHECK ((device_type = ANY (ARRAY[1, 2])))
+    CONSTRAINT devices_device_type_check CHECK ((device_type = ANY (ARRAY[1, 2, 3])))
 );
 
 
@@ -957,6 +957,13 @@ CREATE UNIQUE INDEX idx_devices_mac_address ON public.devices USING btree (mac_a
 
 
 --
+-- Name: idx_devices_user_gps; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_devices_user_gps ON public.devices USING btree (user_id) WHERE (device_type = ANY (ARRAY[1, 3]));
+
+
+--
 -- Name: idx_devices_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1517,4 +1524,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261223000001'),
     ('20261223000002'),
     ('20261223000003'),
-    ('20261223000004');
+    ('20261223000004'),
+    ('20261225000001');
