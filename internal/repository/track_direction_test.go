@@ -87,6 +87,57 @@ func TestTrackConfigDirection_FollowsEditsToTheCorners(t *testing.T) {
 	assert.Equal(t, strPtr("cw"), got.Configs[0].Direction, "and a fresh read agrees")
 }
 
+// The app's editor saves an outline and no corners, in lap order, so a user-made
+// layout takes its direction from that. A curated line's order means nothing.
+func TestTrackConfigDirection_FromAUserOutline(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+	track, err := repo.Create(ctx, owner, model.CreateTrackInput{Name: "Direction Outline " + uuid.NewString()[:8]})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+
+	const (
+		ccw = `[{"lat":33.00,"lng":-117.01},{"lat":33.00,"lng":-117.00},{"lat":33.01,"lng":-117.00},{"lat":33.01,"lng":-117.01}]`
+		cw  = `[{"lat":33.00,"lng":-117.01},{"lat":33.01,"lng":-117.01},{"lat":33.01,"lng":-117.00},{"lat":33.00,"lng":-117.00}]`
+	)
+	cases := []struct {
+		name    string
+		line    string
+		corners *json.RawMessage
+		want    *string
+	}{
+		{"counter-clockwise", `{"closed":true,"points":` + ccw + `}`, nil, strPtr("ccw")},
+		{"clockwise", `{"closed":true,"points":` + cw + `}`, nil, strPtr("cw")},
+		{"no closed key is a loop", `{"points":` + cw + `}`, nil, strPtr("cw")},
+		{"open road", `{"closed":false,"points":` + cw + `}`, nil, nil},
+		{"corners win", `{"closed":true,"points":` + cw + `}`, rawJSON(ccwSquare), strPtr("ccw")},
+		{"no points", `{"closed":true}`, nil, nil},
+		{"junk points", `{"points":["x",{"lat":1},2]}`, nil, nil},
+		{"not an object", `[1,2]`, nil, nil},
+	}
+	for _, c := range cases {
+		cfg, err := repo.CreateConfig(ctx, track.ID.String(), owner, model.CreateTrackConfigInput{
+			Name: c.name, Corners: c.corners, SampleDrivingLine: rawJSON(c.line)})
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.want, cfg.Direction, c.name)
+	}
+
+	cfg, err := repo.CreateConfig(ctx, track.ID.String(), owner, model.CreateTrackConfigInput{
+		Name: "edited", SampleDrivingLine: rawJSON(`{"closed":true,"points":` + cw + `}`)})
+	require.NoError(t, err)
+	edited, err := repo.UpdateConfig(ctx, track.ID.String(), cfg.ID.String(), model.UpdateTrackConfigInput{
+		SampleDrivingLine: rawJSON(`{"closed":true,"points":` + ccw + `}`)})
+	require.NoError(t, err)
+	assert.Equal(t, strPtr("ccw"), edited.Direction, "reversing the outline reverses the direction")
+
+	var curated *string
+	require.NoError(t, db.Get(&curated,
+		`UPDATE track_configs SET geometry_source = 'seed' WHERE id = $1 RETURNING direction`, cfg.ID))
+	assert.Nil(t, curated, "a curated line is no evidence")
+}
+
 // A layout's name is a label a person typed; its direction is measured. When a
 // seeded name says CW or CCW the two must agree, or the label is lying to the
 // driver. This is the check that found Racing Xperience's swapped pair.

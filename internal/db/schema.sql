@@ -87,6 +87,24 @@ CREATE FUNCTION public.track_corners_direction(corners jsonb) RETURNS text
 $$;
 
 
+--
+-- Name: track_line_direction(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.track_line_direction(line jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    SELECT CASE WHEN (line->'closed') IS DISTINCT FROM 'false'::jsonb THEN
+        public.track_corners_direction((
+            SELECT jsonb_agg(jsonb_build_array(e.v->'lat', e.v->'lng') ORDER BY e.ord)
+            FROM jsonb_array_elements(
+                     CASE WHEN jsonb_typeof(line->'points') = 'array' THEN line->'points' ELSE '[]'::jsonb END
+                 ) WITH ORDINALITY AS e(v, ord)
+        ))
+    END
+$$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -366,17 +384,8 @@ CREATE TABLE public.session_summaries (
     pace_reference_source text,
     total_distance_m double precision,
     corner_count smallint,
-    consistency_rmad double precision,
-    consistency_spread_ms integer,
     control_grip_score double precision,
     control_smooth_score double precision,
-    control_roundness double precision,
-    control_peak_g double precision,
-    improvement_slope_ms_per_lap double precision,
-    improvement_intercept_ms double precision,
-    improvement_gain_pct double precision,
-    gps_accuracy_p75_m double precision,
-    sample_rate_hz double precision,
     score_execution double precision,
     duration_ms integer,
     avg_speed_mph double precision,
@@ -384,7 +393,6 @@ CREATE TABLE public.session_summaries (
     max_lat_g double precision,
     max_long_g double precision,
     peak_g double precision,
-    CONSTRAINT session_summaries_control_roundness_check CHECK (((control_roundness IS NULL) OR ((control_roundness >= (0)::double precision) AND (control_roundness <= (1)::double precision)))),
     CONSTRAINT session_summaries_pace_reference_source_check CHECK (((pace_reference_source IS NULL) OR (pace_reference_source = ANY (ARRAY['personal_best_vehicle'::text, 'personal_best_scaled'::text])))),
     CONSTRAINT session_summaries_score_confidence_check CHECK (((score_confidence IS NULL) OR ((score_confidence >= (0)::double precision) AND (score_confidence <= (1)::double precision)))),
     CONSTRAINT session_summaries_segment_source_check CHECK (((segment_source IS NULL) OR (segment_source = ANY (ARRAY['split_lines'::text, 'corners'::text]))))
@@ -413,13 +421,6 @@ COMMENT ON COLUMN public.session_summaries.pace_reference_source IS 'Which rung 
 
 
 --
--- Name: COLUMN session_summaries.consistency_rmad; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.session_summaries.consistency_rmad IS 'Relative median absolute deviation of clean lap times, the direct input to score_consistency.';
-
-
---
 -- Name: COLUMN session_summaries.control_grip_score; Type: COMMENT; Schema: public; Owner: -
 --
 
@@ -431,20 +432,6 @@ COMMENT ON COLUMN public.session_summaries.control_grip_score IS 'Grip-use half 
 --
 
 COMMENT ON COLUMN public.session_summaries.control_smooth_score IS 'Smoothness half of score_control, 0-10. Null whenever score_control is.';
-
-
---
--- Name: COLUMN session_summaries.improvement_slope_ms_per_lap; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.session_summaries.improvement_slope_ms_per_lap IS 'Theil-Sen slope of lap time against lap number; negative means getting faster.';
-
-
---
--- Name: COLUMN session_summaries.gps_accuracy_p75_m; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.session_summaries.gps_accuracy_p75_m IS '75th-percentile reported GPS accuracy, one of the three score_confidence inputs.';
 
 
 --
@@ -527,20 +514,6 @@ CREATE TABLE public.sessions (
 
 
 --
--- Name: COLUMN sessions.summary_status; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.sessions.summary_status IS 'Lifecycle of the async summary computation. ready means a session_summaries row exists and is current.';
-
-
---
--- Name: COLUMN sessions.summary_attempts; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.sessions.summary_attempts IS 'Failed compute attempts. Capped by the service so a poisoned session stops re-dispatching on every read.';
-
-
---
 -- Name: COLUMN sessions.accel_scale; Type: COMMENT; Schema: public; Owner: -
 --
 
@@ -610,7 +583,11 @@ CREATE TABLE public.track_configs (
     geometry_source text DEFAULT 'user'::text NOT NULL,
     geometry_verified_at timestamp with time zone,
     geometry_verified_by uuid,
-    direction text GENERATED ALWAYS AS (public.track_corners_direction(corners)) STORED,
+    direction text GENERATED ALWAYS AS (
+CASE
+    WHEN (geometry_source = 'user'::text) THEN COALESCE(public.track_corners_direction(corners), public.track_line_direction(sample_driving_line))
+    ELSE public.track_corners_direction(corners)
+END) STORED,
     CONSTRAINT track_configs_direction_check CHECK ((direction = ANY (ARRAY['cw'::text, 'ccw'::text]))),
     CONSTRAINT track_configs_geometry_source_check CHECK ((geometry_source = ANY (ARRAY['seed'::text, 'osm'::text, 'derived'::text, 'user'::text])))
 );
@@ -620,7 +597,7 @@ CREATE TABLE public.track_configs (
 -- Name: COLUMN track_configs.direction; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.track_configs.direction IS 'cw or ccw, derived from the order of corners. Null when there are fewer than three corners.';
+COMMENT ON COLUMN public.track_configs.direction IS 'cw or ccw, derived from the order of corners, or from the outline of a user-made layout without them. Null when neither says.';
 
 
 --
@@ -1500,8 +1477,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260901000002'),
     ('20260901000003'),
     ('20260906000001'),
-    ('20260907000001'),
-    ('20260907000002'),
     ('20261214000001'),
     ('20261215000001'),
     ('20261215000002'),
@@ -1525,4 +1500,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261223000002'),
     ('20261223000003'),
     ('20261223000004'),
-    ('20261225000001');
+    ('20261225000001'),
+    ('20261225000002');
