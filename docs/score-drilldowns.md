@@ -147,7 +147,7 @@ This is also the only score a free drive can earn, and the reason a free-drive s
 
 ### Hero — the g-g diagram
 
-`GET /sessions/:id/analysis/gg` returns the exact envelope the score was computed from, so the picture and the number cannot disagree. Draw the 16-sector envelope polygon against a radius of `peak_g`, with the downsampled `points[]` scatter faint underneath.
+`GET /sessions/:id/analysis/gg` returns the exact envelope the score was computed from, so the picture and the number cannot disagree. Pair the 16 sectors into eight directions and draw each as a wedge against a radius of `peak_g`.
 
 **The empty sectors are the whole coaching moment.** Shade them, count them, and name what they mean — an empty upper diagonal is "you don't trail brake". Without that annotation the plot is a pretty blob; with it, it is the most specific piece of advice the app gives.
 

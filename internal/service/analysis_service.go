@@ -17,20 +17,16 @@ import (
 	"perseus/internal/service/scoring"
 )
 
-// Bounds on the two visualisation endpoints' payload sizes.
+// Bounds on the trace endpoint's payload size.
 //
 // Server-side downsampling is the entire job here. A 20-minute session is
-// roughly 12,000 samples and a map or a scatter plot needs a few hundred;
+// roughly 12,000 samples and a map needs a few hundred;
 // returning the raw set would move both the bandwidth and the reduction onto
 // the phone, where neither belongs.
 const (
 	defaultTracePoints = 600
 	minTracePoints     = 50
 	maxTracePoints     = 2000
-	// maxGGPoints bounds the scatter drawn beneath the g-g envelope. Past a
-	// couple of thousand points the plot is a solid blob and every extra point
-	// is bandwidth spent making it darker.
-	maxGGPoints = 1500
 	// obdHoldS is how long an OBD reading is carried forward. Past it the
 	// adapter dropped out, the same 5 s rule as a GPS gap, and the channel
 	// reads null rather than a stale value.
@@ -39,7 +35,7 @@ const (
 
 // AnalysisService serves the two visualisations that make the scores legible.
 //
-// The g-g scatter is the visual explanation of the Control score — the empty
+// The g-g envelope is the visual explanation of the Control score — the empty
 // diagonal between braking and turning is the finding, and seeing it is what
 // turns a number into coaching. The heatmap colours the GPS trace by speed or
 // lateral load and is the cheapest high-perceived-value thing in the plan.
@@ -74,7 +70,7 @@ func NewAnalysisService(repo analysisRepository, log *zap.Logger) AnalysisServic
 	return &analysisService{repo: repo, params: DefaultAnalysisParams(), cache: newResultCache(analysisCacheEntries), log: log}
 }
 
-// GetGG returns the friction-circle envelope and a scatter to draw beneath it.
+// GetGG returns the friction-circle envelope.
 //
 // The envelope is computed by exactly the function the Control score uses, so
 // the picture and the number cannot disagree — a driver who sees a round plot
@@ -108,7 +104,6 @@ func (s *analysisService) gg(ctx context.Context, sess *model.Session) (*model.G
 		PeakG:     envelope.PeakG,
 		Roundness: envelope.Roundness,
 		Sectors:   make([]model.GGSector, 0, len(envelope.SectorG)),
-		Points:    ggPoints(samples, p),
 	}
 	if alignment.OK {
 		rotation, confidence := alignment.ThetaRad, alignment.Confidence
@@ -122,33 +117,6 @@ func (s *analysisService) gg(ctx context.Context, sess *model.Session) (*model.G
 		})
 	}
 	return out, nil
-}
-
-// ggPoints downsamples the scatter by taking every nth sample.
-//
-// Uniform stride rather than a random or extremal selection: the scatter's job
-// is to show where the driver spent their time, and preferentially keeping
-// extremes would draw a filled circle for a driver who touched each limit once.
-// The envelope above already reports the limits.
-func ggPoints(samples []model.TelemetrySample, p scoring.Params) []model.GGPoint {
-	var loaded []int
-	for i := range samples {
-		if samples[i].SpeedMPH >= p.ControlMinSpeedMPH {
-			loaded = append(loaded, i)
-		}
-	}
-
-	stride := 1
-	if len(loaded) > maxGGPoints {
-		stride = int(math.Ceil(float64(len(loaded)) / float64(maxGGPoints)))
-	}
-
-	out := make([]model.GGPoint, 0, min(len(loaded), maxGGPoints))
-	for i := 0; i < len(loaded); i += stride {
-		s := &samples[loaded[i]]
-		out = append(out, model.GGPoint{LongG: s.AccelX, LatG: s.AccelY})
-	}
-	return out
 }
 
 // GetTrace returns a downsampled GPS trace coloured by one channel.

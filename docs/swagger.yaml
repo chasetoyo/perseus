@@ -388,13 +388,6 @@ definitions:
       error:
         type: string
     type: object
-  model.GGPoint:
-    properties:
-      lat_g:
-        type: number
-      long_g:
-        type: number
-    type: object
   model.GGResponse:
     properties:
       aligned:
@@ -411,10 +404,6 @@ definitions:
           1.0 is a fully exploited friction circle, low values an X-shaped plot
           where the driver brakes and turns but never both.
         type: number
-      points:
-        items:
-          $ref: '#/definitions/model.GGPoint'
-        type: array
       rotation_confidence:
         type: number
       rotation_rad:
@@ -2198,7 +2187,7 @@ paths:
     get:
       description: |-
         The friction circle the driver actually used: a per-direction
-        envelope plus a downsampled scatter to draw beneath it.
+        envelope.
 
         This is the visual explanation of the Control score — the envelope
         returned here is computed by the same function the score reads, so
