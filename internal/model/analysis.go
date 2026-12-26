@@ -291,14 +291,7 @@ type GGSector struct {
 	SampleCount int `json:"sample_count"`
 }
 
-// GGPoint is one downsampled accelerometer reading, in G.
-type GGPoint struct {
-	LongG float64 `json:"long_g"`
-	LatG  float64 `json:"lat_g"`
-}
-
-// GGResponse is the g-g diagram: the envelope the Control score reads, plus a
-// downsampled scatter to draw underneath it.
+// GGResponse is the g-g diagram: the envelope the Control score reads.
 type GGResponse struct {
 	SessionID uuid.UUID `json:"session_id"`
 	// Aligned reports whether the accelerometer frame was successfully rotated
@@ -319,7 +312,6 @@ type GGResponse struct {
 	Roundness float64 `json:"roundness"`
 
 	Sectors []GGSector `json:"sectors"`
-	Points  []GGPoint  `json:"points"`
 }
 
 // TracePoint is one point of a map trace: where the car was and what the

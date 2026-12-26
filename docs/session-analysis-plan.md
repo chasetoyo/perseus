@@ -1007,7 +1007,7 @@ rather than opaque.
 | **Per-lap metrics** | same | `ComputeLapCorners` records the apex the driver *actually used* — where they reached minimum speed — alongside entry and exit speed, peak lateral and braking load, the brake point, and time on the power out. |
 | **Ranking** | same | `RankCorners` orders by apex speed left on the table: best minus median over clean laps. |
 | **Persistence** | `internal/repository/corner_repository.go` | `ReplaceCornersForSession` on the same delete-and-reinsert contract as segments. |
-| **g-g diagram** | `internal/service/analysis_service.go` | `GetGG` returns the envelope `scoring.ComputeGripEnvelope` produces plus a strided scatter. |
+| **g-g diagram** | `internal/service/analysis_service.go` | `GetGG` returns the envelope `scoring.ComputeGripEnvelope` produces. |
 | **Track heatmap** | same | `GetTrace` downsamples the GPS trace by a uniform stride, coloured by `speed` or `lat_g`. |
 | **Endpoints** | `internal/handler/telemetry_handler.go` | `GET /sessions/:id/corners` · `/analysis/gg` · `/analysis/trace` |
 

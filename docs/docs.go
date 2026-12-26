@@ -1092,7 +1092,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "The friction circle the driver actually used: a per-direction\nenvelope plus a downsampled scatter to draw beneath it.\n\nThis is the visual explanation of the Control score — the envelope\nreturned here is computed by the same function the score reads, so\nthe picture and the number cannot disagree. An X-shaped plot with\nempty diagonals is the classic finding: the driver brakes hard and\ncorners hard but never both at once.\n\naligned reports whether the accelerometer frame was rotated into the\nvehicle's. When false the axes are the device's own and the plot is\na rotated blob; say so rather than let a driver read a mounting\nangle as a driving flaw.",
+                "description": "The friction circle the driver actually used: a per-direction\nenvelope.\n\nThis is the visual explanation of the Control score — the envelope\nreturned here is computed by the same function the score reads, so\nthe picture and the number cannot disagree. An X-shaped plot with\nempty diagonals is the classic finding: the driver brakes hard and\ncorners hard but never both at once.\n\naligned reports whether the accelerometer frame was rotated into the\nvehicle's. When false the axes are the device's own and the plot is\na rotated blob; say so rather than let a driver read a mounting\nangle as a driving flaw.",
                 "produces": [
                     "application/json"
                 ],
@@ -3197,17 +3197,6 @@ const docTemplate = `{
                 }
             }
         },
-        "model.GGPoint": {
-            "type": "object",
-            "properties": {
-                "lat_g": {
-                    "type": "number"
-                },
-                "long_g": {
-                    "type": "number"
-                }
-            }
-        },
         "model.GGResponse": {
             "type": "object",
             "properties": {
@@ -3218,12 +3207,6 @@ const docTemplate = `{
                 "peak_g": {
                     "description": "PeakG is the 95th-percentile total acceleration, the scale the envelope\nshould be drawn against. Roundness is the same 0–1 figure Control uses:\n1.0 is a fully exploited friction circle, low values an X-shaped plot\nwhere the driver brakes and turns but never both.",
                     "type": "number"
-                },
-                "points": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.GGPoint"
-                    }
                 },
                 "rotation_confidence": {
                     "type": "number"

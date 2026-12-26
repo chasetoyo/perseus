@@ -73,7 +73,7 @@ func loadedSamples(count int, magnitude float64) []model.TelemetrySample {
 
 // ── g-g diagram ───────────────────────────────────────────────────────────────
 
-func TestGetGG_ReportsEnvelopeAndScatter(t *testing.T) {
+func TestGetGG_ReportsEnvelope(t *testing.T) {
 	t.Parallel()
 	sessionID := uuid.New()
 	repo := &fakeAnalysisRepo{samples: loadedSamples(800, 1.0)}
@@ -91,7 +91,6 @@ func TestGetGG_ReportsEnvelopeAndScatter(t *testing.T) {
 		assert.Greater(t, sector.SampleCount, 0)
 		assert.InDelta(t, 1.0, sector.EnvelopeG, 0.05)
 	}
-	assert.NotEmpty(t, out.Points)
 }
 
 // The score and the picture come from the same function, so a driver who sees a
@@ -109,19 +108,6 @@ func TestGetGG_RoundnessMatchesTheControlScore(t *testing.T) {
 	require.NotNil(t, control)
 	assert.InDelta(t, envelope.Roundness, out.Roundness, 1e-9)
 	assert.InDelta(t, envelope.PeakG, out.PeakG, 1e-9)
-}
-
-func TestGetGG_ScatterIsDownsampled(t *testing.T) {
-	t.Parallel()
-	repo := &fakeAnalysisRepo{samples: loadedSamples(20_000, 1.0)}
-
-	svc := service.NewAnalysisService(repo, nil)
-	out, err := svc.GetGG(context.Background(), uuid.New())
-	require.NoError(t, err)
-
-	assert.LessOrEqual(t, len(out.Points), 1500,
-		"past a couple of thousand points the plot is a solid blob")
-	assert.Greater(t, len(out.Points), 500)
 }
 
 // A rotated blob scores as though the driver never combined braking with

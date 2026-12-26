@@ -183,7 +183,7 @@ func (h *TelemetryHandler) getDelta(c *gin.Context) {
 // GetGG godoc
 // @Summary      g-g diagram for a session
 // @Description  The friction circle the driver actually used: a per-direction
-// @Description  envelope plus a downsampled scatter to draw beneath it.
+// @Description  envelope.
 // @Description
 // @Description  This is the visual explanation of the Control score — the envelope
 // @Description  returned here is computed by the same function the score reads, so
