@@ -1496,7 +1496,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Paginated sample list for a session; filter by lap with ?lap=N",
+                "description": "Paginated sample list for a session; filter by lap with ?lap=N.\nWith ?format=columns the whole session comes back in one\nmodel.SampleColumnsResponse instead: one array per field, thinned to\nabout hz samples a second. lap, limit and offset are ignored.",
                 "produces": [
                     "application/json"
                 ],
@@ -1528,6 +1528,21 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "Offset",
                         "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "columns"
+                        ],
+                        "type": "string",
+                        "description": "Response format",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Samples a second for format=columns (default 10, max 100)",
+                        "name": "hz",
                         "in": "query"
                     }
                 ],

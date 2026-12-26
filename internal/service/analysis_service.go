@@ -47,6 +47,9 @@ type AnalysisService interface {
 	GetGG(ctx context.Context, sessionID uuid.UUID) (*model.GGResponse, error)
 	GetTrace(ctx context.Context, sessionID uuid.UUID, params model.TraceQueryParams) (*model.TraceResponse, error)
 	GetMultiTrace(ctx context.Context, sessionID uuid.UUID, params model.TraceQueryParams) (*model.MultiTraceResponse, error)
+	// GetSampleColumns returns the whole session thinned to about hz samples a
+	// second (0 for the default).
+	GetSampleColumns(ctx context.Context, sessionID uuid.UUID, hz int) (*model.SampleColumnsResponse, error)
 }
 
 // analysisRepository is the subset of TelemetryRepository these reads need.

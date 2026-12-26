@@ -2533,7 +2533,11 @@ paths:
       - Telemetry
   /api/v1/sessions/{sessionID}/samples:
     get:
-      description: Paginated sample list for a session; filter by lap with ?lap=N
+      description: |-
+        Paginated sample list for a session; filter by lap with ?lap=N.
+        With ?format=columns the whole session comes back in one
+        model.SampleColumnsResponse instead: one array per field, thinned to
+        about hz samples a second. lap, limit and offset are ignored.
       parameters:
       - description: Session ID
         in: path
@@ -2551,6 +2555,16 @@ paths:
       - description: Offset
         in: query
         name: offset
+        type: integer
+      - description: Response format
+        enum:
+        - columns
+        in: query
+        name: format
+        type: string
+      - description: Samples a second for format=columns (default 10, max 100)
+        in: query
+        name: hz
         type: integer
       produces:
       - application/json
