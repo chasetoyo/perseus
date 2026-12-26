@@ -1093,6 +1093,31 @@ type SampleListResponse struct {
 	TotalCount *int `json:"total_count,omitempty"`
 }
 
+// SampleColumnsResponse is a whole session's samples, thinned, as one array
+// per field: every array is as long as elapsed_s and index i of each is the
+// same sample. A phone keeps this for offline use, and columns compress to a
+// fraction of the row form.
+//
+// The accelerometer axes are the vehicle's when the session's frame was
+// aligned, as in the trace endpoint.
+type SampleColumnsResponse struct {
+	SessionID uuid.UUID `json:"session_id"`
+	ElapsedS  []float64 `json:"elapsed_s"`
+	LapNumber []*int    `json:"lap_number"`
+	GPSUpdate []bool    `json:"gps_update"`
+	AccuracyM []float64 `json:"accuracy_m"`
+	Lat       []float64 `json:"lat"`
+	Lng       []float64 `json:"lng"`
+	AltitudeM []float64 `json:"altitude_m"`
+	SpeedMPH  []float64 `json:"speed_mph"`
+	Heading   []float64 `json:"heading"`
+	AccelX    []float64 `json:"accel_x"`
+	AccelY    []float64 `json:"accel_y"`
+	AccelZ    []float64 `json:"accel_z"`
+	// OBD is keyed by channel, null at samples that carried no reading of it.
+	OBD map[string][]*float64 `json:"obd"`
+}
+
 // SessionListResponse wraps paginated session results.
 type SessionListResponse struct {
 	Sessions   []Session `json:"sessions"`
@@ -1106,6 +1131,11 @@ type TelemetryQueryParams struct {
 	Lap    *int `form:"lap"`
 	Limit  int  `form:"limit" binding:"min=0"`
 	Offset int  `form:"offset" binding:"min=0"`
+	// Format "columns" returns the whole session as one SampleColumnsResponse;
+	// Lap, Limit and Offset do not apply to it.
+	Format string `form:"format" binding:"omitempty,oneof=columns"`
+	// Hz is the most samples a second the columns format returns.
+	Hz int `form:"hz" binding:"min=0,max=100"`
 }
 
 // SessionQueryParams are query filters for GET /sessions.

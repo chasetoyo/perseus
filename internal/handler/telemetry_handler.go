@@ -581,7 +581,10 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 
 // ListSamples godoc
 // @Summary      List telemetry samples
-// @Description  Paginated sample list for a session; filter by lap with ?lap=N
+// @Description  Paginated sample list for a session; filter by lap with ?lap=N.
+// @Description  With ?format=columns the whole session comes back in one
+// @Description  model.SampleColumnsResponse instead: one array per field, thinned to
+// @Description  about hz samples a second. lap, limit and offset are ignored.
 // @Tags         Telemetry
 // @Produce      json
 // @Security     OAuth2Password
@@ -589,6 +592,8 @@ func (h *TelemetryHandler) listLaps(c *gin.Context) {
 // @Param        lap        query     int     false  "Lap number filter"
 // @Param        limit      query     int     false  "Limit (max 1000)"
 // @Param        offset     query     int     false  "Offset"
+// @Param        format     query     string  false  "Response format"  Enums(columns)
+// @Param        hz         query     int     false  "Samples a second for format=columns (default 10, max 100)"
 // @Success      200        {object}  model.SampleListResponse
 // @Failure      400        {object}  model.ErrorResponse
 // @Failure      404        {object}  model.ErrorResponse
@@ -607,6 +612,20 @@ func (h *TelemetryHandler) listSamples(c *gin.Context) {
 	var params model.TelemetryQueryParams
 	if err := c.ShouldBindQuery(&params); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+
+	if params.Format == "columns" {
+		if h.analysis == nil {
+			c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+			return
+		}
+		columns, err := h.analysis.GetSampleColumns(c.Request.Context(), sessionID, params.Hz)
+		if err != nil {
+			h.respondTelemetryError(c, err, "get sample columns")
+			return
+		}
+		c.JSON(http.StatusOK, columns)
 		return
 	}
 
