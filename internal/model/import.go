@@ -57,12 +57,13 @@ type ImportRecordingSummary struct {
 	SHA256     string    `json:"sha256"`
 }
 
-// ImportResult is the response to a RaceRender CSV import.
+// ImportResult is the response to a telemetry file import.
 type ImportResult struct {
 	// Session is nil on a dry run.
 	Session *Session `json:"session,omitempty"`
-	// AlreadyImported is true when this exact file was uploaded before and the
-	// existing session was returned instead of a second one being created.
+	// AlreadyImported is true when this exact file was uploaded before. The
+	// existing session is returned instead of a second one being created; on a
+	// dry run, it is what an import would return.
 	AlreadyImported bool                   `json:"already_imported"`
 	DryRun          bool                   `json:"dry_run"`
 	Recording       ImportRecordingSummary `json:"recording"`

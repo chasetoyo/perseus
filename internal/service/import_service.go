@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"perseus/internal/importer/racerender"
+	"perseus/internal/importer/vbo"
 	"perseus/internal/model"
 	"perseus/internal/repository"
 )
@@ -22,7 +24,9 @@ const (
 	importChunkSamples = 5000
 
 	// importUploadPrefix namespaces upload ids made from file hashes, so one
-	// can never collide with an id a client chose.
+	// can never collide with an id a client chose. Every format shares it: it is
+	// stored on sessions, and isImported and the re-scoring migrations look for
+	// it.
 	importUploadPrefix = "racerender:"
 
 	// candidatePadDeg widens the track bounds searched when looking for the
@@ -32,13 +36,14 @@ const (
 
 // ImportService turns an uploaded telemetry file into a session in the app.
 type ImportService interface {
-	// ImportRaceRender reads a RaceRender-format CSV, works out which track
-	// layout it was driven on — creating a private track or layout when the
+	// ImportFile reads a RaceRender-format CSV or a VBO file, told apart by
+	// content, works out which track layout it was driven on — creating a private track or layout when the
 	// catalog has none that fits — and stores it as a historical session.
 	//
 	// Importing the same file twice returns the first session. Nothing is
-	// written when opts.DryRun is set.
-	ImportRaceRender(ctx context.Context, userID uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error)
+	// written when opts.DryRun is set; AlreadyImported still says whether an
+	// import would find an earlier one.
+	ImportFile(ctx context.Context, userID uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error)
 }
 
 // importTracks is the slice of the track repository an import reads.
@@ -91,7 +96,7 @@ func NewImportService(deps ImportServiceDeps) ImportService {
 	return &importService{deps}
 }
 
-func (s *importService) ImportRaceRender(ctx context.Context, userID uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error) {
+func (s *importService) ImportFile(ctx context.Context, userID uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error) {
 	if opts.SessionType == "" {
 		opts.SessionType = model.SessionTypeCircuit
 	}
@@ -99,7 +104,7 @@ func (s *importService) ImportRaceRender(ctx context.Context, userID uuid.UUID, 
 		return nil, err
 	}
 
-	rec, err := racerender.Parse(src, racerender.Options{FileName: opts.FileName, Now: s.Now()})
+	rec, err := parseRecording(src, racerender.Options{FileName: opts.FileName, Now: s.Now()})
 	if err != nil {
 		return nil, err
 	}
@@ -123,13 +128,13 @@ func (s *importService) ImportRaceRender(ctx context.Context, userID uuid.UUID, 
 
 	result.Recording = summarise(rec, analysis)
 
-	if !opts.DryRun {
-		existing, err := s.Sessions.FindSessionByUploadID(ctx, userID, uploadID)
-		if err != nil && !errors.Is(err, model.ErrNotFound) {
-			return nil, fmt.Errorf("look up earlier import: %w", err)
-		}
-		if existing != nil && existing.EndedAt != nil {
-			result.AlreadyImported = true
+	existing, err := s.Sessions.FindSessionByUploadID(ctx, userID, uploadID)
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
+		return nil, fmt.Errorf("look up earlier import: %w", err)
+	}
+	if existing != nil && existing.EndedAt != nil {
+		result.AlreadyImported = true
+		if !opts.DryRun {
 			result.Session = existing
 			result.Track = existingTrack(existing)
 			return result, nil
@@ -152,6 +157,20 @@ func (s *importService) ImportRaceRender(ctx context.Context, userID uuid.UUID, 
 	}
 	result.Session = sess
 	return result, nil
+}
+
+// sniffBytes is enough of a file to tell its format by.
+const sniffBytes = 512
+
+func parseRecording(src io.Reader, opts racerender.Options) (*racerender.Recording, error) {
+	r := bufio.NewReaderSize(src, sniffBytes)
+	// A short or failed read is not judged here: the parser meets the same
+	// error and reports it.
+	head, _ := r.Peek(sniffBytes)
+	if vbo.Sniff(head) {
+		return vbo.Parse(r, opts)
+	}
+	return racerender.Parse(r, opts)
 }
 
 func summarise(rec *racerender.Recording, c *Circuit) model.ImportRecordingSummary {

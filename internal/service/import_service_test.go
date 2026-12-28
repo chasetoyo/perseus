@@ -106,9 +106,9 @@ func ovalCSV() string {
 
 func importCSV(t *testing.T, h *importHarness, opts model.ImportOptions, csv string) *model.ImportResult {
 	t.Helper()
-	res, err := h.svc.ImportRaceRender(context.Background(), uuid.New(), opts, strings.NewReader(csv))
+	res, err := h.svc.ImportFile(context.Background(), uuid.New(), opts, strings.NewReader(csv))
 	if err != nil {
-		t.Fatalf("ImportRaceRender: %v", err)
+		t.Fatalf("ImportFile: %v", err)
 	}
 	return res
 }
@@ -194,6 +194,48 @@ func TestDryRunReportsTheDecisionAndWritesNothing(t *testing.T) {
 	}
 	if res.Session != nil || len(h.uploader.calls) != 0 || len(h.writer.tracks)+len(h.writer.configs) != 0 {
 		t.Error("a dry run wrote something")
+	}
+}
+
+func TestDryRunSaysTheFileWasAlreadyImported(t *testing.T) {
+	h := newImportHarness()
+	ended := time.Now()
+	h.sessions.found = &model.Session{ID: uuid.New(), EndedAt: &ended}
+
+	res := importCSV(t, h, model.ImportOptions{DryRun: true}, ovalCSV())
+
+	if !res.AlreadyImported || res.Session != nil || res.Track.Outcome == "" {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+// ovalVBO is ovalCSV's recording as a VBO file, which numbers no laps.
+func ovalVBO() string {
+	path := ovalLap(ovalStraightM, ovalRadiusM, 400)
+	finish := atMetres(0, -ovalRadiusM)
+	var sb strings.Builder
+	sb.WriteString("File created on 01/06/2026 @ 10:00:00\n\n[laptiming]\n")
+	fmt.Fprintf(&sb, "Start %+.6f %+.6f %+.6f %+.6f Start / Finish\n\n",
+		-finish.Lng*60, finish.Lat*60, -finish.Lng*60, finish.Lat*60)
+	sb.WriteString("[column names]\nsats time lat long velocity heading height\n\n[data]\n")
+	for i, s := range samplesFor(path, 6) {
+		at := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC).Add(time.Duration(i) * 100 * time.Millisecond)
+		fmt.Fprintf(&sb, "010 %s %+.8f %+.8f 128.000 090.00 +00100.00\n",
+			at.Format("150405.000"), s.Lat*60, -s.Lng*60)
+	}
+	return sb.String()
+}
+
+func TestImportReadsAVBOFile(t *testing.T) {
+	h := newImportHarness()
+
+	res := importCSV(t, h, model.ImportOptions{}, ovalVBO())
+
+	if res.Recording.Source != "VBO" || res.Track.Outcome != model.TrackOutcomeNewTrack {
+		t.Errorf("result = %+v", res)
+	}
+	if len(h.uploader.calls) == 0 {
+		t.Error("nothing was stored")
 	}
 }
 
@@ -289,7 +331,7 @@ func TestRecordingWithNoCompleteLapStillImports(t *testing.T) {
 
 func TestUnreadableFileIsABadRequest(t *testing.T) {
 	h := newImportHarness()
-	_, err := h.svc.ImportRaceRender(context.Background(), uuid.New(), model.ImportOptions{}, strings.NewReader("not,a,csv\n1,2,3\n"))
+	_, err := h.svc.ImportFile(context.Background(), uuid.New(), model.ImportOptions{}, strings.NewReader("not,a,csv\n1,2,3\n"))
 	if err == nil || !isBadRequest(err) {
 		t.Errorf("err = %v, want ErrBadRequest", err)
 	}
@@ -314,7 +356,7 @@ func TestNamedLayoutTheCallerCannotSeeIsNotFound(t *testing.T) {
 	h.tracks.invisible = true
 	id := uuid.New()
 
-	_, err := h.svc.ImportRaceRender(context.Background(), uuid.New(),
+	_, err := h.svc.ImportFile(context.Background(), uuid.New(),
 		model.ImportOptions{TrackConfigID: &id}, strings.NewReader(ovalCSV()))
 
 	if !errors.Is(err, model.ErrNotFound) {

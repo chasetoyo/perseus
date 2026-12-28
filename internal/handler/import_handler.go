@@ -35,21 +35,23 @@ func NewImportHandler(svc service.ImportService, log *zap.Logger) *ImportHandler
 // RegisterRoutes wires the import route into the router group. Pass the auth
 // middlewares as separate arguments, as for the other handlers.
 func (h *ImportHandler) RegisterRoutes(router *gin.RouterGroup, middlewares ...gin.HandlerFunc) {
-	chain := append(append([]gin.HandlerFunc{}, middlewares...), h.importRaceRender)
+	chain := append(append([]gin.HandlerFunc{}, middlewares...), h.importFile)
 	router.POST("/sessions/import", chain...)
 }
 
-// ImportRaceRender godoc
-// @Summary      Import a RaceRender CSV as a session
-// @Description  Upload a telemetry log in RaceRender format — what TrackAddict, RaceBox,
-// @Description  Harry's LapTimer and many other loggers export — and it appears as a
-// @Description  session in the driver's history.
+// ImportFile godoc
+// @Summary      Import a telemetry file as a session
+// @Description  Upload a telemetry log and it appears as a session in the driver's
+// @Description  history. Two formats are read, told apart by content: RaceRender CSV
+// @Description  (TrackAddict, RaceBox, Harry's LapTimer and many other loggers) and
+// @Description  Racelogic VBO (VBOX, RaceBox, Porsche Track Precision and others).
 // @Description
 // @Description  Send multipart/form-data with the file in a part named "file", or the
-// @Description  raw CSV as the request body with Content-Type text/csv. Options may be
+// @Description  raw file as the request body. The file's name, which can carry its date, is
+// @Description  read from the part or from the filename parameter. Options may be
 // @Description  query parameters or, in multipart, text parts placed before the file.
 // @Description
-// @Description  Columns are found by name, so files from different apps and in different
+// @Description  CSV columns are found by name, so files from different apps and in different
 // @Description  units (mph, km/h, m/s, knots) are accepted. Only time, latitude and
 // @Description  longitude are required. Rows without a valid position are skipped and
 // @Description  counted rather than failing the import.
@@ -64,16 +66,19 @@ func (h *ImportHandler) RegisterRoutes(router *gin.RouterGroup, middlewares ...g
 // @Description
 // @Description  Importing the same file again returns the first session with
 // @Description  already_imported=true; nothing is duplicated. With dry_run=true
-// @Description  nothing is written, and the response says what an import would do.
+// @Description  nothing is written, and the response says what an import would do,
+// @Description  already_imported included.
 // @Description
 // @Description  The session summary is computed in the background, so poll the session
 // @Description  until it appears.
 // @Tags         Telemetry
 // @Accept       multipart/form-data
 // @Accept       text/csv
+// @Accept       application/octet-stream
 // @Produce      json
 // @Security     OAuth2Password
-// @Param        file             formData  file    true   "RaceRender CSV"
+// @Param        file             formData  file    true   "RaceRender CSV or VBO file"
+// @Param        filename         query     string  false  "The file's name, when it is sent as the raw body"
 // @Param        session_type     query     string  false  "circuit (default), hill_climb, free_drive or drag. Only circuit sessions are matched to a track."
 // @Param        track_config_id  query     string  false  "File the session under this layout instead of detecting one"
 // @Param        vehicle_id       query     string  false  "Vehicle the session was driven in; omit for the default vehicle, or 'null' for none"
@@ -87,7 +92,7 @@ func (h *ImportHandler) RegisterRoutes(router *gin.RouterGroup, middlewares ...g
 // @Failure      413              {object}  model.ErrorResponse
 // @Failure      500              {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/import [post]
-func (h *ImportHandler) importRaceRender(c *gin.Context) {
+func (h *ImportHandler) importFile(c *gin.Context) {
 	userID, ok := userUUIDFromContext(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -107,7 +112,7 @@ func (h *ImportHandler) importRaceRender(c *gin.Context) {
 	if c.ContentType() == "multipart/form-data" {
 		result, err = h.importMultipart(c, userID, opts)
 	} else {
-		result, err = h.service.ImportRaceRender(c.Request.Context(), userID, opts, c.Request.Body)
+		result, err = h.service.ImportFile(c.Request.Context(), userID, opts, c.Request.Body)
 	}
 	if err != nil {
 		h.respond(c, err)
@@ -133,7 +138,7 @@ func (h *ImportHandler) importMultipart(c *gin.Context, userID uuid.UUID, opts m
 	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
-			return nil, badRequest(`no file: send the CSV in a part named "file"`)
+			return nil, badRequest(`no file: send it in a part named "file"`)
 		}
 		if err != nil {
 			return nil, badRequest("could not read the multipart body")
@@ -147,7 +152,7 @@ func (h *ImportHandler) importMultipart(c *gin.Context, userID uuid.UUID, opts m
 		if opts.FileName == "" {
 			opts.FileName = part.FileName()
 		}
-		return h.service.ImportRaceRender(c.Request.Context(), userID, opts, part)
+		return h.service.ImportFile(c.Request.Context(), userID, opts, part)
 	}
 }
 

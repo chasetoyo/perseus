@@ -1,11 +1,12 @@
 # Importing telemetry files
 
-`POST /api/v1/sessions/import` turns a RaceRender-format CSV (TrackAddict,
-RaceBox, Harry's LapTimer and others export it) into a session in the driver's
-history. The companion app uploads the file; the server does everything else.
+`POST /api/v1/sessions/import` turns a telemetry file into a session in the driver's
+history. It reads RaceRender-format CSV (TrackAddict, RaceBox, Harry's LapTimer
+and others export it) and Racelogic VBO (VBOX, RaceBox, Porsche Track Precision
+and others), told apart by content rather than by file name. The companion app uploads the file; the server does everything else.
 
 ```
-file ─► racerender.Parse ─► AnalyseCircuit ─► resolveTrack ─► Backfill (chunked)
+file ─► parseRecording  ─► AnalyseCircuit ─► resolveTrack ─► Backfill (chunked)
          columns, units,      complete laps,    match / add a     5,000 samples a
          timing points        lap length        layout / new      request, one
                                                 track             upload_id
@@ -13,8 +14,8 @@ file ─► racerender.Parse ─► AnalyseCircuit ─► resolveTrack ─► Ba
 
 ## Request
 
-`multipart/form-data` with the CSV in a part named `file`, or the raw CSV as a
-`text/csv` body. Options are query parameters or, in multipart, text parts
+`multipart/form-data` with the file in a part named `file`, or the raw file as the
+body. Options are query parameters or, in multipart, text parts
 placed *before* the file (the body is streamed, not buffered):
 
 | Option | Meaning |
@@ -23,11 +24,12 @@ placed *before* the file (the body is streamed, not buffered):
 | `track_config_id` | File under this layout; skips detection. |
 | `vehicle_id` | Omit for the default vehicle, `null` for none. |
 | `track_name`, `layout_name` | Names for a track or layout the import creates. |
-| `dry_run` | Parse and match, write nothing, report the decision. |
+| `filename` | The file's name when it is the raw body; it can carry the date. Query only. |
+| `dry_run` | Parse and match, write nothing, report the decision and whether the file was imported before. |
 
 Body limit is 64 MiB and 300,000 rows (about eight hours at 10 Hz).
 
-## What the parser accepts
+## What the CSV parser accepts
 
 Columns are found by name, so files from different apps work. Required: `Time`,
 `Latitude`, `Longitude`. Everything else is optional: `UTC Time`, `Lap`,
@@ -44,6 +46,25 @@ Columns are found by name, so files from different apps work. Required: `Time`,
   does; the repeated rows between them are about nine tenths of the file.
 - `# End Point`, `# Split Point N` and `# Start Point` comment lines are the
   logger's timing points. `@ -1.00 deg` means no heading was recorded.
+
+## What the VBO parser accepts
+
+`internal/importer/vbo` gives the same `Recording`. Required columns: `time`,
+`lat`, `long`, `velocity`. Writers stray from the format, so it also:
+
+- reads positions as minutes with longitude positive west, and takes the start
+  line's latitude and longitude in whichever order puts it on the track,
+- converts speeds logged in m/s under a km/h header (the path covers more than
+  twice the ground the speed allows), and derives a heading that never changes,
+- numbers the laps itself, one per pass of the `[laptiming]` start line,
+- dates the rows, which carry only a time of day, from an ISO date in the file
+  name, then from the `File created` line, moved a day when UTC and local time
+  fall either side of midnight,
+- keeps engine speed, throttle, brake, steering, gear and oil and coolant
+  temperature, and drops the logger's own channels.
+
+Check it against real recordings with
+`VBO_SAMPLES=dir go test ./internal/importer/vbo -run RealFiles -v`.
 
 ## Which track a session belongs to
 
@@ -113,5 +134,4 @@ firebase/functions/venv/bin/python scripts/import_racerender.py FILE... \
   finish line.
 - Layouts that sessions already use are locked, so a file that matches a
   layout poorly creates a new one rather than adjusting the old.
-- Only RaceRender-format CSV is read. Other formats (VBO, NMEA, MoTeC) would be
-  a second parser producing the same `Recording`.
+- Other formats (NMEA, MoTeC, AiM) would each be another parser producing the same `Recording`.
