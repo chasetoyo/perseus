@@ -28,10 +28,6 @@ type CreateProfileParams struct {
 	FirstName string
 	LastName  string
 	Username  string
-	Birthday  *sql.NullTime
-	Gender    *sql.NullString
-	HeightCM  *sql.NullFloat64
-	WeightKG  *sql.NullFloat64
 }
 
 // UpdateProfileParams holds optional fields for a partial profile update.
@@ -39,15 +35,11 @@ type UpdateProfileParams struct {
 	FirstName *string
 	LastName  *string
 	Username  *string
-	Birthday  *sql.NullTime
-	Gender    *sql.NullString
-	HeightCM  *sql.NullFloat64
-	WeightKG  *sql.NullFloat64
 }
 
 const profileColumns = `
 	id, user_id, first_name, last_name, username,
-	birthday, gender, height_cm, weight_kg, profile_photo_url,
+	profile_photo_url,
 	created_at, updated_at`
 
 type profileRepository struct {
@@ -63,8 +55,8 @@ func NewProfileRepository(db *sqlx.DB, log *zap.Logger) ProfileRepository {
 // Create inserts a new profile row and returns the created profile.
 func (r *profileRepository) Create(ctx context.Context, params CreateProfileParams) (*model.Profile, error) {
 	query := fmt.Sprintf(`
-		INSERT INTO profiles (user_id, first_name, last_name, username, birthday, gender, height_cm, weight_kg)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO profiles (user_id, first_name, last_name, username)
+		VALUES ($1, $2, $3, $4)
 		RETURNING %s`, profileColumns)
 
 	var p model.Profile
@@ -73,10 +65,6 @@ func (r *profileRepository) Create(ctx context.Context, params CreateProfilePara
 		params.FirstName,
 		params.LastName,
 		params.Username,
-		nullableTimeValue(params.Birthday),
-		nullableStringValue(params.Gender),
-		nullableFloatValue(params.HeightCM),
-		nullableFloatValue(params.WeightKG),
 	).StructScan(&p); err != nil {
 		if code := pgErrCode(err); code == "23505" {
 			r.log.Warn("profile conflict", zap.String("user_id", params.UserID.String()))
@@ -95,7 +83,7 @@ func (r *profileRepository) Create(ctx context.Context, params CreateProfilePara
 func (r *profileRepository) GetByUserID(ctx context.Context, userID uuid.UUID) (*model.Profile, error) {
 	const query = `
 		SELECT p.id, p.user_id, p.first_name, p.last_name, p.username,
-		       p.birthday, p.gender, p.height_cm, p.weight_kg, p.profile_photo_url,
+		       p.profile_photo_url,
 		       p.created_at, p.updated_at
 		FROM profiles p
 		JOIN users u ON u.id = p.user_id
@@ -133,26 +121,6 @@ func (r *profileRepository) Update(ctx context.Context, userID uuid.UUID, params
 	if params.Username != nil {
 		setClauses = append(setClauses, fmt.Sprintf("username = $%d", idx))
 		args = append(args, *params.Username)
-		idx++
-	}
-	if params.Birthday != nil {
-		setClauses = append(setClauses, fmt.Sprintf("birthday = $%d", idx))
-		args = append(args, nullableTimeValue(params.Birthday))
-		idx++
-	}
-	if params.Gender != nil {
-		setClauses = append(setClauses, fmt.Sprintf("gender = $%d", idx))
-		args = append(args, nullableStringValue(params.Gender))
-		idx++
-	}
-	if params.HeightCM != nil {
-		setClauses = append(setClauses, fmt.Sprintf("height_cm = $%d", idx))
-		args = append(args, nullableFloatValue(params.HeightCM))
-		idx++
-	}
-	if params.WeightKG != nil {
-		setClauses = append(setClauses, fmt.Sprintf("weight_kg = $%d", idx))
-		args = append(args, nullableFloatValue(params.WeightKG))
 		idx++
 	}
 

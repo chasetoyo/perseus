@@ -113,40 +113,28 @@ type CreateUserInput struct {
 
 // Profile represents the profiles table — user-supplied personal data.
 type Profile struct {
-	ID              uuid.UUID  `db:"id"                json:"id"`
-	UserID          uuid.UUID  `db:"user_id"           json:"user_id"`
-	FirstName       string     `db:"first_name"        json:"first_name"`
-	LastName        string     `db:"last_name"         json:"last_name"`
-	Username        string     `db:"username"          json:"username"`
-	Birthday        *time.Time `db:"birthday"          json:"birthday,omitempty"`
-	Gender          *string    `db:"gender"            json:"gender,omitempty"`
-	HeightCM        *float64   `db:"height_cm"         json:"height_cm,omitempty"`
-	WeightKG        *float64   `db:"weight_kg"         json:"weight_kg,omitempty"`
-	ProfilePhotoURL *string    `db:"profile_photo_url" json:"profile_photo_url,omitempty"`
-	CreatedAt       time.Time  `db:"created_at"        json:"created_at"`
-	UpdatedAt       time.Time  `db:"updated_at"        json:"updated_at"`
+	ID              uuid.UUID `db:"id"                json:"id"`
+	UserID          uuid.UUID `db:"user_id"           json:"user_id"`
+	FirstName       string    `db:"first_name"        json:"first_name"`
+	LastName        string    `db:"last_name"         json:"last_name"`
+	Username        string    `db:"username"          json:"username"`
+	ProfilePhotoURL *string   `db:"profile_photo_url" json:"profile_photo_url,omitempty"`
+	CreatedAt       time.Time `db:"created_at"        json:"created_at"`
+	UpdatedAt       time.Time `db:"updated_at"        json:"updated_at"`
 }
 
 // CreateProfileInput is the payload to create a user profile.
 type CreateProfileInput struct {
-	FirstName string   `json:"first_name" binding:"required,max=100"`
-	LastName  string   `json:"last_name"  binding:"required,max=100"`
-	Username  string   `json:"username"   binding:"required,min=3,max=30"`
-	Birthday  *string  `json:"birthday"   binding:"omitempty,max=10"`
-	Gender    *string  `json:"gender"     binding:"omitempty,max=10"` // gender column is varchar(10)
-	HeightCM  *float64 `json:"height_cm"  binding:"omitempty,gte=0,lte=300"`
-	WeightKG  *float64 `json:"weight_kg"  binding:"omitempty,gte=0,lte=700"`
+	FirstName string `json:"first_name" binding:"required,max=100"`
+	LastName  string `json:"last_name"  binding:"required,max=100"`
+	Username  string `json:"username"   binding:"required,min=3,max=30"`
 }
 
 // UpdateProfileInput is a partial-update payload for a profile (photo excluded).
 type UpdateProfileInput struct {
-	FirstName *string  `json:"first_name" binding:"omitempty,max=100"`
-	LastName  *string  `json:"last_name"  binding:"omitempty,max=100"`
-	Username  *string  `json:"username"   binding:"omitempty,min=3,max=30"`
-	Birthday  *string  `json:"birthday"   binding:"omitempty,max=10"`
-	Gender    *string  `json:"gender"     binding:"omitempty,max=10"` // gender column is varchar(10)
-	HeightCM  *float64 `json:"height_cm"  binding:"omitempty,gte=0,lte=300"`
-	WeightKG  *float64 `json:"weight_kg"  binding:"omitempty,gte=0,lte=700"`
+	FirstName *string `json:"first_name" binding:"omitempty,max=100"`
+	LastName  *string `json:"last_name"  binding:"omitempty,max=100"`
+	Username  *string `json:"username"   binding:"omitempty,min=3,max=30"`
 }
 
 // UpdateProfilePhotoInput carries the new profile photo URL. The handler also

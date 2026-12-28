@@ -192,6 +192,38 @@ func TestUpdateProfile_Success(t *testing.T) {
 	})
 }
 
+// Installed apps still send the demographic fields. They are neither saved nor
+// sent back, and do not fail the request.
+func TestProfile_IgnoresDemographicsFromOlderApps(t *testing.T) {
+	env := setupTestEnv(t)
+	dbUser := createFirebaseAndDBUser(t, env, createAdminFirebaseUser(t, env))
+	t.Cleanup(func() {
+		env.firebaseDB.ExecContext(context.Background(),
+			"DELETE FROM profiles WHERE user_id = $1", dbUser.InternalID)
+	})
+
+	send := func(method, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/profile", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
+		req.Header.Set("Content-Type", "application/json")
+		env.router.ServeHTTP(w, req)
+		return w
+	}
+	const extra = `"gender":"male","birthday":"1990-01-02","height_cm":180,"weight_kg":75`
+
+	created := send(http.MethodPost, fmt.Sprintf(
+		`{"first_name":"Old","last_name":"App","username":"old_%d",%s}`, randomInt(), extra))
+	require.Equal(t, http.StatusCreated, created.Code, "body: %s", created.Body.String())
+	updated := send(http.MethodPut, `{"first_name":"Older",`+extra+`}`)
+	require.Equal(t, http.StatusOK, updated.Code, "body: %s", updated.Body.String())
+
+	assert.Contains(t, updated.Body.String(), "Older")
+	for _, field := range []string{"gender", "birthday", "height_cm", "weight_kg"} {
+		assert.NotContains(t, created.Body.String()+updated.Body.String(), field)
+	}
+}
+
 func TestUpdateProfilePhoto_Success(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)
