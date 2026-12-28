@@ -87,6 +87,7 @@ func main() {
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(database, logger),
 		Rollups:    repository.NewRollupRepository(database, logger),
+		Stats:      repository.NewDriverStatsRepository(database),
 		Sessions:   telemetryRepo,
 		Computer:   summaryComputer,
 		Progress:   progressSvc,

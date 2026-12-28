@@ -122,6 +122,12 @@ type rollupStore interface {
 	UpdateSummaryScores(ctx context.Context, s *model.SessionSummary) error
 }
 
+// driverStatsStore is the slice of repository.DriverStatsRepository the runner
+// uses.
+type driverStatsStore interface {
+	Refresh(ctx context.Context, userID uuid.UUID) error
+}
+
 // sessionReader is the slice of the telemetry repository the runner reads.
 type sessionReader interface {
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
@@ -141,6 +147,7 @@ type paceReferenceResolver interface {
 type AnalysisJobRunnerDeps struct {
 	Jobs     jobStore
 	Rollups  rollupStore
+	Stats    driverStatsStore
 	Sessions sessionReader
 	Computer SummaryComputer
 	Progress paceReferenceResolver
@@ -155,6 +162,7 @@ type AnalysisJobRunnerDeps struct {
 type analysisJobRunner struct {
 	jobs     jobStore
 	rollups  rollupStore
+	stats    driverStatsStore
 	sessions sessionReader
 	computer SummaryComputer
 	progress paceReferenceResolver
@@ -183,6 +191,7 @@ func NewAnalysisJobRunner(deps AnalysisJobRunnerDeps) AnalysisJobRunner {
 	return &analysisJobRunner{
 		jobs:     deps.Jobs,
 		rollups:  deps.Rollups,
+		stats:    deps.Stats,
 		sessions: deps.Sessions,
 		computer: deps.Computer,
 		progress: deps.Progress,
@@ -405,14 +414,17 @@ func (r *analysisJobRunner) summarize(ctx context.Context, job model.AnalysisJob
 			return fmt.Errorf("enqueue rescore: %w", err)
 		}
 		// Due now, so the claim that follows in this run takes it.
+		return nil
 	}
-	return nil
+	// No layout means no re-score to update the driver's totals.
+	return r.stats.Refresh(ctx, sess.UserID)
 }
 
 // rescore brings a driver's derived data at one layout back in line with the
 // sessions they still have, from the job's day on: the daily rollups, the
-// personal bests built from them, and the Pace and overall of every session
-// measured against them.
+// personal bests built from them, the Pace and overall of every session
+// measured against them, and last the driver's all-time totals, which count
+// those scores.
 //
 // Days before FromDay are left alone. Pace is measured only against earlier
 // sessions, so nothing that fed a score before the changed day has changed.
@@ -465,6 +477,9 @@ func (r *analysisJobRunner) rescore(ctx context.Context, job model.AnalysisJob) 
 			return err
 		}
 		changed++
+	}
+	if err := r.stats.Refresh(ctx, job.UserID); err != nil {
+		return err
 	}
 	r.log.Info("rescored layout",
 		zap.String("user_id", job.UserID.String()),

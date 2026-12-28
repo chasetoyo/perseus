@@ -120,6 +120,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(database, log),
 		Rollups:    repository.NewRollupRepository(database, log),
+		Stats:      repository.NewDriverStatsRepository(database),
 		Sessions:   telemetryRepo,
 		Computer:   summaryComputer,
 		Progress:   progressService,

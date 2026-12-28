@@ -42,6 +42,8 @@ or deleted, and how a second device finds out.
   3. re-score Pace and the overall for every summarised session on or after
      `from_day`. The other sub-scores and confidence depend only on the
      session's own laps and samples, so they are not touched.
+  4. rewrite the driver's all-time totals in `driver_stats`, which count those
+     scores.
 
   Enqueued by a deletion (in the delete's transaction, from the deleted
   session's day) and after every summary.
@@ -133,6 +135,23 @@ rollups and only the session's own day from the laps table.
 
 Progress (`/me/progress`) still reads sessions and laps directly, because it is
 one point per session.
+
+## All-time stats
+
+`driver_stats` holds one row per driver: distance, driving time, laps, tracks,
+layouts, and the highest and average score. `GET /api/v1/me/stats` reads that
+row and adds nothing up.
+
+* The row is worked out again from the session summaries, never adjusted, so a
+  mistake lasts only until the next change.
+* The last step of every `rescore_config` rewrites it. A session with no layout
+  has no re-score, so its summary job, and its deletion, rewrite it instead.
+* A driver with no row gets one on their first read.
+* `updating` in the response is true while the driver has a pending job.
+* Deleting a layout does not rewrite it. The track and layout counts catch up at
+  the driver's next session change.
+* A migration that edits summaries or laps directly, without queuing jobs, must
+  delete the affected `driver_stats` rows. The next read makes them again.
 
 ## Change feed
 

@@ -206,6 +206,11 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("cascade rollups: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM driver_stats WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade driver stats: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx,
 		`DELETE FROM analysis_jobs WHERE user_id = $1`, id,
 	); err != nil {
 		return fmt.Errorf("cascade analysis jobs: %w", err)

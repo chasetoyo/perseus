@@ -161,20 +161,9 @@ definitions:
     type: object
   model.CreateProfileInput:
     properties:
-      birthday:
-        maxLength: 10
-        type: string
       first_name:
         maxLength: 100
         type: string
-      gender:
-        description: gender column is varchar(10)
-        maxLength: 10
-        type: string
-      height_cm:
-        maximum: 300
-        minimum: 0
-        type: number
       last_name:
         maxLength: 100
         type: string
@@ -182,10 +171,6 @@ definitions:
         maxLength: 30
         minLength: 3
         type: string
-      weight_kg:
-        maximum: 700
-        minimum: 0
-        type: number
     required:
     - first_name
     - last_name
@@ -383,6 +368,49 @@ definitions:
     - DeviceTypeRaceBoxMini
     - DeviceTypeVeepeak
     - DeviceTypeDragy
+  model.DriverStats:
+    properties:
+      average_score:
+        type: number
+      distance_m:
+        type: number
+      driving_time_ms:
+        description: DrivingTimeMS is time spent moving, so a stop in the pits is
+          not counted.
+        type: integer
+      highest_score:
+        description: |-
+          HighestScore and AverageScore are over scored sessions, 0-10. Absent when
+          there are none.
+        type: number
+      lap_count:
+        description: |-
+          LapCount is laps finished at the line, clean or not, except the out-lap
+          and invalid laps.
+        type: integer
+      layout_count:
+        type: integer
+      scored_session_count:
+        description: |-
+          ScoredSessionCount is how many of them have an overall score. Free drives
+          and sessions with too little data have none.
+        type: integer
+      session_count:
+        description: SessionCount is how many sessions the totals cover.
+        type: integer
+      track_count:
+        description: |-
+          TrackCount and LayoutCount are different: two layouts at one circuit are
+          one track and two layouts.
+        type: integer
+      updated_at:
+        type: string
+      updating:
+        description: |-
+          Updating is true while a session is being processed or re-scored, so these
+          numbers are about to change and are worth asking for again.
+        type: boolean
+    type: object
   model.ErrorResponse:
     properties:
       error:
@@ -747,16 +775,10 @@ definitions:
     type: object
   model.Profile:
     properties:
-      birthday:
-        type: string
       created_at:
         type: string
       first_name:
         type: string
-      gender:
-        type: string
-      height_cm:
-        type: number
       id:
         type: string
       last_name:
@@ -769,8 +791,6 @@ definitions:
         type: string
       username:
         type: string
-      weight_kg:
-        type: number
     type: object
   model.ProgressPoint:
     properties:
@@ -1456,20 +1476,9 @@ definitions:
     type: object
   model.UpdateProfileInput:
     properties:
-      birthday:
-        maxLength: 10
-        type: string
       first_name:
         maxLength: 100
         type: string
-      gender:
-        description: gender column is varchar(10)
-        maxLength: 10
-        type: string
-      height_cm:
-        maximum: 300
-        minimum: 0
-        type: number
       last_name:
         maxLength: 100
         type: string
@@ -1477,10 +1486,6 @@ definitions:
         maxLength: 30
         minLength: 3
         type: string
-      weight_kg:
-        maximum: 700
-        minimum: 0
-        type: number
     type: object
   model.UpdateProfilePhotoInput:
     properties:
@@ -1930,6 +1935,40 @@ paths:
       summary: Progression at a track configuration
       tags:
       - Progress
+  /api/v1/me/stats:
+    get:
+      description: |-
+        The driver's totals over every session that has been processed:
+        distance, time spent moving, laps, tracks, layouts, and the highest
+        and average overall score.
+
+        The totals are saved and brought up to date after a session is
+        processed, re-scored or deleted. updating is true while that is
+        still to come, so ask again shortly.
+
+        lap_count is laps finished at the line, clean or not, except the
+        out-lap and invalid laps. The scores are absent when no session has
+        one; free drives are never scored.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverStats'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: All-time driver stats
+      tags:
+      - Profiles
   /api/v1/profile:
     post:
       consumes:
