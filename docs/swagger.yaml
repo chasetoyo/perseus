@@ -470,8 +470,9 @@ definitions:
     properties:
       already_imported:
         description: |-
-          AlreadyImported is true when this exact file was uploaded before and the
-          existing session was returned instead of a second one being created.
+          AlreadyImported is true when this exact file was uploaded before. The
+          existing session is returned instead of a second one being created; on a
+          dry run, it is what an import would return.
         type: boolean
       dry_run:
         type: boolean
@@ -2772,16 +2773,19 @@ paths:
       consumes:
       - multipart/form-data
       - text/csv
+      - application/octet-stream
       description: |-
-        Upload a telemetry log in RaceRender format — what TrackAddict, RaceBox,
-        Harry's LapTimer and many other loggers export — and it appears as a
-        session in the driver's history.
+        Upload a telemetry log and it appears as a session in the driver's
+        history. Two formats are read, told apart by content: RaceRender CSV
+        (TrackAddict, RaceBox, Harry's LapTimer and many other loggers) and
+        Racelogic VBO (VBOX, RaceBox, Porsche Track Precision and others).
 
         Send multipart/form-data with the file in a part named "file", or the
-        raw CSV as the request body with Content-Type text/csv. Options may be
+        raw file as the request body. The file's name, which can carry its date, is
+        read from the part or from the filename parameter. Options may be
         query parameters or, in multipart, text parts placed before the file.
 
-        Columns are found by name, so files from different apps and in different
+        CSV columns are found by name, so files from different apps and in different
         units (mph, km/h, m/s, knots) are accepted. Only time, latitude and
         longitude are required. Rows without a valid position are skipped and
         counted rather than failing the import.
@@ -2796,16 +2800,21 @@ paths:
 
         Importing the same file again returns the first session with
         already_imported=true; nothing is duplicated. With dry_run=true
-        nothing is written, and the response says what an import would do.
+        nothing is written, and the response says what an import would do,
+        already_imported included.
 
         The session summary is computed in the background, so poll the session
         until it appears.
       parameters:
-      - description: RaceRender CSV
+      - description: RaceRender CSV or VBO file
         in: formData
         name: file
         required: true
         type: file
+      - description: The file's name, when it is sent as the raw body
+        in: query
+        name: filename
+        type: string
       - description: circuit (default), hill_climb, free_drive or drag. Only circuit
           sessions are matched to a track.
         in: query
@@ -2861,7 +2870,7 @@ paths:
             $ref: '#/definitions/model.ErrorResponse'
       security:
       - OAuth2Password: []
-      summary: Import a RaceRender CSV as a session
+      summary: Import a telemetry file as a session
       tags:
       - Telemetry
   /api/v1/tracks:

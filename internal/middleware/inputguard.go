@@ -19,7 +19,7 @@ const (
 	// 350 bytes each is about 17.5 MB, so this admits the largest accepted request.
 	BackfillMaxBodyBytes int64 = 20 << 20 // 20 MiB
 
-	// ImportMaxBodyBytes covers an uploaded RaceRender CSV. A file runs about
+	// ImportMaxBodyBytes covers an uploaded telemetry file. A file runs about
 	// 150 bytes a row, so 300,000 rows (the parser's limit, roughly eight hours
 	// at 10 Hz) is under 50 MB; this leaves room for loggers with wide rows.
 	ImportMaxBodyBytes int64 = 64 << 20 // 64 MiB

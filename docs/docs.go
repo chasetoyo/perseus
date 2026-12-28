@@ -894,10 +894,11 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Upload a telemetry log in RaceRender format — what TrackAddict, RaceBox,\nHarry's LapTimer and many other loggers export — and it appears as a\nsession in the driver's history.\n\nSend multipart/form-data with the file in a part named \"file\", or the\nraw CSV as the request body with Content-Type text/csv. Options may be\nquery parameters or, in multipart, text parts placed before the file.\n\nColumns are found by name, so files from different apps and in different\nunits (mph, km/h, m/s, knots) are accepted. Only time, latitude and\nlongitude are required. Rows without a valid position are skipped and\ncounted rather than failing the import.\n\nWhich track the session belongs to is worked out from the file: the\nlogger's finish point, its split points and the lap length are compared\nwith every layout the driver can see. If one fits, the session is filed\nunder it. If the track is known but this layout is not, a private layout\nis added to that track. If nothing nearby is known, a private track and\nlayout are created from the laps. The track object in the response says\nwhich happened. Pass track_config_id to skip all of this.\n\nImporting the same file again returns the first session with\nalready_imported=true; nothing is duplicated. With dry_run=true\nnothing is written, and the response says what an import would do.\n\nThe session summary is computed in the background, so poll the session\nuntil it appears.",
+                "description": "Upload a telemetry log and it appears as a session in the driver's\nhistory. Two formats are read, told apart by content: RaceRender CSV\n(TrackAddict, RaceBox, Harry's LapTimer and many other loggers) and\nRacelogic VBO (VBOX, RaceBox, Porsche Track Precision and others).\n\nSend multipart/form-data with the file in a part named \"file\", or the\nraw file as the request body. The file's name, which can carry its date, is\nread from the part or from the filename parameter. Options may be\nquery parameters or, in multipart, text parts placed before the file.\n\nCSV columns are found by name, so files from different apps and in different\nunits (mph, km/h, m/s, knots) are accepted. Only time, latitude and\nlongitude are required. Rows without a valid position are skipped and\ncounted rather than failing the import.\n\nWhich track the session belongs to is worked out from the file: the\nlogger's finish point, its split points and the lap length are compared\nwith every layout the driver can see. If one fits, the session is filed\nunder it. If the track is known but this layout is not, a private layout\nis added to that track. If nothing nearby is known, a private track and\nlayout are created from the laps. The track object in the response says\nwhich happened. Pass track_config_id to skip all of this.\n\nImporting the same file again returns the first session with\nalready_imported=true; nothing is duplicated. With dry_run=true\nnothing is written, and the response says what an import would do,\nalready_imported included.\n\nThe session summary is computed in the background, so poll the session\nuntil it appears.",
                 "consumes": [
                     "multipart/form-data",
-                    "text/csv"
+                    "text/csv",
+                    "application/octet-stream"
                 ],
                 "produces": [
                     "application/json"
@@ -905,14 +906,20 @@ const docTemplate = `{
                 "tags": [
                     "Telemetry"
                 ],
-                "summary": "Import a RaceRender CSV as a session",
+                "summary": "Import a telemetry file as a session",
                 "parameters": [
                     {
                         "type": "file",
-                        "description": "RaceRender CSV",
+                        "description": "RaceRender CSV or VBO file",
                         "name": "file",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The file's name, when it is sent as the raw body",
+                        "name": "filename",
+                        "in": "query"
                     },
                     {
                         "type": "string",
@@ -3294,7 +3301,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "already_imported": {
-                    "description": "AlreadyImported is true when this exact file was uploaded before and the\nexisting session was returned instead of a second one being created.",
+                    "description": "AlreadyImported is true when this exact file was uploaded before. The\nexisting session is returned instead of a second one being created; on a\ndry run, it is what an import would return.",
                     "type": "boolean"
                 },
                 "dry_run": {

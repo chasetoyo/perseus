@@ -26,7 +26,7 @@ type fakeImportService struct {
 	err    error
 }
 
-func (f *fakeImportService) ImportRaceRender(_ context.Context, _ uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error) {
+func (f *fakeImportService) ImportFile(_ context.Context, _ uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error) {
 	f.opts = opts
 	b, err := io.ReadAll(src)
 	if err != nil {
