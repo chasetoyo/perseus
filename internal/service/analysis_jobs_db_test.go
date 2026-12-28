@@ -52,6 +52,7 @@ func newJobsFixture(t *testing.T) *jobsFixture {
 	runner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(db, log),
 		Rollups:    repository.NewRollupRepository(db, log),
+		Stats:      repository.NewDriverStatsRepository(db),
 		Sessions:   telemetry,
 		Computer:   computer,
 		Progress:   progress,

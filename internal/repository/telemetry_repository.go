@@ -495,6 +495,9 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 			userID, *trackConfigID, utcDay(startedAt)); err != nil {
 			return fmt.Errorf("delete session: enqueue rescore: %w", err)
 		}
+	} else if err := refreshDriverStats(ctx, tx, userID); err != nil {
+		// No layout means no re-score to update the driver's totals.
+		return fmt.Errorf("delete session: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete session: commit: %w", err)

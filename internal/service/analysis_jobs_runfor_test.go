@@ -81,6 +81,7 @@ func TestAFailedJobRingsTheDoorbellForItsRetry(t *testing.T) {
 	runner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(f.db, log),
 		Rollups:    repository.NewRollupRepository(f.db, log),
+		Stats:      repository.NewDriverStatsRepository(f.db),
 		Sessions:   f.telemetry,
 		Computer:   failingComputer{},
 		Progress:   service.NewProgressService(f.progress, nil, log),

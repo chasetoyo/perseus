@@ -456,6 +456,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/me/stats": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The driver's totals over every session that has been processed:\ndistance, time spent moving, laps, tracks, layouts, and the highest\nand average overall score.\n\nThe totals are saved and brought up to date after a session is\nprocessed, re-scored or deleted. updating is true while that is\nstill to come, so ask again shortly.\n\nlap_count is laps finished at the line, clean or not, except the\nout-lap and invalid laps. The scores are absent when no session has\none; free drives are never scored.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "All-time driver stats",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.DriverStats"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/profile": {
             "put": {
                 "security": [
@@ -2891,23 +2928,9 @@ const docTemplate = `{
                 "username"
             ],
             "properties": {
-                "birthday": {
-                    "type": "string",
-                    "maxLength": 10
-                },
                 "first_name": {
                     "type": "string",
                     "maxLength": 100
-                },
-                "gender": {
-                    "description": "gender column is varchar(10)",
-                    "type": "string",
-                    "maxLength": 10
-                },
-                "height_cm": {
-                    "type": "number",
-                    "maximum": 300,
-                    "minimum": 0
                 },
                 "last_name": {
                     "type": "string",
@@ -2917,11 +2940,6 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 30,
                     "minLength": 3
-                },
-                "weight_kg": {
-                    "type": "number",
-                    "maximum": 700,
-                    "minimum": 0
                 }
             }
         },
@@ -3201,6 +3219,51 @@ const docTemplate = `{
                 "DeviceTypeVeepeak",
                 "DeviceTypeDragy"
             ]
+        },
+        "model.DriverStats": {
+            "type": "object",
+            "properties": {
+                "average_score": {
+                    "type": "number"
+                },
+                "distance_m": {
+                    "type": "number"
+                },
+                "driving_time_ms": {
+                    "description": "DrivingTimeMS is time spent moving, so a stop in the pits is not counted.",
+                    "type": "integer"
+                },
+                "highest_score": {
+                    "description": "HighestScore and AverageScore are over scored sessions, 0-10. Absent when\nthere are none.",
+                    "type": "number"
+                },
+                "lap_count": {
+                    "description": "LapCount is laps finished at the line, clean or not, except the out-lap\nand invalid laps.",
+                    "type": "integer"
+                },
+                "layout_count": {
+                    "type": "integer"
+                },
+                "scored_session_count": {
+                    "description": "ScoredSessionCount is how many of them have an overall score. Free drives\nand sessions with too little data have none.",
+                    "type": "integer"
+                },
+                "session_count": {
+                    "description": "SessionCount is how many sessions the totals cover.",
+                    "type": "integer"
+                },
+                "track_count": {
+                    "description": "TrackCount and LayoutCount are different: two layouts at one circuit are\none track and two layouts.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "updating": {
+                    "description": "Updating is true while a session is being processed or re-scored, so these\nnumbers are about to change and are worth asking for again.",
+                    "type": "boolean"
+                }
+            }
         },
         "model.ErrorResponse": {
             "type": "object",
@@ -3688,20 +3751,11 @@ const docTemplate = `{
         "model.Profile": {
             "type": "object",
             "properties": {
-                "birthday": {
-                    "type": "string"
-                },
                 "created_at": {
                     "type": "string"
                 },
                 "first_name": {
                     "type": "string"
-                },
-                "gender": {
-                    "type": "string"
-                },
-                "height_cm": {
-                    "type": "number"
                 },
                 "id": {
                     "type": "string"
@@ -3720,9 +3774,6 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
-                },
-                "weight_kg": {
-                    "type": "number"
                 }
             }
         },
@@ -4563,23 +4614,9 @@ const docTemplate = `{
         "model.UpdateProfileInput": {
             "type": "object",
             "properties": {
-                "birthday": {
-                    "type": "string",
-                    "maxLength": 10
-                },
                 "first_name": {
                     "type": "string",
                     "maxLength": 100
-                },
-                "gender": {
-                    "description": "gender column is varchar(10)",
-                    "type": "string",
-                    "maxLength": 10
-                },
-                "height_cm": {
-                    "type": "number",
-                    "maximum": 300,
-                    "minimum": 0
                 },
                 "last_name": {
                     "type": "string",
@@ -4589,11 +4626,6 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 30,
                     "minLength": 3
-                },
-                "weight_kg": {
-                    "type": "number",
-                    "maximum": 700,
-                    "minimum": 0
                 }
             }
         },

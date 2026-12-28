@@ -215,9 +215,11 @@ func main() {
 	if err != nil {
 		logger.Fatal("failed to set up the job dispatcher", zap.Error(err))
 	}
+	driverStatsRepo := repository.NewDriverStatsRepository(database)
 	jobRunner := service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(database, logger),
 		Rollups:    repository.NewRollupRepository(database, logger),
+		Stats:      driverStatsRepo,
 		Sessions:   telemetryRepo,
 		Computer:   summaryComputer,
 		Progress:   progressService,
@@ -259,6 +261,9 @@ func main() {
 
 	progressHandler := handler.NewProgressHandler(progressService, logger)
 	progressHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
+	handler.NewDriverStatsHandler(service.NewDriverStatsService(driverStatsRepo), logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	if jobVerifier != nil {
 		handler.NewJobsHandler(jobRunner, jobDispatcher, cfg.JobsRunBudget, logger).

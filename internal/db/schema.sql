@@ -219,6 +219,39 @@ CREATE TABLE public.devices (
 
 
 --
+-- Name: driver_stats; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.driver_stats (
+    user_id uuid NOT NULL,
+    session_count integer NOT NULL,
+    scored_session_count integer NOT NULL,
+    distance_m double precision NOT NULL,
+    driving_time_ms bigint NOT NULL,
+    lap_count integer NOT NULL,
+    track_count integer NOT NULL,
+    layout_count integer NOT NULL,
+    highest_score double precision,
+    average_score double precision,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: COLUMN driver_stats.driving_time_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.driver_stats.driving_time_ms IS 'Time above the moving-speed floor. Time parked with the recorder on is not counted.';
+
+
+--
+-- Name: COLUMN driver_stats.lap_count; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.driver_stats.lap_count IS 'Laps finished at the line, clean or not, except the out-lap and invalid laps.';
+
+
+--
 -- Name: lap_corners; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -720,6 +753,14 @@ ALTER TABLE ONLY public.daily_lap_rollups
 
 ALTER TABLE ONLY public.devices
     ADD CONSTRAINT devices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: driver_stats driver_stats_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.driver_stats
+    ADD CONSTRAINT driver_stats_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -1275,6 +1316,14 @@ ALTER TABLE ONLY public.devices
 
 
 --
+-- Name: driver_stats driver_stats_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.driver_stats
+    ADD CONSTRAINT driver_stats_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: lap_corners lap_corners_lap_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1503,4 +1552,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261223000004'),
     ('20261225000001'),
     ('20261225000002'),
-    ('20261227000001');
+    ('20261227000001'),
+    ('20261228000001');

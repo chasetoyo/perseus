@@ -28,6 +28,7 @@ func (f *jobsFixture) runnerWith(computer service.SummaryComputer, cfg service.J
 	return service.NewAnalysisJobRunner(service.AnalysisJobRunnerDeps{
 		Jobs:       repository.NewJobRepository(f.db, log),
 		Rollups:    repository.NewRollupRepository(f.db, log),
+		Stats:      repository.NewDriverStatsRepository(f.db),
 		Sessions:   f.telemetry,
 		Computer:   computer,
 		Progress:   service.NewProgressService(f.progress, nil, log),
