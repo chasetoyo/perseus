@@ -1,6 +1,9 @@
 package service
 
 import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -334,6 +337,51 @@ func TestUnreadableFileIsABadRequest(t *testing.T) {
 	_, err := h.svc.ImportFile(context.Background(), uuid.New(), model.ImportOptions{}, strings.NewReader("not,a,csv\n1,2,3\n"))
 	if err == nil || !isBadRequest(err) {
 		t.Errorf("err = %v, want ErrBadRequest", err)
+	}
+}
+
+func TestBinaryFilesAreRefused(t *testing.T) {
+	var zipped, gzipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	w, _ := zw.Create("day.csv")
+	_, _ = w.Write([]byte(ovalCSV()))
+	_ = zw.Close()
+	gw := gzip.NewWriter(&gzipped)
+	_, _ = gw.Write([]byte(ovalCSV()))
+	_ = gw.Close()
+
+	for name, content := range map[string]string{
+		"zip": zipped.String(), "gzip": gzipped.String(), "pdf": "%PDF-1.7\n",
+		"program": "\x7fELF\x02\x01\x01\x00", "utf-16": "T\x00i\x00m\x00e\x00",
+	} {
+		h := newImportHarness()
+		_, err := h.svc.ImportFile(context.Background(), uuid.New(), model.ImportOptions{}, strings.NewReader(content))
+		if err == nil || !isBadRequest(err) {
+			t.Errorf("%s: err = %v, want ErrBadRequest", name, err)
+		}
+	}
+}
+
+func TestImportGateLetsADriverHoldOnePlace(t *testing.T) {
+	var g importGate
+	ctx := context.Background()
+	a, b, c := uuid.New(), uuid.New(), uuid.New()
+
+	if err := g.wait(ctx, a, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.wait(ctx, a, time.Millisecond); !errors.Is(err, model.ErrBusy) {
+		t.Errorf("a driver's second import: err = %v, want ErrBusy", err)
+	}
+	if err := g.wait(ctx, b, time.Millisecond); err != nil {
+		t.Errorf("another driver: %v", err)
+	}
+	if err := g.wait(ctx, c, time.Millisecond); !errors.Is(err, model.ErrBusy) {
+		t.Errorf("past the limit: err = %v, want ErrBusy", err)
+	}
+	go func() { time.Sleep(20 * time.Millisecond); g.leave(a) }()
+	if err := g.wait(ctx, c, 5*time.Second); err != nil {
+		t.Errorf("a place that came free: %v", err)
 	}
 }
 

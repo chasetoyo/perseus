@@ -79,7 +79,9 @@ type file struct {
 	cols    *columns
 	samples []model.IngestSampleInput
 	skipped int
-	lines   int
+
+	obdValues int
+	lines     int
 
 	t0, last float64 // seconds since midnight of the first day
 	day      float64
@@ -118,7 +120,9 @@ func Parse(r io.Reader, opts racerender.Options) (*racerender.Recording, error) 
 			if len(f.samples)+f.skipped >= maxRows {
 				return nil, fmt.Errorf("file has more than %d data rows: %w", maxRows, model.ErrBadRequest)
 			}
-			f.addRow(line)
+			if err := f.addRow(line); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if f.lines++; f.lines > maxHeaderLines {
@@ -165,7 +169,9 @@ func Parse(r io.Reader, opts racerender.Options) (*racerender.Recording, error) 
 		rec.SpeedUnit = "m/s"
 	}
 	fixHeading(rec.Samples)
-	f.cutLaps(rec)
+	if err := f.cutLaps(rec); err != nil {
+		return nil, err
+	}
 	f.assignTimes(rec, opts)
 	return rec, nil
 }
@@ -228,10 +234,7 @@ func resolveColumns(header, names []string) (*columns, error) {
 			if len(header) == len(names) {
 				name = header[i]
 			}
-			if len(name) > 64 {
-				name = name[:64]
-			}
-			name = strings.ToValidUTF8(name, "")
+			name = model.CleanText(name, 64)
 			if len(c.channels) < maxChannels && channelRe.MatchString(name) {
 				c.channels = append(c.channels, channel{idx: i, name: name})
 			}
@@ -269,7 +272,7 @@ func resolveColumns(header, names []string) (*columns, error) {
 	return c, nil
 }
 
-func (f *file) addRow(line string) {
+func (f *file) addRow(line string) error {
 	fields := strings.Fields(line)
 	c := f.cols
 	clock, ok1 := num(fields, c.time)
@@ -278,7 +281,7 @@ func (f *file) addRow(line string) {
 	speed, ok4 := num(fields, c.speed)
 	if !ok1 || !ok2 || !ok3 || !ok4 || clock < 0 || (lat == 0 && lng == 0) {
 		f.skipped++
-		return
+		return nil
 	}
 
 	t := secondsOfDay(clock) + f.day
@@ -288,7 +291,7 @@ func (f *file) addRow(line string) {
 			t += secondsPerDay
 		}
 		if t <= f.last+1e-6 {
-			return // the same fix written again, usually once per CAN frame
+			return nil // the same fix written again, usually once per CAN frame
 		}
 	} else {
 		f.t0 = t
@@ -318,10 +321,14 @@ func (f *file) addRow(line string) {
 	}
 	if s.Validate() != nil {
 		f.skipped++
-		return
+		return nil
+	}
+	if err := racerender.CheckOBD(&f.obdValues, s); err != nil {
+		return err
 	}
 	f.last = t
 	f.samples = append(f.samples, s)
+	return nil
 }
 
 func num(fields []string, i int) (float64, bool) {

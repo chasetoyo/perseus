@@ -152,6 +152,7 @@ func TestImportMapsServiceErrors(t *testing.T) {
 	}{
 		"bad file":  {badRequest("no usable rows"), http.StatusBadRequest},
 		"not found": {model.ErrNotFound, http.StatusNotFound},
+		"busy":      {model.ErrBusy, http.StatusTooManyRequests},
 		"internal":  {io.ErrUnexpectedEOF, http.StatusInternalServerError},
 	}
 	for name, tc := range cases {

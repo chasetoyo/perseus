@@ -41,6 +41,14 @@ const (
 	// on every row of a 300,000-row file is gigabytes.
 	MaxOBDColumns = 64
 
+	// MaxOBDValues bounds the engine readings held from one file. Each costs
+	// about 50 bytes once decoded, so without this a 40 MB file of short cells
+	// takes a gigabyte. It is three hours of ten channels at 18 Hz.
+	MaxOBDValues = 2_000_000
+
+	// MaxLaps bounds the laps in one file: eight hours of 15 s laps.
+	MaxLaps = 2000
+
 	// MaxSplits is how many split points are read from the header. Circuits
 	// have a handful; the cap bounds work and storage for a hostile file.
 	MaxSplits = 32
@@ -126,11 +134,13 @@ func Parse(r io.Reader, opts Options) (*Recording, error) {
 
 	rec := &Recording{}
 	var (
-		cols    *columns
-		fields  []string
-		rawUTC  []float64
-		elapsed []float64
-		lineNo  int
+		cols      *columns
+		fields    []string
+		rawUTC    []float64
+		elapsed   []float64
+		lineNo    int
+		obdValues int
+		laps      = map[int]struct{}{}
 		// comments counts # lines, which carry no samples and so are not
 		// bounded by the row limit.
 		comments int
@@ -179,6 +189,13 @@ func Parse(r io.Reader, opts Options) (*Recording, error) {
 			rec.SkippedRows++
 			continue
 		}
+		if err := CheckOBD(&obdValues, s); err != nil {
+			return nil, err
+		}
+		laps[s.LapNumber] = struct{}{}
+		if err := CheckLaps(len(laps)); err != nil {
+			return nil, err
+		}
 		rec.Samples = append(rec.Samples, s)
 		rawUTC = append(rawUTC, utc)
 		elapsed = append(elapsed, s.ElapsedS)
@@ -199,6 +216,24 @@ func Parse(r io.Reader, opts Options) (*Recording, error) {
 	rec.SHA256 = hex.EncodeToString(hash.Sum(nil))
 	rec.assignTimes(rawUTC, elapsed, opts)
 	return rec, nil
+}
+
+// CheckOBD adds a sample's engine readings to a file's running total and refuses
+// the file once it holds more than any real recording does.
+func CheckOBD(total *int, s model.IngestSampleInput) error {
+	if *total += len(s.OBD); *total > MaxOBDValues {
+		return fmt.Errorf("file has more than %d engine readings: %w", MaxOBDValues, model.ErrBadRequest)
+	}
+	return nil
+}
+
+// CheckLaps refuses a lap count no real recording has. Each lap is a database
+// row, so one lap per sample would be an expensive file to store.
+func CheckLaps(laps int) error {
+	if laps > MaxLaps {
+		return fmt.Errorf("file has more than %d laps: %w", MaxLaps, model.ErrBadRequest)
+	}
+	return nil
 }
 
 func (r *Recording) warn(msg string) { r.Warnings = append(r.Warnings, msg) }

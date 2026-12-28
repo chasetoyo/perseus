@@ -3,6 +3,8 @@ package model
 import (
 	"fmt"
 	"math"
+	"strings"
+	"unicode"
 )
 
 // Limits for telemetry uploads. They sit well outside anything a real device
@@ -60,6 +62,22 @@ func (s IngestSampleInput) Validate() error {
 		}
 	}
 	return nil
+}
+
+// CleanText makes text from a file or form safe to store and show: valid UTF-8
+// with no control characters, trimmed, and at most max bytes. Postgres refuses a
+// NUL or a broken character, and would answer the whole upload with a 500.
+func CleanText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	if len(s) > max {
+		s = strings.ToValidUTF8(s[:max], "")
+	}
+	return strings.TrimSpace(s)
 }
 
 // Validate checks the upload's bookkeeping fields and every sample, and names

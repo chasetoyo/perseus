@@ -70,8 +70,8 @@ func fixHeading(samples []model.IngestSampleInput) {
 
 // cutLaps reads the timing lines and numbers each sample's lap: 0 up to the
 // first pass of the start line, and one more at each pass after it.
-func (f *file) cutLaps(rec *racerender.Recording) {
-	swapped := false
+func (f *file) cutLaps(rec *racerender.Recording) error {
+	swapped, started := false, false
 	for _, line := range f.timing {
 		fields := strings.Fields(line)
 		if len(fields) < 5 {
@@ -95,9 +95,12 @@ func (f *file) cutLaps(rec *racerender.Recording) {
 		// on the track. The splits then follow it.
 		a, b := (v[0]+v[2])/120, (v[1]+v[3])/120
 		if kind == "start" {
-			if rec.Meta.Finish != nil {
+			// Only the first counts, usable or not: finding its order reads the
+			// whole path, which a file of many start lines must not repeat.
+			if started {
 				continue
 			}
+			started = true
 			swapped = nearest(rec.Samples, b, -a) < nearest(rec.Samples, a, -b)
 		}
 		p := racerender.Point{Lat: a, Lng: -b, Heading: -1}
@@ -115,7 +118,7 @@ func (f *file) cutLaps(rec *racerender.Recording) {
 	}
 	if rec.Meta.Finish == nil {
 		rec.Warnings = append(rec.Warnings, "the file has no start line, so every sample is on lap 0")
-		return
+		return nil
 	}
 
 	passes := gatePasses(rec.Samples, *rec.Meta.Finish)
@@ -129,6 +132,7 @@ func (f *file) cutLaps(rec *racerender.Recording) {
 		}
 		rec.Samples[i].LapNumber = lap
 	}
+	return racerender.CheckLaps(lap + 1)
 }
 
 func nearest(samples []model.IngestSampleInput, lat, lng float64) float64 {

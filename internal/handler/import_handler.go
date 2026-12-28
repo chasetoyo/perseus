@@ -90,6 +90,7 @@ func (h *ImportHandler) RegisterRoutes(router *gin.RouterGroup, middlewares ...g
 // @Failure      400              {object}  model.ErrorResponse
 // @Failure      401              {object}  model.ErrorResponse
 // @Failure      413              {object}  model.ErrorResponse
+// @Failure      429              {object}  model.ErrorResponse
 // @Failure      500              {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/import [post]
 func (h *ImportHandler) importFile(c *gin.Context) {
@@ -198,9 +199,9 @@ func applyImportOption(opts *model.ImportOptions, values map[string]string) erro
 				return err
 			}
 		case "track_name":
-			opts.TrackName = limitName(v)
+			opts.TrackName = model.CleanText(v, 255)
 		case "layout_name":
-			opts.ConfigName = limitName(v)
+			opts.ConfigName = model.CleanText(v, 255)
 		case "dry_run":
 			if v == "" {
 				continue
@@ -233,13 +234,6 @@ func applyVehicle(opts *model.ImportOptions, v string) error {
 	return nil
 }
 
-func limitName(s string) string {
-	if len(s) > 255 {
-		return s[:255]
-	}
-	return s
-}
-
 func badRequest(msg string) error {
 	return fmt.Errorf("%s: %w", msg, model.ErrBadRequest)
 }
@@ -251,6 +245,9 @@ func (h *ImportHandler) respond(c *gin.Context, err error) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large"})
 	case errors.Is(err, model.ErrBadRequest):
 		c.JSON(http.StatusBadRequest, gin.H{"error": badRequestMessage(err)})
+	case errors.Is(err, model.ErrBusy):
+		c.Header("Retry-After", "15")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many imports are running, try again shortly"})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	default:
