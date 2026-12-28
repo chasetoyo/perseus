@@ -238,3 +238,33 @@ func TestHostileHeadersAreBounded(t *testing.T) {
 		}
 	})
 }
+
+func TestTooManyEngineReadingsIsRefused(t *testing.T) {
+	total := MaxOBDValues
+	if err := CheckOBD(&total, model.IngestSampleInput{OBD: map[string]float64{"Load": 1}}); !errors.Is(err, model.ErrBadRequest) {
+		t.Errorf("err = %v, want ErrBadRequest", err)
+	}
+}
+
+func TestALapPerRowIsRefused(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("Time,Latitude,Longitude,Lap\n")
+	for i := 0; i <= MaxLaps; i++ {
+		fmt.Fprintf(&sb, "%d,39.1,-77.9,%d\n", i, i)
+	}
+	if _, err := Parse(strings.NewReader(sb.String()), Options{}); !errors.Is(err, model.ErrBadRequest) {
+		t.Errorf("err = %v, want ErrBadRequest", err)
+	}
+}
+
+func TestChannelNamesAreSafeToStore(t *testing.T) {
+	const hostile = "'); DROP TABLE sessions;--"
+	rec, err := Parse(strings.NewReader("Time,Latitude,Longitude,\"Lo\x00ad\xff *OBD\",\""+hostile+" *OBD\"\n1,39.1,-77.9,5,6\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Text that looks like SQL is kept: it is only ever a bound value.
+	if got := rec.Samples[0].OBD; got["Load"] != 5 || got[hostile] != 6 {
+		t.Errorf("channels = %v", got)
+	}
+}

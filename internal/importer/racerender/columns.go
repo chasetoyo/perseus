@@ -3,11 +3,14 @@ package racerender
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"perseus/internal/model"
 )
+
+var obdMarker = regexp.MustCompile(`(?i)\*obd`)
 
 type obdColumn struct {
 	idx  int
@@ -154,12 +157,13 @@ func speedUnit(key string) (div float64, unit string, ok bool) {
 // obdLabel turns "Engine Speed (RPM) *OBD" into "Engine Speed (RPM)". The units
 // stay in the label because the app labels graphs with the key as given.
 func obdLabel(name string) string {
-	idx := strings.Index(strings.ToLower(name), "*obd")
-	label := strings.TrimSpace(name[:idx])
-	if len(label) > 64 {
-		label = label[:64]
+	// Not an index into ToLower's result: lower-casing can change the length of
+	// the bytes before it, which cuts in the wrong place or past the end.
+	at := obdMarker.FindStringIndex(name)
+	if at == nil {
+		return ""
 	}
-	return label
+	return model.CleanText(name[:at[0]], 64)
 }
 
 // sample decodes one row. ok is false when the row has no usable time or

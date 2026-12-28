@@ -29,6 +29,21 @@ placed *before* the file (the body is streamed, not buffered):
 
 Body limit is 64 MiB and 300,000 rows (about eight hours at 10 Hz).
 
+## Hostile files
+
+An upload is read as text, line by line, and never written to disk, unpacked or
+run.
+
+- Archives and other binary files are refused from their first bytes. Nothing
+  decompresses a body, `Content-Encoding` included, so there is no zip bomb.
+- A small file can still decode to a large one, so besides the body and row limits
+  a file may hold 2,000,000 engine readings and 2,000 laps. At those limits it
+  takes about 200 MB to read, and two imports run at a time, one per driver. An
+  import that waits 15 s for a place gets a 429.
+- Names taken from a file or form have control characters and broken UTF-8
+  removed, which Postgres would refuse.
+- Every value reaches SQL as a bound parameter.
+
 ## What the CSV parser accepts
 
 Columns are found by name, so files from different apps work. Required: `Time`,

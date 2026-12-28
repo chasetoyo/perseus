@@ -19,6 +19,7 @@ var (
 	ErrBadRequest     = errors.New("invalid request")
 	ErrNotImplemented = errors.New("not implemented")
 	ErrForbidden      = errors.New("forbidden")
+	ErrBusy           = errors.New("server busy")
 	ErrDeleted        = errors.New("resource deleted")
 	// ErrLocked rejects an edit to a track or layout that sessions have been
 	// timed against. Its timing lines are what those laps were measured

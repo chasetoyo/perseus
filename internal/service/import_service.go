@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,6 +86,57 @@ type ImportServiceDeps struct {
 
 type importService struct {
 	ImportServiceDeps
+	gate importGate
+}
+
+const (
+	// maxConcurrentImports is how many files are read at once. A file at every
+	// limit takes about 200 MB while it is read, and the API runs in 512 MB.
+	maxConcurrentImports = 2
+
+	// importWait is how long an import waits for a place before it is refused.
+	importWait = 15 * time.Second
+	importPoll = 100 * time.Millisecond
+)
+
+// importGate limits how many imports run at once, and lets a driver hold only
+// one of the places, so no one account can keep the rest out.
+type importGate struct {
+	mu      sync.Mutex
+	running map[uuid.UUID]struct{}
+}
+
+// wait takes a place, or answers ErrBusy when none comes free within limit.
+func (g *importGate) wait(ctx context.Context, userID uuid.UUID, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for !g.enter(userID) {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("too many imports are running: %w", model.ErrBusy)
+		case <-time.After(importPoll):
+		}
+	}
+	return nil
+}
+
+func (g *importGate) enter(userID uuid.UUID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, busy := g.running[userID]; busy || len(g.running) >= maxConcurrentImports {
+		return false
+	}
+	if g.running == nil {
+		g.running = map[uuid.UUID]struct{}{}
+	}
+	g.running[userID] = struct{}{}
+	return true
+}
+
+func (g *importGate) leave(userID uuid.UUID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.running, userID)
 }
 
 // NewImportService constructs an ImportService.
@@ -93,7 +147,7 @@ func NewImportService(deps ImportServiceDeps) ImportService {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &importService{deps}
+	return &importService{ImportServiceDeps: deps}
 }
 
 func (s *importService) ImportFile(ctx context.Context, userID uuid.UUID, opts model.ImportOptions, src io.Reader) (*model.ImportResult, error) {
@@ -103,6 +157,12 @@ func (s *importService) ImportFile(ctx context.Context, userID uuid.UUID, opts m
 	if err := validateSessionType(opts.SessionType); err != nil {
 		return nil, err
 	}
+
+	// Before the body is read, since reading it is what takes the memory.
+	if err := s.gate.wait(ctx, userID, importWait); err != nil {
+		return nil, err
+	}
+	defer s.gate.leave(userID)
 
 	rec, err := parseRecording(src, racerender.Options{FileName: opts.FileName, Now: s.Now()})
 	if err != nil {
@@ -167,6 +227,11 @@ func parseRecording(src io.Reader, opts racerender.Options) (*racerender.Recordi
 	// A short or failed read is not judged here: the parser meets the same
 	// error and reports it.
 	head, _ := r.Peek(sniffBytes)
+	// Archives, images and programs stop here. Nothing in this service unpacks
+	// an upload, so a zip bomb is only ever its compressed bytes.
+	if kind := http.DetectContentType(head); !strings.HasPrefix(kind, "text/") {
+		return nil, fmt.Errorf("not a text file (%s): %w", kind, model.ErrBadRequest)
+	}
 	if vbo.Sniff(head) {
 		return vbo.Parse(r, opts)
 	}
