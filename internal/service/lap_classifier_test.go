@@ -93,6 +93,7 @@ func TestClassifyLaps_PoorGPSAccuracyIsInvalid(t *testing.T) {
 	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityClean, got[1])
 	assert.Equal(t, model.LapQualityInvalid, got[2])
+	assert.Equal(t, model.LapReasonPoorGPSAccuracy, codeByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))[2])
 }
 
 func TestClassifyLaps_SparseCoverageIsInvalid(t *testing.T) {
@@ -110,6 +111,27 @@ func TestClassifyLaps_SparseCoverageIsInvalid(t *testing.T) {
 
 	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
 	assert.Equal(t, model.LapQualityInvalid, got[2])
+	assert.Equal(t, model.LapReasonLowSampleRate, codeByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))[2])
+}
+
+// Only an invalid lap carries a code.
+func TestClassifyLaps_TooFewSamplesHasItsOwnCode(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	laps := []model.Lap{lapWith(id, 1, 90000), lapWith(id, 2, 90000)}
+	samples := map[int][]model.TelemetrySample{1: goodSamples(id, 1, 90000), 2: goodSamples(id, 2, 90000)[:5]}
+	got := codeByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
+	assert.Equal(t, map[int]string{2: model.LapReasonTooFewSamples}, got)
+}
+
+func codeByLap(laps []model.Lap) map[int]string {
+	out := map[int]string{}
+	for _, l := range laps {
+		if l.QualityReasonCode != nil {
+			out[l.LapNumber] = *l.QualityReasonCode
+		}
+	}
+	return out
 }
 
 func TestClassifyLaps_OutlierLapTimeIsTraffic(t *testing.T) {
@@ -312,6 +334,7 @@ func TestClassifyLaps_ShortLapIsInvalid(t *testing.T) {
 			for _, l := range got {
 				if l.Quality == model.LapQualityInvalid {
 					assert.Contains(t, *l.QualityReason, "covered 228 m of a")
+					assert.Equal(t, model.LapReasonShortDistance, *l.QualityReasonCode)
 				}
 			}
 		})

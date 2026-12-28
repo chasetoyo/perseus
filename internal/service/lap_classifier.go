@@ -166,9 +166,13 @@ func ClassifyLaps(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample
 		if out[i].LapNumber == last {
 			ref = lastRef
 		}
-		quality, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, ref, fence, hasFence, p)
+		quality, code, reason := classifyLap(out[i], samplesByLap[out[i].LapNumber], hasTelemetry, ref, fence, hasFence, p)
 		out[i].Quality = quality
 		out[i].QualityReason = &reason
+		out[i].QualityReasonCode = nil
+		if code != "" {
+			out[i].QualityReasonCode = &code
+		}
 	}
 	markCooldownLaps(out, p)
 	return out
@@ -225,43 +229,43 @@ func classifyLap(
 	fence float64,
 	hasFence bool,
 	p LapClassifierParams,
-) (quality, reason string) {
+) (quality, code, reason string) {
 	// Order matters: each rule below describes a lap that is unusable for a
 	// different reason, and the earlier reasons are the more fundamental ones.
 
 	if lap.LapNumber <= 0 {
-		return model.LapQualityOut, "lap 0 is the out-lap"
+		return model.LapQualityOut, "", "lap 0 is the out-lap"
 	}
 	if lap.EndedAt == nil || lap.DurationMS == nil || *lap.DurationMS <= 0 {
-		return model.LapQualityIn, "never closed by a finish-line crossing"
+		return model.LapQualityIn, "", "never closed by a finish-line crossing"
 	}
 	if startsFromRest(samples, p) {
-		return model.LapQualityOut, fmt.Sprintf("started below %.0f mph", p.StationaryStartMPH)
+		return model.LapQualityOut, "", fmt.Sprintf("started below %.0f mph", p.StationaryStartMPH)
 	}
 
 	if hasTelemetry {
 		if len(samples) < p.MinSamplesPerLap {
-			return model.LapQualityInvalid, fmt.Sprintf("only %d samples", len(samples))
+			return model.LapQualityInvalid, model.LapReasonTooFewSamples, fmt.Sprintf("only %d samples", len(samples))
 		}
 		if acc := percentile(accuracies(samples), 0.75); acc > p.MaxAccuracyM {
-			return model.LapQualityInvalid, fmt.Sprintf("p75 GPS accuracy %.0f m", acc)
+			return model.LapQualityInvalid, model.LapReasonPoorGPSAccuracy, fmt.Sprintf("p75 GPS accuracy %.0f m", acc)
 		}
 		if hz := float64(len(samples)) / (float64(*lap.DurationMS) / 1000.0); hz < p.MinCoverageHz {
-			return model.LapQualityInvalid, fmt.Sprintf("%.1f Hz coverage", hz)
+			return model.LapQualityInvalid, model.LapReasonLowSampleRate, fmt.Sprintf("%.1f Hz coverage", hz)
 		}
 		if refDistance > 0 {
 			if d := totalDistanceM(samples); d < refDistance*p.MinDistanceFraction {
-				return model.LapQualityInvalid, fmt.Sprintf("covered %.0f m of a %.0f m lap", d, refDistance)
+				return model.LapQualityInvalid, model.LapReasonShortDistance, fmt.Sprintf("covered %.0f m of a %.0f m lap", d, refDistance)
 			}
 		}
 	}
 
 	if hasFence && float64(*lap.DurationMS) > fence {
-		return model.LapQualityTraffic, fmt.Sprintf("%.1fs over the outlier fence",
+		return model.LapQualityTraffic, "", fmt.Sprintf("%.1fs over the outlier fence",
 			(float64(*lap.DurationMS)-fence)/1000.0)
 	}
 
-	return model.LapQualityClean, "representative flying lap"
+	return model.LapQualityClean, "", "representative flying lap"
 }
 
 // trafficFence is the upper outlier bound on lap duration, in milliseconds,
@@ -270,7 +274,7 @@ func classifyLap(
 func trafficFence(laps []model.Lap, samplesByLap map[int][]model.TelemetrySample, hasTelemetry bool, refDistance float64, p LapClassifierParams) (float64, bool) {
 	var durations []float64
 	for _, l := range laps {
-		q, _ := classifyLap(l, samplesByLap[l.LapNumber], hasTelemetry, refDistance, 0, false, p)
+		q, _, _ := classifyLap(l, samplesByLap[l.LapNumber], hasTelemetry, refDistance, 0, false, p)
 		if q == model.LapQualityClean {
 			durations = append(durations, float64(*l.DurationMS))
 		}
@@ -300,7 +304,7 @@ func referenceLapDistance(laps []model.Lap, samplesByLap map[int][]model.Telemet
 	var distances []float64
 	for _, l := range laps {
 		samples := samplesByLap[l.LapNumber]
-		if q, _ := classifyLap(l, samples, hasTelemetry, 0, 0, false, p); q != model.LapQualityClean {
+		if q, _, _ := classifyLap(l, samples, hasTelemetry, 0, 0, false, p); q != model.LapQualityClean {
 			continue
 		}
 		if d := totalDistanceM(samples); d > 0 {

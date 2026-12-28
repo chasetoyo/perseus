@@ -3437,6 +3437,10 @@ const docTemplate = `{
                 "quality_reason": {
                     "type": "string"
                 },
+                "quality_reason_code": {
+                    "description": "QualityReasonCode is a LapReason constant, set on invalid laps only.",
+                    "type": "string"
+                },
                 "session_id": {
                     "type": "string"
                 },

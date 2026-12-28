@@ -113,6 +113,7 @@ func TestImportedLapWithNoGPSAtTheStartLineIsNotClean(t *testing.T) {
 				case 3, 4:
 					assert.Equal(t, model.LapQualityInvalid, l.Quality, "lap %d", l.LapNumber)
 					assert.Contains(t, *l.QualityReason, "start line")
+					assert.Equal(t, model.LapReasonGPSLostAtLine, *l.QualityReasonCode)
 				case 1, 2, 5, 6:
 					assert.Equal(t, model.LapQualityClean, l.Quality, "lap %d", l.LapNumber)
 				}

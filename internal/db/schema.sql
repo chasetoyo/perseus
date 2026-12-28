@@ -280,6 +280,7 @@ CREATE TABLE public.laps (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     quality text DEFAULT 'unclassified'::text NOT NULL,
     quality_reason text,
+    quality_reason_code text,
     CONSTRAINT laps_quality_check CHECK ((quality = ANY (ARRAY['unclassified'::text, 'clean'::text, 'out'::text, 'in'::text, 'traffic'::text, 'incident'::text, 'invalid'::text])))
 );
 
@@ -1501,4 +1502,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261223000003'),
     ('20261223000004'),
     ('20261225000001'),
-    ('20261225000002');
+    ('20261225000002'),
+    ('20261227000001');

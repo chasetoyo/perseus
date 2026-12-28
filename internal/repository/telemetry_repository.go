@@ -112,7 +112,7 @@ const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, 
 	accel_rotation_rad, accel_rotation_confidence, summary_status, summary_attempts,
 	is_personal_best, deleted, deleted_at, created_at, updated_at`
 
-const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, created_at`
+const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, quality_reason_code, created_at`
 
 const sampleColumns = `id, session_id, lap_id, elapsed_s, lap_number,
 	gps_update, gps_delay_s, accuracy_m, lat, lng, altitude_m,
@@ -753,6 +753,7 @@ func (r *telemetryRepository) UpdateLapQualities(ctx context.Context, laps []mod
 	ids := make([]uuid.UUID, 0, len(laps))
 	qualities := make([]string, 0, len(laps))
 	reasons := make([]sql.NullString, 0, len(laps))
+	codes := make([]sql.NullString, 0, len(laps))
 	for _, l := range laps {
 		ids = append(ids, l.ID)
 		qualities = append(qualities, l.Quality)
@@ -761,19 +762,26 @@ func (r *telemetryRepository) UpdateLapQualities(ctx context.Context, laps []mod
 		} else {
 			reasons = append(reasons, sql.NullString{})
 		}
+		if l.QualityReasonCode != nil {
+			codes = append(codes, sql.NullString{String: *l.QualityReasonCode, Valid: true})
+		} else {
+			codes = append(codes, sql.NullString{})
+		}
 	}
 
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE laps AS l
 		SET quality        = v.quality,
-		    quality_reason = v.quality_reason
+		    quality_reason = v.quality_reason,
+		    quality_reason_code = v.quality_reason_code
 		FROM (
 			SELECT unnest($1::uuid[])  AS id,
 			       unnest($2::text[])  AS quality,
-			       unnest($3::text[])  AS quality_reason
+			       unnest($3::text[])  AS quality_reason,
+			       unnest($4::text[])  AS quality_reason_code
 		) AS v
 		WHERE l.id = v.id`,
-		pq.Array(ids), pq.Array(qualities), pq.Array(reasons),
+		pq.Array(ids), pq.Array(qualities), pq.Array(reasons), pq.Array(codes),
 	)
 	if err != nil {
 		return fmt.Errorf("update lap qualities: %w", err)

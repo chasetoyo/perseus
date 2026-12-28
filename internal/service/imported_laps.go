@@ -103,6 +103,8 @@ func rejectUnseenLaps(laps []model.Lap, unseen map[int]bool, p SegmentComputerPa
 		if unseen[laps[i].LapNumber] && (laps[i].Quality == model.LapQualityClean || laps[i].Quality == model.LapQualityTraffic) {
 			setQuality(&laps[i], model.LapQualityInvalid,
 				fmt.Sprintf("GPS lost for over %.1f s at the start line", p.MaxPositionGapS))
+			code := model.LapReasonGPSLostAtLine
+			laps[i].QualityReasonCode = &code
 		}
 	}
 }

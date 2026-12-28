@@ -302,6 +302,8 @@ func TestUpdateLapQualities(t *testing.T) {
 	reason := "lap 0 is the out-lap"
 	laps[0].Quality, laps[0].QualityReason = model.LapQualityOut, &reason
 	laps[1].Quality, laps[1].QualityReason = model.LapQualityClean, nil
+	code := model.LapReasonShortDistance
+	laps[0].QualityReasonCode = &code
 	require.NoError(t, repo.UpdateLapQualities(ctx, laps))
 
 	stored, err = repo.ListLapsBySessionID(ctx, sessionID)
@@ -311,6 +313,9 @@ func TestUpdateLapQualities(t *testing.T) {
 	assert.Equal(t, model.LapQualityOut, stored[0].Quality)
 	require.NotNil(t, stored[0].QualityReason)
 	assert.Equal(t, reason, *stored[0].QualityReason)
+	require.NotNil(t, stored[0].QualityReasonCode)
+	assert.Equal(t, code, *stored[0].QualityReasonCode)
+	assert.Nil(t, stored[1].QualityReasonCode)
 
 	assert.Equal(t, model.LapQualityClean, stored[1].Quality)
 	assert.Nil(t, stored[1].QualityReason, "a nil reason must round-trip as NULL")
