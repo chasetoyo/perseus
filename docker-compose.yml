@@ -43,13 +43,21 @@ services:
       - DB_USER=${DB_USER:-postgres}
       - DB_PASSWORD=${DB_PASSWORD:-postgres}
       - DB_NAME=${DB_NAME:-perseus}
-      - FIREBASE_SERVICE_ACCOUNT=${FIREBASE_SERVICE_ACCOUNT}
+      - DATABASE_URL=postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
+      - FIREBASE_SERVICE_ACCOUNT=/run/secrets/firebase-service-account.json
+      - FIREBASE_API_KEY=${FIREBASE_API_KEY:-}
+      # localhost in .env means the host machine, not this container.
+      - FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:+host.docker.internal:9099}
       - REDIS_URL=redis://redis:6379
       # Analysis jobs run when something calls POST /internal/jobs/run. Enqueuing
       # rings it immediately; jobs-worker below sweeps for the rest.
       - JOBS_LOCAL_TOKEN=${JOBS_LOCAL_TOKEN:-}
       - JOBS_DISPATCHER=${JOBS_DISPATCHER:-}
       - JOBS_URL=${JOBS_URL:-}
+    volumes:
+      - ${FIREBASE_SERVICE_ACCOUNT}:/run/secrets/firebase-service-account.json:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080"
     depends_on:
