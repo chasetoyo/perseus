@@ -565,6 +565,16 @@ const (
 	LapQualityInvalid = "invalid"
 )
 
+// Why a lap is invalid. Clients pick their own wording from these, so a value
+// is never renamed or reused.
+const (
+	LapReasonTooFewSamples   = "too_few_samples"
+	LapReasonPoorGPSAccuracy = "poor_gps_accuracy"
+	LapReasonLowSampleRate   = "low_sample_rate"
+	LapReasonShortDistance   = "short_distance"
+	LapReasonGPSLostAtLine   = "gps_lost_at_line"
+)
+
 // Lap represents one lap within a session.
 type Lap struct {
 	ID         uuid.UUID  `db:"id"          json:"id"`
@@ -578,6 +588,8 @@ type Lap struct {
 	// human-readable explanation of how the classifier reached it.
 	Quality       string  `db:"quality"        json:"quality"`
 	QualityReason *string `db:"quality_reason" json:"quality_reason,omitempty"`
+	// QualityReasonCode is a LapReason constant, set on invalid laps only.
+	QualityReasonCode *string `db:"quality_reason_code" json:"quality_reason_code,omitempty"`
 
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
