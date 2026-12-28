@@ -354,10 +354,6 @@ CREATE TABLE public.profiles (
     first_name text DEFAULT ''::text NOT NULL,
     last_name text DEFAULT ''::text NOT NULL,
     username text NOT NULL,
-    birthday date,
-    gender character varying(10),
-    height_cm numeric(5,2),
-    weight_kg numeric(5,2),
     profile_photo_url text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
@@ -1553,4 +1549,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261225000001'),
     ('20261225000002'),
     ('20261227000001'),
-    ('20261228000001');
+    ('20261228000001'),
+    ('20261228000002');
