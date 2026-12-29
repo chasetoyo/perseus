@@ -1508,14 +1508,6 @@ definitions:
         minLength: 3
         type: string
     type: object
-  model.UpdateProfilePhotoInput:
-    properties:
-      profile_photo_url:
-        maxLength: 2048
-        type: string
-    required:
-    - profile_photo_url
-    type: object
   model.UpdateTrackConfigInput:
     properties:
       bridge_to_gate:
@@ -2078,17 +2070,50 @@ paths:
       tags:
       - Profiles
   /api/v1/profile/photo:
+    delete:
+      description: Deletes the authenticated user's photo. Succeeds when there is
+        none.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Profile'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Remove profile photo
+      tags:
+      - Profiles
     put:
       consumes:
-      - application/json
-      description: Sets the profile photo URL for the authenticated user
+      - image/jpeg
+      - image/png
+      description: |-
+        Stores the request body, a JPEG or PNG of up to 5 MiB and 2048 pixels a
+        side, as the authenticated user's photo, replacing any earlier one. It is
+        kept as a JPEG without its metadata, location included. The profile must
+        exist. profile_photo_url in the answer is the path to fetch it from.
       parameters:
-      - description: Photo URL
+      - description: The image file
+        format: binary
         in: body
         name: photo
         required: true
         schema:
-          $ref: '#/definitions/model.UpdateProfilePhotoInput'
+          type: string
       produces:
       - application/json
       responses:
@@ -2108,13 +2133,17 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/model.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
             $ref: '#/definitions/model.ErrorResponse'
       security:
       - OAuth2Password: []
-      summary: Update profile photo URL
+      summary: Upload profile photo
       tags:
       - Profiles
   /api/v1/profiles/{user_id}:
@@ -2152,6 +2181,43 @@ paths:
       security:
       - OAuth2Password: []
       summary: Get user profile
+      tags:
+      - Profiles
+  /api/v1/profiles/{user_id}/photo:
+    get:
+      description: Returns a user's photo as a JPEG. The path is given by profile_photo_url.
+      parameters:
+      - description: Internal user UUID
+        in: path
+        name: user_id
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Get profile photo
       tags:
       - Profiles
   /api/v1/sessions:

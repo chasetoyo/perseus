@@ -2,12 +2,15 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"perseus/internal/model"
+	"perseus/internal/photo"
 	"perseus/internal/repository"
 )
 
@@ -16,7 +19,9 @@ type ProfileService interface {
 	CreateProfile(ctx context.Context, userID uuid.UUID, input model.CreateProfileInput) (*model.Profile, error)
 	GetProfile(ctx context.Context, userID uuid.UUID) (*model.Profile, error)
 	UpdateProfile(ctx context.Context, userID uuid.UUID, input model.UpdateProfileInput) (*model.Profile, error)
-	UpdateProfilePhoto(ctx context.Context, userID uuid.UUID, photoURL string) (*model.Profile, error)
+	SavePhoto(ctx context.Context, userID uuid.UUID, upload []byte) (*model.Profile, error)
+	GetPhoto(ctx context.Context, userID uuid.UUID) ([]byte, error)
+	DeletePhoto(ctx context.Context, userID uuid.UUID) (*model.Profile, error)
 }
 
 type profileService struct {
@@ -82,16 +87,26 @@ func (s *profileService) UpdateProfile(ctx context.Context, userID uuid.UUID, in
 	return profile, nil
 }
 
-// UpdateProfilePhoto sets the profile photo URL for the given user.
-func (s *profileService) UpdateProfilePhoto(ctx context.Context, userID uuid.UUID, photoURL string) (*model.Profile, error) {
-	profile, err := s.repo.UpdatePhoto(ctx, userID, photoURL)
+// SavePhoto stores an uploaded JPEG or PNG as the user's photo.
+//
+// The URL is a path, not a full address: the server does not know which host
+// its clients reach it by, and locally that differs per device. Its v changes
+// with the picture.
+func (s *profileService) SavePhoto(ctx context.Context, userID uuid.UUID, upload []byte) (*model.Profile, error) {
+	jpeg, err := photo.Normalize(upload)
 	if err != nil {
-		if !errors.Is(err, model.ErrNotFound) {
-			s.log.Error("failed to update profile photo", zap.String("user_id", userID.String()), zap.Error(err))
-		}
 		return nil, err
 	}
+	url := fmt.Sprintf("/api/v1/profiles/%s/photo?v=%x", userID, sha256.Sum256(jpeg))
+	return s.repo.SavePhoto(ctx, userID, jpeg, url)
+}
 
-	s.log.Info("profile photo updated", zap.String("user_id", userID.String()))
-	return profile, nil
+// GetPhoto returns the user's photo as a JPEG.
+func (s *profileService) GetPhoto(ctx context.Context, userID uuid.UUID) ([]byte, error) {
+	return s.repo.GetPhoto(ctx, userID)
+}
+
+// DeletePhoto removes the user's photo.
+func (s *profileService) DeletePhoto(ctx context.Context, userID uuid.UUID) (*model.Profile, error) {
+	return s.repo.DeletePhoto(ctx, userID)
 }

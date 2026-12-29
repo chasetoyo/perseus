@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -30,7 +31,9 @@ func (h *ProfileHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware,
 	router.POST("/profile", authMiddleware, userUUIDMiddleware, h.createProfile)
 	router.GET("/profiles/:user_id", authMiddleware, h.getProfile)
 	router.PUT("/profile", authMiddleware, userUUIDMiddleware, h.updateProfile)
-	router.PUT("/profile/photo", authMiddleware, userUUIDMiddleware, h.updateProfilePhoto)
+	router.PUT("/profile/photo", authMiddleware, userUUIDMiddleware, h.saveProfilePhoto)
+	router.DELETE("/profile/photo", authMiddleware, userUUIDMiddleware, h.deleteProfilePhoto)
+	router.GET("/profiles/:user_id/photo", authMiddleware, h.getProfilePhoto)
 }
 
 // CreateProfile godoc
@@ -137,45 +140,115 @@ func (h *ProfileHandler) updateProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, profile)
 }
 
-// UpdateProfilePhoto godoc
-// @Summary      Update profile photo URL
-// @Description  Sets the profile photo URL for the authenticated user
+// SaveProfilePhoto godoc
+// @Summary      Upload profile photo
+// @Description  Stores the request body, a JPEG or PNG of up to 5 MiB and 2048 pixels a
+// @Description  side, as the authenticated user's photo, replacing any earlier one. It is
+// @Description  kept as a JPEG without its metadata, location included. The profile must
+// @Description  exist. profile_photo_url in the answer is the path to fetch it from.
 // @Tags         Profiles
-// @Accept       json
+// @Accept       jpeg
+// @Accept       png
 // @Produce      json
 // @Security     OAuth2Password
-// @Param        photo  body      model.UpdateProfilePhotoInput  true  "Photo URL"
+// @Param        photo  body      string  true  "The image file"  format(binary)
 // @Success      200    {object}  model.Profile
 // @Failure      400    {object}  model.ErrorResponse
 // @Failure      401    {object}  model.ErrorResponse
 // @Failure      404    {object}  model.ErrorResponse
+// @Failure      413    {object}  model.ErrorResponse
 // @Failure      500    {object}  model.ErrorResponse
 // @Router       /api/v1/profile/photo [put]
-func (h *ProfileHandler) updateProfilePhoto(c *gin.Context) {
+func (h *ProfileHandler) saveProfilePhoto(c *gin.Context) {
 	userID, ok := userUUIDFromContext(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 
-	var input model.UpdateProfilePhotoInput
-	if err := c.ShouldBindJSON(&input); err != nil {
-		h.log.Warn("invalid photo update payload", zap.Error(err))
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
-		return
-	}
-	if !isHTTPURL(input.ProfilePhotoURL) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "profile_photo_url must be an http or https URL"})
+	// Bounded by the route's body limit.
+	upload, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "photo too large"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "could not read the photo"})
 		return
 	}
 
-	profile, err := h.service.UpdateProfilePhoto(c.Request.Context(), userID, input.ProfilePhotoURL)
+	profile, err := h.service.SavePhoto(c.Request.Context(), userID, upload)
 	if err != nil {
-		h.respondProfileError(c, err, "failed to update profile photo")
+		h.respondProfileError(c, err, "failed to save profile photo")
 		return
 	}
 
 	c.JSON(http.StatusOK, profile)
+}
+
+// DeleteProfilePhoto godoc
+// @Summary      Remove profile photo
+// @Description  Deletes the authenticated user's photo. Succeeds when there is none.
+// @Tags         Profiles
+// @Produce      json
+// @Security     OAuth2Password
+// @Success      200  {object}  model.Profile
+// @Failure      401  {object}  model.ErrorResponse
+// @Failure      404  {object}  model.ErrorResponse
+// @Failure      500  {object}  model.ErrorResponse
+// @Router       /api/v1/profile/photo [delete]
+func (h *ProfileHandler) deleteProfilePhoto(c *gin.Context) {
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	profile, err := h.service.DeletePhoto(c.Request.Context(), userID)
+	if err != nil {
+		h.respondProfileError(c, err, "failed to delete profile photo")
+		return
+	}
+
+	c.JSON(http.StatusOK, profile)
+}
+
+// GetProfilePhoto godoc
+// @Summary      Get profile photo
+// @Description  Returns a user's photo as a JPEG. The path is given by profile_photo_url.
+// @Tags         Profiles
+// @Produce      jpeg
+// @Security     OAuth2Password
+// @Param        user_id  path      string  true  "Internal user UUID"
+// @Success      200      {file}    file
+// @Failure      400      {object}  model.ErrorResponse
+// @Failure      401      {object}  model.ErrorResponse
+// @Failure      404      {object}  model.ErrorResponse
+// @Failure      500      {object}  model.ErrorResponse
+// @Router       /api/v1/profiles/{user_id}/photo [get]
+func (h *ProfileHandler) getProfilePhoto(c *gin.Context) {
+	userID, err := uuid.Parse(c.Param("user_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		return
+	}
+
+	photo, err := h.service.GetPhoto(c.Request.Context(), userID)
+	if errors.Is(err, model.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "photo not found"})
+		return
+	}
+	if err != nil {
+		h.respondProfileError(c, err, "failed to get profile photo")
+		return
+	}
+
+	// The photo can be replaced or removed at any time, so nothing in between
+	// may answer for it.
+	c.Header("Cache-Control", "private, no-cache")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, "image/jpeg", photo)
 }
 
 func (h *ProfileHandler) respondProfileError(c *gin.Context, err error, msg string) {
@@ -185,7 +258,7 @@ func (h *ProfileHandler) respondProfileError(c *gin.Context, err error, msg stri
 	case errors.Is(err, model.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "username already taken"})
 	case errors.Is(err, model.ErrBadRequest):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": badRequestMessage(err)})
 	default:
 		h.log.Error(msg, zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})

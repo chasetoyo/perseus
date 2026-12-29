@@ -353,6 +353,25 @@ COMMENT ON TABLE public.personal_bests IS 'Best clean lap per driver per track c
 
 
 --
+-- Name: profile_photos; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.profile_photos (
+    user_id uuid NOT NULL,
+    data bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE profile_photos; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.profile_photos IS 'One JPEG per driver. profiles.profile_photo_url is the path that serves it.';
+
+
+--
 -- Name: profiles; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -829,6 +848,14 @@ ALTER TABLE ONLY public.personal_bests
 
 ALTER TABLE ONLY public.personal_bests
     ADD CONSTRAINT personal_bests_user_id_track_config_id_vehicle_id_key UNIQUE NULLS NOT DISTINCT (user_id, track_config_id, vehicle_id);
+
+
+--
+-- Name: profile_photos profile_photos_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profile_photos
+    ADD CONSTRAINT profile_photos_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -1408,6 +1435,14 @@ ALTER TABLE ONLY public.personal_bests
 
 
 --
+-- Name: profile_photos profile_photos_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.profile_photos
+    ADD CONSTRAINT profile_photos_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(user_id) ON DELETE CASCADE;
+
+
+--
 -- Name: profiles profiles_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1559,4 +1594,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261227000001'),
     ('20261228000001'),
     ('20261228000002'),
-    ('20261229000001');
+    ('20261229000001'),
+    ('20261229000002');

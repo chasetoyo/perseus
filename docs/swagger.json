@@ -628,9 +628,10 @@
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Sets the profile photo URL for the authenticated user",
+                "description": "Stores the request body, a JPEG or PNG of up to 5 MiB and 2048 pixels a\nside, as the authenticated user's photo, replacing any earlier one. It is\nkept as a JPEG without its metadata, location included. The profile must\nexist. profile_photo_url in the answer is the path to fetch it from.",
                 "consumes": [
-                    "application/json"
+                    "image/jpeg",
+                    "image/png"
                 ],
                 "produces": [
                     "application/json"
@@ -638,15 +639,16 @@
                 "tags": [
                     "Profiles"
                 ],
-                "summary": "Update profile photo URL",
+                "summary": "Upload profile photo",
                 "parameters": [
                     {
-                        "description": "Photo URL",
+                        "format": "binary",
+                        "description": "The image file",
                         "name": "photo",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/model.UpdateProfilePhotoInput"
+                            "type": "string"
                         }
                     }
                 ],
@@ -661,6 +663,53 @@
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Deletes the authenticated user's photo. Succeeds when there is none.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Remove profile photo",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Profile"
                         }
                     },
                     "401": {
@@ -713,6 +762,64 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/model.Profile"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profiles/{user_id}/photo": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Returns a user's photo as a JPEG. The path is given by profile_photo_url.",
+                "produces": [
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "Profiles"
+                ],
+                "summary": "Get profile photo",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Internal user UUID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
                         }
                     },
                     "400": {
@@ -4652,18 +4759,6 @@
                     "type": "string",
                     "maxLength": 30,
                     "minLength": 3
-                }
-            }
-        },
-        "model.UpdateProfilePhotoInput": {
-            "type": "object",
-            "required": [
-                "profile_photo_url"
-            ],
-            "properties": {
-                "profile_photo_url": {
-                    "type": "string",
-                    "maxLength": 2048
                 }
             }
         },
