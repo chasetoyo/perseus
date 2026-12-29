@@ -38,7 +38,7 @@ MIGRATE_CMD = docker compose run --rm dbmate
 # The version comes from the VERSION file, embedded by version.go (no ldflags needed).
 BUILD_FLAGS = -v
 
-.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop docker-build docker-up docker-down docker-logs deps help
+.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop docker-build docker-up docker-down docker-restart docker-logs deps help
 
 # Version: VERSION is the single source of truth.
 check-version:
@@ -75,12 +75,12 @@ JOBS_URL         ?= http://localhost:$(or $(PORT),8080)/internal/jobs/run
 export JOBS_LOCAL_TOKEN JOBS_DISPATCHER JOBS_URL
 
 # Everything the API needs that isn't the API: Postgres and Redis (waits until
-# healthy), pending migrations (schema.sql is left alone), and the jobs-worker
-# that scores pending sessions. All idempotent.
+# healthy), pending migrations, and the jobs-worker that scores pending
+# sessions. All idempotent.
 deps-up:
 	@echo "Starting Postgres, Redis and the jobs worker..."
 	docker compose up -d --wait db redis
-	$(MIGRATE_CMD) --no-dump-schema up
+	$(MIGRATE_CMD) up
 	docker compose up -d jobs-worker
 
 # Run the whole local stack: dependencies, then the API in the foreground.
@@ -119,13 +119,18 @@ docker-build:
 	@echo "Building Docker image..."
 	docker compose build
 
-docker-up: docker-build
+# deps-up applies pending migrations before the API starts.
+docker-up: docker-build deps-up
 	@echo "Starting containers..."
 	docker compose up -d
 
 docker-down:
 	@echo "Stopping containers..."
 	docker compose down
+
+# Rebuild and recreate every container. Data stays in the postgres_data volume.
+docker-restart: docker-down
+	$(MAKE) docker-up
 
 docker-logs:
 	docker compose logs -f
@@ -158,8 +163,9 @@ help:
 	@echo "  migrate-up    : Run database migrations"
 	@echo "  migrate-down  : Rollback database migrations"
 	@echo "  docker-build  : Build Docker images"
-	@echo "  docker-up     : Start all services"
-	@echo "  docker-down   : Stop all services"
+	@echo "  docker-up     : Build, migrate and start all services"
+	@echo "  docker-down   : Stop all services (keeps data)"
+	@echo "  docker-restart: Rebuild and restart all services (keeps data)"
 	@echo "  docker-logs   : View container logs"
 	@echo "  check-version : Verify VERSION, swagger and docs agree"
 	@echo "  set-version   : Set the version everywhere (make set-version V=1.2.3)"

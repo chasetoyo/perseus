@@ -37,6 +37,9 @@ Thumbs.db
 # Docker
 /docker-compose.override.yml
 
+# dbmate schema dump: the migrations are the source of truth
+/internal/db/schema.sql
+
 # Logs
 *.log
 

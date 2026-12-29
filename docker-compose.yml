@@ -8,7 +8,6 @@ services:
       POSTGRES_DB: ${DB_NAME:-perseus}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./internal/db:/docker-entrypoint-initdb.d
     ports:
       - "5432:5432"
     healthcheck:
@@ -73,6 +72,7 @@ services:
     image: ghcr.io/amacneil/dbmate
     environment:
       DATABASE_URL: postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-perseus}?sslmode=disable
+      DBMATE_NO_DUMP_SCHEMA: "true"
     volumes:
       - ./internal/db:/db
     depends_on:
