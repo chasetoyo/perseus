@@ -57,31 +57,6 @@ func NewDeviceRepository(db *sqlx.DB, log *zap.Logger) DeviceRepository {
 	return &deviceRepository{db: db, log: log}
 }
 
-// Index names, matched by name because that is all Postgres tells us about
-// which uniqueness rule a 23505 broke.
-const (
-	deviceMacIndex      = "idx_devices_mac_address"
-	deviceUserTypeIndex = "idx_devices_user_type"
-	deviceUserGPSIndex  = "idx_devices_user_gps"
-)
-
-// deviceConflict says which uniqueness rule a 23505 broke.
-//
-// They are two different problems for the caller. A MAC conflict means the
-// hardware is paired somewhere, possibly to another account, and this user
-// cannot fix it. A user/type or user/GPS conflict means they already have one
-// of these and can unpair it. Reporting both as ErrConflict left the app unable to
-// tell a driver which of those it was.
-func deviceConflict(err error) error {
-	switch pgErrConstraint(err) {
-	case deviceUserTypeIndex, deviceUserGPSIndex:
-		return model.ErrDeviceTypeConflict
-	}
-	// Falls back to the MAC meaning, which is what every 23505 on this table
-	// meant before the per-account indexes existed.
-	return model.ErrConflict
-}
-
 // Create inserts a new device row and returns it.
 func (r *deviceRepository) Create(ctx context.Context, params CreateDeviceParams) (*model.Device, error) {
 	query := fmt.Sprintf(`
@@ -101,7 +76,8 @@ func (r *deviceRepository) Create(ctx context.Context, params CreateDeviceParams
 			r.log.Warn("device conflict",
 				zap.String("user_id", params.UserID.String()),
 				zap.String("constraint", pgErrConstraint(err)))
-			return nil, deviceConflict(err)
+			// Every unique rule left on this table is per-account.
+			return nil, model.ErrDeviceTypeConflict
 		case "23514":
 			// Defense in depth: the service validates device_type before this
 			// query runs, so reaching the CHECK constraint means that
@@ -190,7 +166,7 @@ func (r *deviceRepository) Update(ctx context.Context, id, userID uuid.UUID, par
 		}
 		switch pgErrCode(err) {
 		case "23505":
-			return nil, deviceConflict(err)
+			return nil, model.ErrDeviceTypeConflict
 		case "23514":
 			return nil, model.ErrBadRequest
 		}

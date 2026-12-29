@@ -167,7 +167,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "\\\"device already paired\\\" when the hardware belongs to some account, \\\"device type already paired\\\" when it is this one's own",
+                        "description": "\\\"device type already paired\\\" when this account already holds a device of this type, or another GPS device",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }

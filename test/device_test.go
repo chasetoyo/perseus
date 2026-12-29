@@ -101,30 +101,16 @@ func TestCreateDevice_UnsupportedType_Returns400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestCreateDevice_DuplicateMAC_Returns409(t *testing.T) {
+func TestCreateDevice_SameDeviceAcrossUsers_BothSucceed(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)
 	owner := createFirebaseAndDBUser(t, env, adminUser)
 	other := createFirebaseAndDBUser(t, env, adminUser)
 
+	// createTestDevice fails the test unless the pairing succeeds.
 	mac := randomMAC()
 	createTestDevice(t, env, owner.IDToken, mac)
-
-	payload := model.CreateDeviceInput{
-		DeviceType: model.DeviceTypeVeepeak,
-		DeviceName: "Claiming the same hardware",
-		MacAddress: mac,
-	}
-	body, _ := json.Marshal(payload)
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/devices", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+other.IDToken)
-	req.Header.Set("Content-Type", "application/json")
-	env.router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Contains(t, w.Body.String(), "device already paired")
+	createTestDevice(t, env, other.IDToken, mac)
 }
 
 // One of each type per account. Different hardware, same type, same user —
@@ -152,8 +138,7 @@ func TestCreateDevice_SameTypeTwice_Returns409(t *testing.T) {
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
-	// Distinct copy from the MAC conflict above: this one the driver can fix
-	// by unpairing what they already have.
+	// The driver can fix this by unpairing what they already have.
 	assert.Contains(t, w.Body.String(), "device type already paired")
 }
 

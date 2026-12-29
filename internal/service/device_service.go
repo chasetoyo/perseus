@@ -57,7 +57,7 @@ func (s *deviceService) CreateDevice(ctx context.Context, userID uuid.UUID, inpu
 		MacAddress: mac,
 	})
 	if err != nil {
-		if !errors.Is(err, model.ErrConflict) {
+		if !errors.Is(err, model.ErrDeviceTypeConflict) {
 			s.log.Error("failed to create device", zap.String("user_id", userID.String()), zap.Error(err))
 		}
 		return nil, err
@@ -110,7 +110,7 @@ func (s *deviceService) UpdateDevice(ctx context.Context, userID, deviceID uuid.
 
 	device, err := s.repo.Update(ctx, deviceID, userID, params)
 	if err != nil {
-		if !errors.Is(err, model.ErrConflict) && !errors.Is(err, model.ErrNotFound) {
+		if !errors.Is(err, model.ErrDeviceTypeConflict) && !errors.Is(err, model.ErrNotFound) {
 			s.log.Error("failed to update device", zap.String("device_id", deviceID.String()), zap.Error(err))
 		}
 		return nil, err
@@ -159,16 +159,14 @@ var macAddressPattern = regexp.MustCompile(
 // hardwareIDPattern bounds the non-MAC identifiers this accepts: hex digits,
 // hyphens and underscores, which covers a CoreBluetooth UUID and the serial
 // numbers devices publish over GATT. Deliberately narrow — the column is a
-// uniqueness key, not a free-text field.
+// hardware identifier, not a free-text field.
 var hardwareIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{8,64}$`)
 
 // normalizeMacAddress canonicalizes the identifier a client uses to claim a
 // piece of hardware.
 //
-// A MAC is rewritten to uppercase colon-separated form, so the unique index on
-// mac_address can be a plain index rather than an expression over
-// UPPER(mac_address), and so two callers writing the same address in different
-// cases still collide.
+// A MAC is rewritten to uppercase colon-separated form, so the same address
+// is stored the same way however the client writes it.
 //
 // Anything else that looks like a stable identifier is accepted as-is
 // (uppercased). This is not laxity: iOS never exposes a peripheral's MAC —
@@ -178,8 +176,8 @@ var hardwareIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{8,64}$`)
 // in the advertised name), then the platform handle, which is a real MAC on
 // Android and a CoreBluetooth UUID on iOS.
 //
-// The cost is that the same generic dongle paired from an iPhone and from an
-// Android phone can occupy two rows. Devices that publish their own serial —
+// The same generic dongle can therefore be stored under a different identifier
+// by an iPhone and an Android phone. Devices that publish their own serial —
 // RaceBox does — are unaffected, because rung one resolves identically on both
 // platforms.
 func normalizeMacAddress(raw string) (string, error) {
