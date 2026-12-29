@@ -90,7 +90,7 @@ func main() {
 		panic(err)
 	}
 
-	logger, err := zap.NewProduction()
+	logger, err := newLogger()
 	if err != nil {
 		panic(err)
 	}
