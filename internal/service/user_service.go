@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -14,6 +15,7 @@ import (
 // UserService defines business logic for user management.
 type UserService interface {
 	CreateUser(ctx context.Context, input model.CreateUserInput) (*model.User, error)
+	EnsureUser(ctx context.Context, firebaseUID string, signedInAt time.Time) (*model.User, error)
 	GetUserByFirebaseID(ctx context.Context, firebaseUID string) (*model.User, error)
 	DeleteUser(ctx context.Context, id uuid.UUID) error
 }
@@ -73,6 +75,40 @@ func (s *userService) CreateUser(ctx context.Context, input model.CreateUserInpu
 
 	s.log.Info("user created", zap.String("user_id", user.ID.String()), zap.String("firebase_uid", input.FirebaseAuthID))
 	return user, nil
+}
+
+// EnsureUser returns the account for a verified Firebase UID, creating it on
+// first sight. A deleted account comes back, without its data, only for a
+// sign-in made after the deletion: a token issued before it stays valid for up
+// to an hour and must not undo the delete.
+func (s *userService) EnsureUser(ctx context.Context, firebaseUID string, signedInAt time.Time) (*model.User, error) {
+	if firebaseUID == "" {
+		return nil, model.ErrBadRequest
+	}
+
+	user, err := s.repo.GetByFirebaseID(ctx, firebaseUID)
+	if !errors.Is(err, model.ErrNotFound) {
+		return user, err
+	}
+
+	deleted, err := s.repo.GetDeletedByFirebaseID(ctx, firebaseUID)
+	switch {
+	case err == nil:
+		if deleted.DeletedAt == nil || !signedInAt.After(*deleted.DeletedAt) {
+			return nil, model.ErrNotFound
+		}
+		user, err = s.repo.Restore(ctx, deleted.ID)
+	case errors.Is(err, model.ErrNotFound):
+		user, err = s.repo.Create(ctx, repository.CreateUserParams{FirebaseAuthID: firebaseUID})
+	default:
+		return nil, err
+	}
+
+	// A concurrent request created or restored the row first.
+	if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
+		return s.repo.GetByFirebaseID(ctx, firebaseUID)
+	}
+	return user, err
 }
 
 // GetUserByFirebaseID retrieves a non-deleted user by their Firebase UID.

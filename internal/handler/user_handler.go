@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -34,7 +35,7 @@ func (h *UserHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware, ad
 
 // CreateUser godoc
 // @Summary      Create a user record
-// @Description  Admin-only. Called by the Google Cloud Function on Firebase user creation.
+// @Description  Admin-only. Accounts are normally created by GET /api/v1/users/me.
 // @Tags         Users
 // @Accept       json
 // @Produce      json
@@ -74,7 +75,7 @@ func (h *UserHandler) createUser(c *gin.Context) {
 
 // GetMe godoc
 // @Summary      Get current user
-// @Description  Returns the user record associated with the authenticated Firebase token.
+// @Description  Returns the caller's user record, creating it on first request. 404 means the account was deleted and the caller has not signed in since.
 // @Tags         Users
 // @Produce      json
 // @Security     OAuth2Password
@@ -90,13 +91,13 @@ func (h *UserHandler) getMe(c *gin.Context) {
 		return
 	}
 
-	user, err := h.service.GetUserByFirebaseID(c.Request.Context(), token.UID)
+	user, err := h.service.EnsureUser(c.Request.Context(), token.UID, time.Unix(token.AuthTime, 0))
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		default:
-			h.log.Error("failed to get current user", zap.Error(err))
+			h.log.Error("failed to ensure current user", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		}
 		return

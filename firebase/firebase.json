@@ -1,27 +1,8 @@
 {
-  "functions": [
-    {
-      "source": "functions",
-      "codebase": "default",
-      "disallowLegacyRuntimeConfig": true,
-      "ignore": [
-        "venv",
-        ".git",
-        "firebase-debug.log",
-        "firebase-debug.*.log",
-        "*.local"
-      ],
-      "runtime": "python313"
-    }
-  ],
   "emulators": {
     "auth": {
       "host": "0.0.0.0",
       "port": 9099
-    },
-    "functions": {
-      "host": "0.0.0.0",
-      "port": 5001
     },
     "ui": {
       "host": "0.0.0.0",

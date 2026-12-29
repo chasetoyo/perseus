@@ -106,7 +106,7 @@ type User struct {
 	UpdatedAt      time.Time  `db:"updated_at"       json:"updated_at"`
 }
 
-// CreateUserInput is the payload sent by the GCF on user creation.
+// CreateUserInput is the payload of the admin-only POST /users.
 type CreateUserInput struct {
 	FirebaseAuthID string `json:"firebase_auth_id" binding:"required"`
 }
