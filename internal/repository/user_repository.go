@@ -235,6 +235,20 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("cascade vehicles: %w", err)
 	}
 
+	// The rest of the profile stays until a restore clears it, but the photo is a
+	// picture of a person, so it goes with the account.
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM profile_photos WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade profile photo: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx,
+		`UPDATE profiles SET profile_photo_url = NULL, updated_at = $1 WHERE user_id = $2`,
+		now, id,
+	); err != nil {
+		return fmt.Errorf("cascade profile photo url: %w", err)
+	}
+
 	// track_configs are accessed only through their parent tracks; since tracks are
 	// soft-deleted above, their configs become unreachable once Task 8's GetWithConfigs
 	// filter is applied. No direct cascade to track_configs is needed.

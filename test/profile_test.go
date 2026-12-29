@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -224,37 +229,99 @@ func TestProfile_IgnoresDemographicsFromOlderApps(t *testing.T) {
 	}
 }
 
-func TestUpdateProfilePhoto_Success(t *testing.T) {
+// photoRequest sends a photo request and returns the answer.
+func photoRequest(env *testEnv, method, path, token string, body []byte) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	env.router.ServeHTTP(w, req)
+	return w
+}
+
+func testPNG(t *testing.T, c color.Color) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
+func TestProfilePhoto_UploadReplaceFetchAndRemove(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)
-	dbUser := createFirebaseAndDBUser(t, env, adminUser)
-
-	createProfile(t, env, dbUser.IDToken, model.CreateProfileInput{
+	driver := createFirebaseAndDBUser(t, env, adminUser)
+	createProfile(t, env, driver.IDToken, model.CreateProfileInput{
 		FirstName: "Photo", LastName: "Test", Username: fmt.Sprintf("photo_%d", randomInt()),
 	})
+	servedAt := "/profiles/" + driver.InternalID.String() + "/photo"
 
-	photoInput := model.UpdateProfilePhotoInput{
-		ProfilePhotoURL: "https://storage.example.com/photos/test.jpg",
+	upload := func(c color.Color) string {
+		w := photoRequest(env, http.MethodPut, "/profile/photo", driver.IDToken, testPNG(t, c))
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+		var p model.Profile
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&p))
+		require.NotNil(t, p.ProfilePhotoURL)
+		assert.True(t, strings.HasPrefix(*p.ProfilePhotoURL, "/api/v1"+servedAt+"?v="), *p.ProfilePhotoURL)
+		return *p.ProfilePhotoURL
 	}
-	body, _ := json.Marshal(photoInput)
 
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/profile/photo", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+dbUser.IDToken)
-	req.Header.Set("Content-Type", "application/json")
-	env.router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, photoRequest(env, http.MethodGet, servedAt, driver.IDToken, nil).Code)
+	first := upload(color.White)
+	assert.Equal(t, first, upload(color.White), "the same photo keeps its URL")
+	assert.NotEqual(t, first, upload(color.Black), "a new photo gets a new URL")
 
-	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	// Any signed-in driver may see it, as with the profile itself. Nobody else.
+	w := photoRequest(env, http.MethodGet, servedAt, adminUser.IDToken, nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "image/jpeg", w.Header().Get("Content-Type"))
+	img, format, err := image.Decode(w.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "jpeg", format)
+	r, _, _, _ := img.At(16, 16).RGBA()
+	assert.Less(t, r, uint32(0x1000), "the second photo is the one served")
+	assert.Equal(t, http.StatusUnauthorized, photoRequest(env, http.MethodGet, servedAt, "", nil).Code)
 
-	var updated model.Profile
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&updated))
-	require.NotNil(t, updated.ProfilePhotoURL)
-	assert.Equal(t, "https://storage.example.com/photos/test.jpg", *updated.ProfilePhotoURL)
+	// Something that is not a photo changes nothing.
+	assert.Equal(t, http.StatusBadRequest,
+		photoRequest(env, http.MethodPut, "/profile/photo", driver.IDToken, []byte("<html>")).Code)
+	assert.Equal(t, http.StatusOK, photoRequest(env, http.MethodGet, servedAt, driver.IDToken, nil).Code)
 
-	t.Cleanup(func() {
-		env.firebaseDB.ExecContext(context.Background(),
-			"DELETE FROM profiles WHERE user_id = $1", dbUser.InternalID)
+	for range 2 { // removing twice is fine
+		w = photoRequest(env, http.MethodDelete, "/profile/photo", driver.IDToken, nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.NotContains(t, w.Body.String(), "profile_photo_url")
+	}
+	assert.Equal(t, http.StatusNotFound, photoRequest(env, http.MethodGet, servedAt, driver.IDToken, nil).Code)
+}
+
+func TestProfilePhoto_NeedsAProfile(t *testing.T) {
+	env := setupTestEnv(t)
+	driver := createFirebaseAndDBUser(t, env, createAdminFirebaseUser(t, env))
+	w := photoRequest(env, http.MethodPut, "/profile/photo", driver.IDToken, testPNG(t, color.White))
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestProfilePhoto_GoesWithTheAccount(t *testing.T) {
+	env := setupTestEnv(t)
+	driver := createFirebaseAndDBUser(t, env, createAdminFirebaseUser(t, env))
+	createProfile(t, env, driver.IDToken, model.CreateProfileInput{
+		FirstName: "Gone", LastName: "Soon", Username: fmt.Sprintf("gone_%d", randomInt()),
 	})
+	require.Equal(t, http.StatusOK,
+		photoRequest(env, http.MethodPut, "/profile/photo", driver.IDToken, testPNG(t, color.White)).Code)
+	require.Equal(t, http.StatusNoContent,
+		photoRequest(env, http.MethodDelete, "/users/"+driver.InternalID.String(), driver.IDToken, nil).Code)
+
+	var photos, urls int
+	require.NoError(t, env.firebaseDB.QueryRow(
+		`SELECT (SELECT count(*) FROM profile_photos WHERE user_id = $1),
+		        (SELECT count(profile_photo_url) FROM profiles WHERE user_id = $1)`,
+		driver.InternalID).Scan(&photos, &urls))
+	assert.Zero(t, photos)
+	assert.Zero(t, urls)
 }
 
 // createProfile is a test helper that creates a profile and asserts success.

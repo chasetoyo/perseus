@@ -112,6 +112,9 @@ type CreateUserInput struct {
 }
 
 // Profile represents the profiles table — user-supplied personal data.
+//
+// ProfilePhotoURL is a path on this server, absent when there is no photo. It
+// changes whenever the photo does, so a client can keep a copy keyed by it.
 type Profile struct {
 	ID              uuid.UUID `db:"id"                json:"id"`
 	UserID          uuid.UUID `db:"user_id"           json:"user_id"`
@@ -135,12 +138,6 @@ type UpdateProfileInput struct {
 	FirstName *string `json:"first_name" binding:"omitempty,max=100"`
 	LastName  *string `json:"last_name"  binding:"omitempty,max=100"`
 	Username  *string `json:"username"   binding:"omitempty,min=3,max=30"`
-}
-
-// UpdateProfilePhotoInput carries the new profile photo URL. The handler also
-// restricts the scheme to http or https, which the "url" tag does not.
-type UpdateProfilePhotoInput struct {
-	ProfilePhotoURL string `json:"profile_photo_url" binding:"required,url,max=2048"`
 }
 
 // ── Devices ───────────────────────────────────────────────────────────────────

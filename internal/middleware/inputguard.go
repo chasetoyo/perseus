@@ -23,6 +23,10 @@ const (
 	// 150 bytes a row, so 300,000 rows (the parser's limit, roughly eight hours
 	// at 10 Hz) is under 50 MB; this leaves room for loggers with wide rows.
 	ImportMaxBodyBytes int64 = 64 << 20 // 64 MiB
+
+	// ProfilePhotoMaxBodyBytes covers a 1024 pixel PNG, the largest thing the app
+	// sends: at four bytes a pixel it cannot pass 4 MiB by much.
+	ProfilePhotoMaxBodyBytes int64 = 5 << 20 // 5 MiB
 )
 
 // RouteBodyLimits raises the cap for routes that legitimately carry more data.
@@ -30,6 +34,7 @@ const (
 var RouteBodyLimits = map[string]int64{
 	"/api/v1/sessions/backfill": BackfillMaxBodyBytes,
 	"/api/v1/sessions/import":   ImportMaxBodyBytes,
+	"/api/v1/profile/photo":     ProfilePhotoMaxBodyBytes,
 }
 
 // BodyLimit rejects request bodies over the route's limit. A declared
