@@ -134,7 +134,7 @@ func (r *userRepository) Restore(ctx context.Context, id uuid.UUID) (*model.User
 	var user model.User
 	if err := tx.QueryRowxContext(ctx,
 		`UPDATE users SET deleted = false, deleted_at = NULL, updated_at = NOW()
-		 WHERE id = $1
+		 WHERE id = $1 AND deleted = true
 		 RETURNING id, firebase_auth_id, deleted, deleted_at, created_at, updated_at`,
 		id,
 	).StructScan(&user); err != nil {

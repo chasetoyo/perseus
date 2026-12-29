@@ -2376,7 +2376,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Admin-only. Called by the Google Cloud Function on Firebase user creation.",
+                "description": "Admin-only. Accounts are normally created by GET /api/v1/users/me.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2445,7 +2445,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Returns the user record associated with the authenticated Firebase token.",
+                "description": "Returns the caller's user record, creating it on first request. 404 means the account was deleted and the caller has not signed in since.",
                 "produces": [
                     "application/json"
                 ],
