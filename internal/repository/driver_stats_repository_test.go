@@ -89,6 +89,33 @@ func TestDriverStats_AddsUpEverySummarisedSession(t *testing.T) {
 	assert.InDelta(t, 8, *got.HighestScore, 0.001)
 	assert.InDelta(t, 7, *got.AverageScore, 0.001)
 	assert.False(t, got.Updating)
+
+	trackOf := func(config uuid.UUID) *uuid.UUID {
+		var id uuid.UUID
+		require.NoError(t, db.Get(&id, `SELECT track_id FROM track_configs WHERE id = $1`, config))
+		return &id
+	}
+	// Two layouts at one track are one entry, and the free drive has no track.
+	assert.Equal(t, model.DriverTrackTotalsList{
+		{SessionCount: 1, DistanceM: 4000, DrivingTimeMS: 400_000},
+		{TrackID: trackOf(configID), SessionCount: 2, DistanceM: 3000, DrivingTimeMS: 300_000, LapCount: 2},
+		{TrackID: trackOf(other), SessionCount: 2, DistanceM: 505, DrivingTimeMS: 50_000},
+	}, got.Tracks)
+}
+
+// Rows saved before the split by track must not be served without it.
+func TestDriverStats_ARowWithNoSplitCountsAsNotSaved(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	stats := repository.NewDriverStatsRepository(db)
+	userID := newUser(t, db)
+	require.NoError(t, stats.Refresh(ctx, userID))
+	_, err := db.Exec(`UPDATE driver_stats SET tracks = NULL WHERE user_id = $1`, userID)
+	require.NoError(t, err)
+
+	_, err = stats.Get(ctx, userID)
+
+	assert.ErrorIs(t, err, model.ErrNotFound)
 }
 
 func TestDriverStats_NewDriverHasZerosAndNoScores(t *testing.T) {
@@ -106,6 +133,8 @@ func TestDriverStats_NewDriverHasZerosAndNoScores(t *testing.T) {
 	assert.Zero(t, got.LapCount)
 	assert.Nil(t, got.HighestScore)
 	assert.Nil(t, got.AverageScore)
+	assert.NotNil(t, got.Tracks, "sent as an empty list, not null")
+	assert.Empty(t, got.Tracks)
 }
 
 func TestDriverStats_DeletingASessionWithNoLayoutUpdatesThemAtOnce(t *testing.T) {

@@ -233,7 +233,8 @@ CREATE TABLE public.driver_stats (
     layout_count integer NOT NULL,
     highest_score double precision,
     average_score double precision,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    tracks jsonb
 );
 
 
@@ -249,6 +250,13 @@ COMMENT ON COLUMN public.driver_stats.driving_time_ms IS 'Time above the moving-
 --
 
 COMMENT ON COLUMN public.driver_stats.lap_count IS 'Laps finished at the line, clean or not, except the out-lap and invalid laps.';
+
+
+--
+-- Name: COLUMN driver_stats.tracks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.driver_stats.tracks IS 'Totals per track, furthest driven first. No track_id is sessions with no track, such as free drives.';
 
 
 --
@@ -1550,4 +1558,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261225000002'),
     ('20261227000001'),
     ('20261228000001'),
-    ('20261228000002');
+    ('20261228000002'),
+    ('20261229000001');

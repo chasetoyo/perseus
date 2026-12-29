@@ -461,7 +461,7 @@
                         "OAuth2Password": []
                     }
                 ],
-                "description": "The driver's totals over every session that has been processed:\ndistance, time spent moving, laps, tracks, layouts, and the highest\nand average overall score.\n\nThe totals are saved and brought up to date after a session is\nprocessed, re-scored or deleted. updating is true while that is\nstill to come, so ask again shortly.\n\nlap_count is laps finished at the line, clean or not, except the\nout-lap and invalid laps. The scores are absent when no session has\none; free drives are never scored.",
+                "description": "The driver's totals over every session that has been processed:\ndistance, time spent moving, laps, tracks, layouts, and the highest\nand average overall score.\n\nThe totals are saved and brought up to date after a session is\nprocessed, re-scored or deleted. updating is true while that is\nstill to come, so ask again shortly.\n\nlap_count is laps finished at the line, clean or not, except the\nout-lap and invalid laps. The scores are absent when no session has\none; free drives are never scored.\n\ntracks splits the distance, time, laps and sessions by track, furthest\ndriven first. The entry with no track_id is sessions with no track, such\nas free drives.",
                 "produces": [
                     "application/json"
                 ],
@@ -3254,12 +3254,40 @@
                     "description": "TrackCount and LayoutCount are different: two layouts at one circuit are\none track and two layouts.",
                     "type": "integer"
                 },
+                "tracks": {
+                    "description": "Tracks is the same totals split by track, furthest driven first. The parts\nadd up to the totals above.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.DriverTrackTotals"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 },
                 "updating": {
                     "description": "Updating is true while a session is being processed or re-scored, so these\nnumbers are about to change and are worth asking for again.",
                     "type": "boolean"
+                }
+            }
+        },
+        "model.DriverTrackTotals": {
+            "type": "object",
+            "properties": {
+                "distance_m": {
+                    "type": "number"
+                },
+                "driving_time_ms": {
+                    "type": "integer"
+                },
+                "lap_count": {
+                    "type": "integer"
+                },
+                "session_count": {
+                    "type": "integer"
+                },
+                "track_id": {
+                    "description": "TrackID is absent for sessions with no track, such as free drives.",
+                    "type": "string"
                 }
             }
         },
