@@ -65,7 +65,7 @@ func (h *DeviceHandler) deviceAndUser(c *gin.Context) (uuid.UUID, uuid.UUID, boo
 // @Success      201     {object}  model.Device
 // @Failure      400     {object}  model.ErrorResponse
 // @Failure      401     {object}  model.ErrorResponse
-// @Failure      409     {object}  model.ErrorResponse  "\"device already paired\" when the hardware belongs to some account, \"device type already paired\" when it is this one's own"
+// @Failure      409     {object}  model.ErrorResponse  "\"device type already paired\" when this account already holds a device of this type, or another GPS device"
 // @Failure      500     {object}  model.ErrorResponse
 // @Router       /api/v1/devices [post]
 func (h *DeviceHandler) createDevice(c *gin.Context) {
@@ -213,13 +213,8 @@ func (h *DeviceHandler) respondDeviceError(c *gin.Context, err error, logMsg str
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "device not found"})
-	// Ordered before ErrConflict, and a separate case rather than a wrapped
-	// one: the client shows different copy for "unpair the one you have" than
-	// for "that hardware belongs to someone else".
 	case errors.Is(err, model.ErrDeviceTypeConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "device type already paired"})
-	case errors.Is(err, model.ErrConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": "device already paired"})
 	default:
 		h.log.Error(logMsg, zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})

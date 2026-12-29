@@ -29,12 +29,7 @@ var (
 	ErrLocked = errors.New("resource locked")
 
 	// ErrDeviceTypeConflict is the account already holding a device of this
-	// type, or another GPS device when this is one, as opposed to ErrConflict, which for devices means the hardware
-	// itself is paired somewhere — possibly to someone else.
-	//
-	// Two different problems with two different fixes: one is solved by
-	// unpairing your own device, the other cannot be solved by this user at
-	// all. Collapsing them into one 409 leaves the app unable to say which.
+	// type, or another GPS device when this is one. Unpairing it solves it.
 	ErrDeviceTypeConflict = errors.New("device type already paired")
 )
 

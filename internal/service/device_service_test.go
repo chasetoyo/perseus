@@ -19,8 +19,7 @@ import (
 // enforces. A fake that is laxer than the database lets a service test pass on
 // a request production would reject.
 type fakeDeviceRepo struct {
-	devices  map[uuid.UUID]*model.Device
-	macIndex map[string]uuid.UUID // mac address -> owning device id
+	devices map[uuid.UUID]*model.Device
 }
 
 // typeTaken reports whether a device of userID's other than id rules out
@@ -42,15 +41,11 @@ func (f *fakeDeviceRepo) typeTaken(id, userID uuid.UUID, deviceType model.Device
 
 func newFakeDeviceRepo() *fakeDeviceRepo {
 	return &fakeDeviceRepo{
-		devices:  make(map[uuid.UUID]*model.Device),
-		macIndex: make(map[string]uuid.UUID),
+		devices: make(map[uuid.UUID]*model.Device),
 	}
 }
 
 func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDeviceParams) (*model.Device, error) {
-	if _, exists := f.macIndex[params.MacAddress]; exists {
-		return nil, model.ErrConflict
-	}
 	if f.typeTaken(uuid.Nil, params.UserID, params.DeviceType) {
 		return nil, model.ErrDeviceTypeConflict
 	}
@@ -65,7 +60,6 @@ func (f *fakeDeviceRepo) Create(_ context.Context, params repository.CreateDevic
 		UpdatedAt:  now,
 	}
 	f.devices[d.ID] = d
-	f.macIndex[params.MacAddress] = d.ID
 	return d, nil
 }
 
@@ -93,12 +87,7 @@ func (f *fakeDeviceRepo) Update(_ context.Context, id, userID uuid.UUID, params 
 		return nil, model.ErrNotFound
 	}
 	if params.MacAddress != nil {
-		if owner, exists := f.macIndex[*params.MacAddress]; exists && owner != id {
-			return nil, model.ErrConflict
-		}
-		delete(f.macIndex, d.MacAddress)
 		d.MacAddress = *params.MacAddress
-		f.macIndex[d.MacAddress] = id
 	}
 	if params.DeviceType != nil {
 		if f.typeTaken(id, userID, *params.DeviceType) {
@@ -117,7 +106,6 @@ func (f *fakeDeviceRepo) Delete(_ context.Context, id, userID uuid.UUID) error {
 	if !ok || d.UserID != userID {
 		return model.ErrNotFound
 	}
-	delete(f.macIndex, d.MacAddress)
 	delete(f.devices, id)
 	return nil
 }
@@ -242,34 +230,19 @@ func TestCreateDevice_AcceptsNonMacHardwareIdentifiers(t *testing.T) {
 	}
 }
 
-// A hardware identifier is a uniqueness key, not a free-text field: the same
-// device claimed twice must still collide however it was identified.
-func TestCreateDevice_NonMacIdentifierIsStillUnique(t *testing.T) {
+// Drivers share hardware: a second account pairing the same device succeeds,
+// stored under the same normalized identifier.
+func TestCreateDevice_SameDeviceAcrossUsers(t *testing.T) {
 	t.Parallel()
-	repo := newFakeDeviceRepo()
-	svc := service.NewDeviceService(repo, nil)
+	svc := service.NewDeviceService(newFakeDeviceRepo(), nil)
 
-	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "rb-mini-0012345"))
+	first, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeVeepeak, "AA:BB:CC:DD:EE:FF"))
 	require.NoError(t, err)
 
-	_, err = svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "RB-Mini-0012345"))
-
-	assert.ErrorIs(t, err, model.ErrConflict)
-}
-
-func TestCreateDevice_DuplicateMac_ReturnsConflict(t *testing.T) {
-	t.Parallel()
-	repo := newFakeDeviceRepo()
-	svc := service.NewDeviceService(repo, nil)
-
-	_, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeRaceBoxMini, "AA:BB:CC:DD:EE:FF"))
+	second, err := svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeVeepeak, "aa-bb-cc-dd-ee-ff"))
 	require.NoError(t, err)
 
-	// A different user, same physical device — still rejected. A MAC address
-	// identifies real hardware, so it is unique across every account.
-	_, err = svc.CreateDevice(context.Background(), uuid.New(), createInput(model.DeviceTypeVeepeak, "aa:bb:cc:dd:ee:ff"))
-
-	assert.ErrorIs(t, err, model.ErrConflict)
+	assert.Equal(t, first.MacAddress, second.MacAddress)
 }
 
 func TestGetDevice_WrongUser_ReturnsNotFound(t *testing.T) {

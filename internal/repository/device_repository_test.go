@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -71,33 +72,21 @@ func TestDeviceRepository_RejectsUnsupportedDeviceType(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrBadRequest)
 }
 
-func TestDeviceRepository_MacAddressUniqueAcrossUsers(t *testing.T) {
+func TestDeviceRepository_SameDeviceAcrossUsers(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewDeviceRepository(db, zap.NewNop())
 	ctx := context.Background()
-	owner := newUser(t, db)
-	other := newUser(t, db)
 
-	_, err := repo.Create(ctx, repository.CreateDeviceParams{
-		UserID:     owner,
-		DeviceType: model.DeviceTypeRaceBoxMini,
-		DeviceName: "First",
-		MacAddress: "AA:BB:CC:DD:EE:03",
-	})
-	require.NoError(t, err)
-
-	// Same MAC, different account — rejected. This is what makes the index a
-	// bare unique index rather than one scoped by user_id.
-	_, err = repo.Create(ctx, repository.CreateDeviceParams{
-		UserID:     other,
-		DeviceType: model.DeviceTypeVeepeak,
-		DeviceName: "Claiming the same hardware",
-		MacAddress: "AA:BB:CC:DD:EE:03",
-	})
-	assert.ErrorIs(t, err, model.ErrConflict)
-	// And specifically *not* the type conflict: the two are different problems
-	// with different fixes, and the app shows different copy for each.
-	assert.NotErrorIs(t, err, model.ErrDeviceTypeConflict)
+	// Drivers share hardware, so two accounts may hold the same identifier.
+	for _, userID := range []uuid.UUID{newUser(t, db), newUser(t, db)} {
+		_, err := repo.Create(ctx, repository.CreateDeviceParams{
+			UserID:     userID,
+			DeviceType: model.DeviceTypeVeepeak,
+			DeviceName: "Shared adapter",
+			MacAddress: "AA:BB:CC:DD:EE:03",
+		})
+		require.NoError(t, err)
+	}
 }
 
 func TestDeviceRepository_OneDevicePerTypePerUser(t *testing.T) {
