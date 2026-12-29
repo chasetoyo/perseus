@@ -22,7 +22,7 @@ or deleted, and how a second device finds out.
 |---|---|
 | Pace benchmark | The driver's best from sessions that **started before** this one. A score only moves when that earlier history changes, and a re-score always gives the same answer. Setting a new best no longer lowers older sessions' Pace. |
 | Where jobs live | A Postgres table, `analysis_jobs`. A job is enqueued in the same transaction as the change that needs it. The Redis lock and the goroutine are gone; Redis is now only for rate limiting. |
-| Where jobs run | Inside an HTTP request to the API, `POST /internal/jobs/run`. There is no background loop. Cloud Tasks rings that endpoint whenever a job is enqueued, and Cloud Scheduler rings it every few minutes as a sweeper. Because the work happens inside a request, Cloud Run gives it CPU with no `--no-cpu-throttling`. |
+| Where jobs run | Inside an HTTP request to the API, `POST /internal/jobs/run`. There is no background loop. Cloud Tasks rings that endpoint whenever a job is enqueued, and Cloud Scheduler rings it hourly as a sweeper. Because the work happens inside a request, Cloud Run gives it CPU with no `--no-cpu-throttling`. |
 | Rollups | One row per driver × layout × vehicle × UTC day: that day's quickest clean lap, plus session and lap counts. |
 | Other devices | A change feed, `GET /api/v1/sessions/changes?since=`, that the app polls when it opens, returns to the foreground, or opens the sessions list. No push for now. |
 
@@ -86,7 +86,7 @@ Mechanics:
   with work left it rings the doorbell again and returns 200. Cloud Run's
   request timeout is 5 minutes, hence the cap. An error returns 500 and Cloud
   Tasks retries.
-* **Sweeper.** Cloud Scheduler calls the same endpoint every few minutes. It
+* **Sweeper.** Cloud Scheduler calls the same endpoint every hour. It
   recovers expired leases, lost doorbells and jobs whose retry task was never
   created.
 * **Auth.** The endpoint is not a Firebase route. It accepts only a Google
