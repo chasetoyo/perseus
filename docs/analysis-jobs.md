@@ -152,6 +152,9 @@ row and adds nothing up.
   the driver's next session change.
 * A migration that edits summaries or laps directly, without queuing jobs, must
   delete the affected `driver_stats` rows. The next read makes them again.
+* The row also keeps the same totals split by track (`tracks`). A row with no
+  split was saved before it existed; it counts as not saved, so the next read
+  makes it again.
 
 ## Change feed
 

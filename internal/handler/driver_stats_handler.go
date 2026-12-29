@@ -39,6 +39,10 @@ func (h *DriverStatsHandler) RegisterRoutes(router *gin.RouterGroup, middlewares
 // @Description  lap_count is laps finished at the line, clean or not, except the
 // @Description  out-lap and invalid laps. The scores are absent when no session has
 // @Description  one; free drives are never scored.
+// @Description
+// @Description  tracks splits the distance, time, laps and sessions by track, furthest
+// @Description  driven first. The entry with no track_id is sessions with no track, such
+// @Description  as free drives.
 // @Tags         Profiles
 // @Produce      json
 // @Security     OAuth2Password

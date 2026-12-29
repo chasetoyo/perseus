@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,10 +29,38 @@ type DriverStats struct {
 	LayoutCount int `db:"layout_count" json:"layout_count"`
 	// HighestScore and AverageScore are over scored sessions, 0-10. Absent when
 	// there are none.
-	HighestScore *float64  `db:"highest_score" json:"highest_score,omitempty"`
-	AverageScore *float64  `db:"average_score" json:"average_score,omitempty"`
-	UpdatedAt    time.Time `db:"updated_at"    json:"updated_at"`
+	HighestScore *float64 `db:"highest_score" json:"highest_score,omitempty"`
+	AverageScore *float64 `db:"average_score" json:"average_score,omitempty"`
+	// Tracks is the same totals split by track, furthest driven first. The parts
+	// add up to the totals above.
+	Tracks    DriverTrackTotalsList `db:"tracks"     json:"tracks"`
+	UpdatedAt time.Time             `db:"updated_at" json:"updated_at"`
 	// Updating is true while a session is being processed or re-scored, so these
 	// numbers are about to change and are worth asking for again.
 	Updating bool `db:"updating" json:"updating"`
+}
+
+// DriverTrackTotals is one track's share of a driver's all-time totals.
+type DriverTrackTotals struct {
+	// TrackID is absent for sessions with no track, such as free drives.
+	TrackID       *uuid.UUID `json:"track_id,omitempty"`
+	SessionCount  int        `json:"session_count"`
+	DistanceM     float64    `json:"distance_m"`
+	DrivingTimeMS int64      `json:"driving_time_ms"`
+	LapCount      int        `json:"lap_count"`
+}
+
+// DriverTrackTotalsList reads the saved split from its jsonb column.
+type DriverTrackTotalsList []DriverTrackTotals
+
+// Scan implements sql.Scanner.
+func (l *DriverTrackTotalsList) Scan(src any) error {
+	switch v := src.(type) {
+	case []byte:
+		return json.Unmarshal(v, l)
+	case string:
+		return json.Unmarshal([]byte(v), l)
+	default:
+		return fmt.Errorf("driver track totals: cannot read %T", src)
+	}
 }

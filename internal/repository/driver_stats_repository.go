@@ -36,11 +36,11 @@ func (r *driverStatsRepository) Get(ctx context.Context, userID uuid.UUID) (*mod
 	// analysis_jobs holds only unfinished work, so the EXISTS stays cheap.
 	err := r.db.GetContext(ctx, &s, `
 		SELECT user_id, session_count, scored_session_count, distance_m, driving_time_ms,
-		       lap_count, track_count, layout_count, highest_score, average_score, updated_at,
+		       lap_count, track_count, layout_count, highest_score, average_score, tracks, updated_at,
 		       EXISTS (SELECT 1 FROM analysis_jobs j
 		               WHERE j.user_id = driver_stats.user_id AND j.status = 'pending') AS updating
 		FROM driver_stats
-		WHERE user_id = $1`, userID)
+		WHERE user_id = $1 AND tracks IS NOT NULL`, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, model.ErrNotFound
 	}
@@ -73,27 +73,38 @@ func (r *driverStatsRepository) Refresh(ctx context.Context, userID uuid.UUID) e
 // the moving time back. 2.2369362920544 is mph per metre a second.
 const refreshDriverStatsSQL = `
 	WITH mine AS (
-		SELECT s.id, s.track_config_id, ss.total_distance_m, ss.avg_speed_mph, ss.score_overall
+		SELECT tc.track_id, tc.id AS config_id, ss.score_overall,
+		       COALESCE(ss.total_distance_m, 0) AS distance_m,
+		       COALESCE(ss.total_distance_m / (NULLIF(ss.avg_speed_mph, 0) / 2.2369362920544) * 1000, 0)
+		           AS driving_time_ms,
+		       (SELECT COUNT(*)
+		        FROM laps l
+		        WHERE l.session_id = s.id AND l.lap_number > 0 AND l.ended_at IS NOT NULL
+		          AND l.duration_ms > 0 AND l.quality <> 'invalid') AS lap_count
 		FROM sessions s
 		JOIN session_summaries ss ON ss.session_id = s.id
+		LEFT JOIN track_configs tc ON tc.id = s.track_config_id
 		WHERE s.user_id = $1 AND s.deleted = false
+	), by_track AS (
+		SELECT track_id, COUNT(*) AS session_count, SUM(distance_m) AS distance_m,
+		       ROUND(SUM(driving_time_ms)) AS driving_time_ms, SUM(lap_count) AS lap_count
+		FROM mine
+		GROUP BY track_id
 	)
 	INSERT INTO driver_stats (
 		user_id, session_count, scored_session_count, distance_m, driving_time_ms,
-		lap_count, track_count, layout_count, highest_score, average_score, updated_at
+		lap_count, track_count, layout_count, highest_score, average_score, tracks, updated_at
 	)
 	SELECT $1, COUNT(*), COUNT(m.score_overall),
-	       COALESCE(SUM(m.total_distance_m), 0),
-	       COALESCE(ROUND(SUM(
-	           m.total_distance_m / (NULLIF(m.avg_speed_mph, 0) / 2.2369362920544) * 1000)), 0),
-	       (SELECT COUNT(*)
-	        FROM laps l JOIN mine ON mine.id = l.session_id
-	        WHERE l.lap_number > 0 AND l.ended_at IS NOT NULL
-	          AND l.duration_ms > 0 AND l.quality <> 'invalid'),
-	       COUNT(DISTINCT tc.track_id), COUNT(DISTINCT tc.id),
-	       MAX(m.score_overall), AVG(m.score_overall), clock_timestamp()
+	       COALESCE(SUM(m.distance_m), 0),
+	       COALESCE(ROUND(SUM(m.driving_time_ms)), 0),
+	       COALESCE(SUM(m.lap_count), 0),
+	       COUNT(DISTINCT m.track_id), COUNT(DISTINCT m.config_id),
+	       MAX(m.score_overall), AVG(m.score_overall),
+	       (SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.distance_m DESC, t.track_id), '[]')
+	        FROM by_track t),
+	       clock_timestamp()
 	FROM mine m
-	LEFT JOIN track_configs tc ON tc.id = m.track_config_id
 	ON CONFLICT (user_id) DO UPDATE SET
 		session_count        = EXCLUDED.session_count,
 		scored_session_count = EXCLUDED.scored_session_count,
@@ -104,6 +115,7 @@ const refreshDriverStatsSQL = `
 		layout_count         = EXCLUDED.layout_count,
 		highest_score        = EXCLUDED.highest_score,
 		average_score        = EXCLUDED.average_score,
+		tracks               = EXCLUDED.tracks,
 		updated_at           = EXCLUDED.updated_at`
 
 // refreshDriverStats runs inside the caller's transaction. The lock comes in a
