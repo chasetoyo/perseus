@@ -35,10 +35,83 @@ pinned to one instance so those stay correct. See "Scaling up" before changing t
   * **General > Web API key**.
 * Run Terminal commands from the repo root.
 
+## Cheapest option: Postgres on a free VM
+
+`DB_MODE=vm` replaces Cloud SQL (about $10 a month) with Postgres 17 on an `e2-micro` VM,
+inside Google's free tier in `us-west1`, `us-central1` and `us-east1`. Expect $0 to $4 a
+month: Google's free-tier page says the VM's external IP is free, other sources say it
+costs about $3.65. The free allowance is one such VM per billing account.
+
+```sh
+export PROJECT_ID=your-gcp-project-id
+export FIREBASE_SA_FILE=./firebase-sa.json
+DB_MODE=vm deploy/gcp/setup.sh
+```
+
+Use this in place of the command in step 2, and **pass `DB_MODE=vm` on every re-run**: the
+default is Cloud SQL, which bills. Do not set `GCP_EXTERNAL_DB`. Every other step is the same.
+
+What it creates: the private network, the VM (30 GB standard disk, fixed private address
+`10.10.0.10`), and a private backup bucket named `PROJECT_ID-perseus-db-backups`. Postgres
+accepts only TLS connections from the app's subnet. SSH works only through Google's IAP.
+Security updates install themselves, and the VM reboots at 11:00 UTC when one needs it.
+
+What you give up: there is no failover, so the app is down while the VM is. Backups are
+nightly, so a lost disk can lose up to a day of data. With 1 GB of RAM and a shared CPU,
+large imports may be slow.
+
+**Backups** run at 10:00 UTC and are kept for 30 days. Nothing alerts you if they stop, and
+old ones still expire, so check now and then that last night's file is there:
+
+```sh
+gcloud storage ls -l gs://$PROJECT_ID-perseus-db-backups
+```
+
+To take one now, or to see why one failed:
+
+```sh
+gcloud compute ssh perseus-db --zone us-west1-b --tunnel-through-iap
+sudo systemctl start perseus-backup
+sudo journalctl -u perseus-backup -n 50
+```
+
+**Test a restore before launch**, on your own machine:
+
+```sh
+gcloud storage cp gs://$PROJECT_ID-perseus-db-backups/FILE.dump restore.dump
+docker run --rm -d --name pg-restore -e POSTGRES_PASSWORD=pw postgres:17-alpine
+sleep 5
+docker exec -i pg-restore pg_restore -U postgres -d postgres --no-owner --exit-on-error < restore.dump
+docker exec pg-restore psql -U postgres -c 'select count(*) from sessions'
+docker stop pg-restore
+```
+
+**To restore production**, copy the dump to the VM and load it into a new database, so the
+damaged one is still there if you need it. First stop the API from writing, by pausing the
+app or accepting that anything written meanwhile is lost.
+
+```sh
+gcloud compute scp restore.dump perseus-db:/tmp/ --zone us-west1-b --tunnel-through-iap
+gcloud compute ssh perseus-db --zone us-west1-b --tunnel-through-iap
+# then, on the VM:
+chmod 644 /tmp/restore.dump
+sudo -u postgres createdb -O perseus perseus_restored
+sudo -u postgres pg_restore --no-owner --role=perseus --exit-on-error -d perseus_restored /tmp/restore.dump
+sudo systemctl restart postgresql@17-main   # drops the app's open connections
+sudo -u postgres psql -c 'ALTER DATABASE perseus RENAME TO perseus_damaged' \
+  -c 'ALTER DATABASE perseus_restored RENAME TO perseus'
+```
+
+If the rename says the database is in use, the app reconnected: repeat the last two commands.
+
+**To move to Cloud SQL later:** take a backup, delete the `perseus-database-url` secret, run
+`setup.sh` with `DB_MODE=cloudsql`, and restore the backup into the new instance. The script
+refuses to run in `vm` mode while that secret points at another database.
+
 ## Free option: an external Postgres instead of Cloud SQL
 
-Cloud SQL is the only part of this setup that costs real money (about $10 a month,
-whatever your traffic). Cloud Run, Cloud Tasks, Cloud Scheduler, Secret Manager and
+For most uses, prefer the VM above: it has far more room. Cloud SQL is the only part of
+the default setup that costs real money (about $10 a month, whatever your traffic). Cloud Run, Cloud Tasks, Cloud Scheduler, Secret Manager and
 Artifact Registry all sit inside Google's free tiers at one-person scale. So for a
 personal or testing deploy, host Postgres somewhere with a free plan and run the setup
 script with `DB_MODE=external`:
@@ -66,11 +139,13 @@ script with `DB_MODE=external`:
 
 What you give up: the database is reached over the public internet (TLS only) instead
 of a private network, backups and restore are whatever the provider's free plan offers,
-and free plans are small (roughly 0.5 GB; telemetry is bulky, so measure how much a
-session takes before relying on it). A free database may also sleep when idle, so the
-first request after a quiet spell is slow. These limits are as I remember them, so
-check the provider's current plan. `DB_MAX_CONNS` defaults to 5 here, since free plans
-allow few connections.
+and free plans are small. **Neon's free plan stops accepting writes at 1 GB per project**
+(December 2026). A development database with 147 sessions measured 792 MB, about 5.4 MB
+a session, so expect room for fewer than 200 sessions. A free database also sleeps when
+idle, so the first request after a quiet spell is slow, and its monthly compute hours are
+limited: keep the job sweeper (step 5a) hourly, since calling it every 5 minutes would
+keep the database awake. Check the provider's current plan. `DB_MAX_CONNS` defaults to 5
+here, since free plans allow few connections.
 
 Cloud Run still needs billing enabled on the Google Cloud project, but at this scale it
 should not charge. Set the budget alert in step 8 anyway.
@@ -102,11 +177,14 @@ deploy/gcp/setup.sh
 It asks for the Firebase Web API key (hidden input), then creates the private
 network, database, secrets, service accounts, registries, GitHub trust, and the
 Cloud Run service with its Redis sidecar. Re-running is safe and keeps the API
-version that's currently deployed. Optional overrides:
+version that's currently deployed. As written this creates Cloud SQL, which bills; for the
+free VM add `DB_MODE=vm` (see "Cheapest option" above). Optional overrides:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `REGION` | `us-west1` | Where everything runs |
+| `DB_MODE` | `cloudsql` | Where Postgres lives: `cloudsql`, `vm` or `external` |
+| `DB_ZONE` | `REGION-b` | Zone of the VM, `DB_MODE=vm` only |
 | `DB_TIER` | `db-f1-micro` | Database size. The cheapest tier has shared CPU, no uptime guarantee, and 25 connections total. Move up with `gcloud sql instances patch perseus-db --tier=db-g1-small` |
 | `DB_MAX_CONNS` | `8` | Connections the API may open. A deploy briefly runs two versions, so keep 2 x this under the tier's limit |
 | `MIN_INSTANCES` | `0` | `0` = free when idle, but the first request after a quiet spell takes a few seconds. `1` keeps one warm (about $18 a month more) |
@@ -161,9 +239,10 @@ gcloud projects add-iam-policy-binding $PROJECT_ID \
 gcloud iam service-accounts add-iam-policy-binding $JOBS_SA \
   --member serviceAccount:$API_SA --role roles/iam.serviceAccountUser
 
-# Sweeper every 5 minutes.
+# Sweeper, hourly. A backup only: Cloud Tasks triggers each job when it is enqueued.
+# This catches jobs whose trigger failed or whose instance died mid-run.
 gcloud scheduler jobs create http perseus-jobs-sweeper --location $REGION \
-  --schedule "*/5 * * * *" --http-method POST \
+  --schedule "0 * * * *" --http-method POST \
   --uri "$SERVICE_URL/internal/jobs/run" \
   --oidc-service-account-email $JOBS_SA --oidc-token-audience "$SERVICE_URL"
 
@@ -222,12 +301,34 @@ gcloud billing budgets create --billing-account=ACCOUNT_ID \
 |---|---|
 | Deploy | Actions > Deploy > Run workflow, on `main`. |
 | Roll back | `gcloud run revisions list --service perseus-api --region us-west1`, then `gcloud run services update-traffic perseus-api --region us-west1 --to-revisions=REVISION=100` (instant; the database isn't rolled back, so keep migrations additive) |
-| Logs | Cloud Console > Cloud Run > perseus-api > Logs |
+| Logs | Cloud Console > Cloud Run > perseus-api > Logs. Commands and database logs: "Logs" below |
 | Scale limits | **Keep `--max-instances=1`** while Redis is a sidecar. To go beyond one instance, follow "Scaling up" below first. |
 | Bigger database | `gcloud sql instances patch perseus-db --tier=db-g1-small` (restarts the database for a minute or so). Raise `DB_MAX_CONNS` afterwards if you like. |
 | Change a secret | `printf '%s' NEW \| gcloud secrets versions add NAME --data-file=-`, then `gcloud run services update perseus-api --region us-west1 --update-env-vars=ROTATED=$(date +%s)` to start a new revision |
 | Rate limit | `--update-env-vars=RATE_LIMIT=300-M` (format: `count-S/M/H`) |
-| Restore the DB | Cloud SQL keeps 7 daily backups plus point-in-time recovery. Console > SQL > perseus-db > Backups |
+| Restore the DB | With `DB_MODE=vm`, see "Cheapest option" above. Cloud SQL keeps 7 daily backups plus point-in-time recovery. Console > SQL > perseus-db > Backups |
+
+## Logs
+
+**API.** Cloud Run sends everything the API prints to Cloud Logging; there is nothing to
+set up. Each entry carries a `severity`, so the console's severity filter works.
+
+```sh
+gcloud run services logs read perseus-api --region us-west1 --limit 100
+
+# errors only
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="perseus-api" AND severity>=ERROR' --limit 50
+```
+
+**Database, with `DB_MODE=vm`.** These stay on the VM and are not sent to Cloud Logging. They
+hold errors, failed logins, restarts and queries slower than 1 second (bound values left out).
+
+```sh
+gcloud compute ssh perseus-db --zone us-west1-b --tunnel-through-iap
+sudo tail -f /var/log/postgresql/postgresql-17-main.log
+```
+
+**Database, with Cloud SQL.** Cloud Console > SQL > perseus-db > Logs.
 
 ## Monthly cost
 
@@ -246,6 +347,7 @@ before tax, for a small app with light traffic. Check the
 
 Choices that change it:
 
+* **`DB_MODE=vm`**: removes the three database lines above. Total **about $0 to $5**.
 * **`MIN_INSTANCES=1`** (always one warm instance, no cold starts): about **+$18**.
 * **`db-g1-small`**: about **$25.55** instead of $7.70 (+$18). Still shared CPU and not covered by Google's uptime guarantee.
 * **`db-custom-1-3840`** (dedicated CPU, covered by the SLA): about **$49** (+$41).
