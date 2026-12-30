@@ -23,7 +23,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o perseus ./cm
 FROM alpine:3.25
 
 # Install required packages
-RUN apk --no-cache add ca-certificates tzdata \
+# The upgrade pulls in security fixes released after the base image was built.
+RUN apk --no-cache upgrade \
+    && apk --no-cache add ca-certificates tzdata \
     && addgroup -S app && adduser -S -G app app
 
 # Set the working directory
