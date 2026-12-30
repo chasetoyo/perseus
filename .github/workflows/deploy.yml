@@ -125,7 +125,9 @@ jobs:
             --update-env-vars "COMMIT_SHA=${SHA}" \
             --remove-env-vars SERVICE_VERSION
 
+      # /health answers 503, naming the culprit, while the database, Firebase Auth
+      # or Redis is unusable.
       - name: Smoke test
         run: |
           URL="$(gcloud run services describe perseus-api --region "${REGION}" --format='value(status.url)')"
-          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "${URL}/health"
+          curl --fail-with-body --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "${URL}/health"

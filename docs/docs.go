@@ -2898,7 +2898,7 @@ const docTemplate = `{
         },
         "/health": {
             "get": {
-                "description": "Returns a simple status to indicate the service is up",
+                "description": "Checks that the database, Firebase Auth and Redis are usable, and says which one is not. The answer is reused for a few seconds.",
                 "produces": [
                     "application/json"
                 ],
@@ -2910,7 +2910,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/main.healthResponse"
+                            "$ref": "#/definitions/health.Report"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/health.Report"
                         }
                     }
                 }
@@ -2938,11 +2944,23 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "main.healthResponse": {
+        "health.Report": {
             "type": "object",
             "properties": {
+                "checks": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "example": {
+                        "auth": "ok",
+                        "database": "ok",
+                        "redis": "ok"
+                    }
+                },
                 "status": {
-                    "type": "string"
+                    "type": "string",
+                    "example": "ok"
                 }
             }
         },

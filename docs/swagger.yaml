@@ -1,8 +1,17 @@
 basePath: /
 definitions:
-  main.healthResponse:
+  health.Report:
     properties:
+      checks:
+        additionalProperties:
+          type: string
+        example:
+          auth: ok
+          database: ok
+          redis: ok
+        type: object
       status:
+        example: ok
         type: string
     type: object
   main.versionResponse:
@@ -3729,14 +3738,19 @@ paths:
       - Vehicles
   /health:
     get:
-      description: Returns a simple status to indicate the service is up
+      description: Checks that the database, Firebase Auth and Redis are usable, and
+        says which one is not. The answer is reused for a few seconds.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.healthResponse'
+            $ref: '#/definitions/health.Report'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/health.Report'
       summary: Service health check
       tags:
       - Diagnostics

@@ -52,7 +52,7 @@ set-version:
 swagger:
 	@echo "Generating Swagger documentation..."
 # 	$(SWAG) init -g cmd/api/main.go -o docs
-	$(SWAG) init -d cmd/api/,internal/handler,internal/model -g main.go -o docs
+	$(SWAG) init -d cmd/api/,internal/handler,internal/model,internal/health -g main.go -o docs
 
 # Clean build files
 clean:

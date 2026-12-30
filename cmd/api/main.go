@@ -21,6 +21,7 @@ import (
 	"perseus/internal/config"
 	"perseus/internal/db"
 	"perseus/internal/handler"
+	"perseus/internal/health"
 	"perseus/internal/jobs"
 	"perseus/internal/middleware"
 	"perseus/internal/repository"
@@ -50,25 +51,39 @@ import (
 // @tokenUrl /api/v1/auth/login
 // @scope.openid openid
 
+const (
+	// healthTimeout covers Firebase's first call on a cold instance, which also
+	// fetches an access token.
+	healthTimeout = 3 * time.Second
+	// healthTTL is shorter than any sensible probe interval, so a probe always
+	// gets a fresh answer.
+	healthTTL = 5 * time.Second
+)
+
 type versionResponse struct {
 	Service string `json:"service"`
 	Version string `json:"version"`
 	Commit  string `json:"commit,omitempty"`
 }
 
-type healthResponse struct {
-	Status string `json:"status"`
-}
-
 // Health godoc
 // @Summary      Service health check
-// @Description  Returns a simple status to indicate the service is up
+// @Description  Checks that the database, Firebase Auth and Redis are usable, and says which one is not. The answer is reused for a few seconds.
 // @Tags         Diagnostics
 // @Produce      json
-// @Success      200  {object}  healthResponse
+// @Success      200  {object}  health.Report
+// @Failure      503  {object}  health.Report
 // @Router       /health [get]
-func healthHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, healthResponse{Status: "ok"})
+func healthHandler(checker *health.Checker) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		report := checker.Report()
+		status := http.StatusOK
+		if !report.Healthy() {
+			status = http.StatusServiceUnavailable
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(status, report)
+	}
 }
 
 // Version godoc
@@ -160,6 +175,15 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(middleware.Logger(logger))
+
+	// Before the rate limiter, which needs Redis: with Redis down it would answer
+	// 500 before the check could say so. The checker limits its own work instead.
+	router.GET("/health", healthHandler(health.NewChecker(map[string]health.Check{
+		"database": health.Database(database),
+		"auth":     health.Auth(authClient),
+		"redis":    health.Redis(redisClient),
+	}, healthTimeout, healthTTL, logger)))
+
 	router.Use(middleware.RateLimitBehindProxy(rateLimiter, cfg.TrustedProxyHops))
 
 	// After rate limiting, so a flood is turned away before any body is read.
@@ -169,7 +193,6 @@ func main() {
 	// Trace, g-g and list payloads compress 5-10x; Cloud Run does not do it for us.
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 
-	router.GET("/health", healthHandler)
 	router.GET("/version", versionHandler(cfg.ServiceName, cfg.ServiceVersion, cfg.CommitSHA))
 	// API docs are for local development only; production does not publish them.
 	if cfg.Environment != "production" {

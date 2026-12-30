@@ -272,10 +272,26 @@ URL=$(gcloud run services describe perseus-api --region us-west1 --format='value
 deploy/gcp/verify.sh "$URL"
 ```
 
-It checks that `/health` is up, protected routes reject missing and fake tokens, and
+It checks that `/health` is OK, protected routes reject missing and fake tokens, and
 that a caller **cannot dodge the rate limit by faking `X-Forwarded-For`**. All four
 lines must say `PASS`. That last check matters: it confirms Cloud Run's header
 behavior matches what the limiter assumes (see "Known gaps").
+
+### What `/health` checks
+
+It reads from the database, asks Firebase Auth to look up a user, and pings Redis. If
+all three work it returns 200, and otherwise 503 with the failing one marked:
+
+```json
+{"status":"unavailable","checks":{"auth":"ok","database":"unavailable","redis":"ok"}}
+```
+
+The reason is in the logs: search for `health check failed`. The endpoint is public, so it never
+returns the reason, and it reuses an answer for 5 seconds.
+
+Point uptime monitoring at it, but **not a Cloud Run liveness probe**: that would restart a
+working server because Firebase or the database had a bad minute. The service has no
+liveness probe today; Cloud Run's default startup probe only checks that the port is open.
 
 ## 7. Point the app at it
 
