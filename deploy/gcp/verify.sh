@@ -15,16 +15,17 @@ check() { # check "description" expected actual
 
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-check "health endpoint is up" 200 "$(code "${URL}/health")"
+check "service and its database, auth and Redis are healthy" 200 "$(code "${URL}/health")"
 check "protected route rejects a request with no token" 401 "$(code "${URL}/api/v1/tracks")"
 check "protected route rejects a garbage token" 401 \
   "$(code -H 'Authorization: Bearer not-a-real-token' "${URL}/api/v1/tracks")"
 
 # A caller can put anything in X-Forwarded-For, so if the limiter trusted it, every
 # request here would look like a different client and would never hit 429.
+# /version, because /health is not rate limited.
 limited=0
 for i in $(seq 1 $((LIMIT + 25))); do
-  c="$(code -H "X-Forwarded-For: 198.51.100.$(((i % 250) + 1))" "${URL}/health")"
+  c="$(code -H "X-Forwarded-For: 198.51.100.$(((i % 250) + 1))" "${URL}/version")"
   if [ "$c" = "429" ]; then limited=1; break; fi
 done
 check "rate limit cannot be bypassed by spoofing X-Forwarded-For" 1 "${limited}"
