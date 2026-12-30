@@ -3,16 +3,34 @@ updates:
   - package-ecosystem: gomod
     directory: "/"
     schedule:
-      interval: weekly
-    # Patch updates merge themselves (dependabot-auto-merge.yml), so give a
-    # hijacked release time to be caught. Security updates skip this wait.
+      interval: daily
+    # Minor and patch updates merge themselves (dependabot-auto-merge.yml), so
+    # give a hijacked release time to be caught. Security updates skip this wait.
     cooldown:
       default-days: 7
+    # Majors stay single and wait for a human, so leave room for them: at the
+    # limit, Dependabot silently stops opening pull requests.
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: "/"
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
