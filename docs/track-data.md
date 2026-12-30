@@ -15,7 +15,7 @@ Measured from `internal/db/migrations/20260402000002_seed_tracks.sql` —
 | `finish_line` | 4 | 0% |
 
 Configs are not broadly missing, and neither are split lines or corners. The
-gaps are the driving line on half of them, length on four fifths, and every
+gaps are the driving line on half of them, length on four fifths (since filled, see below), and every
 track outside the US.
 
 `finish_line` being empty is presumably deliberate — on a closed circuit the
@@ -36,28 +36,95 @@ DELETE while the rows stay recoverable. The migration's own comment carries the
 one-line recovery SQL, and `scripts/catalog_health.sql` lists what each retired
 row is still missing.
 
-## Why `length_m` is not derived from `sample_driving_line`
+## Where `length_m` comes from
 
-It was the obvious backfill and it does not survive checking.
+Length belongs to the layout: `track_configs.length_m`, which is what the app shows.
+`tracks.length_m` is one published figure for the venue, and says nothing about its
+other layouts.
 
-The seeded driving lines average ~25 points for a ~2.8km circuit — roughly
-110m between points — so summing the chords cuts the inside of every corner.
-Validated against the 24 single-config tracks that have both a driving line
-and a stated track length:
+Migration `20261230000002` gave every live layout with a driving line a length: 196
+had none. They are measured along the line **following its curve handles**, which is
+what `service.LapLine` does. An earlier attempt joined the points with straight
+chords, came out a median 4.8% short, and was rightly dropped. Following the curves,
+the 162 layouts that already had a length come out a median 1.0% short, and 118 of
+them are within 3%. The rest of the gap is mostly that a lap cuts inside the centre
+of the road.
 
-* median **−4.8%**, mean −6.0%
-* worst: Blackhawk Farms, 23 points, **2660m derived against 3140m stated
-  (−15.3%)**
-* best agreement comes from the denser lines (34–38 points, within ~2%)
+The lines were checked by drawing them over USGS aerial photos. They sit on the
+tarmac, so where a stated length was more than 5% away, the stated one was wrong and
+the measured one replaced it (27 layouts: Blackhawk 3140m to 2728m, Thunderhill West
+4828m to 2655m, and so on).
 
-A length that wrong, served as fact, is worse than the NULL it replaced. So
-`20260802000002_backfill_config_length.sql` copies the track's stated length
-onto its config **only where exactly one live config exists**, which is
-unambiguous — 54 configs. The rest stay NULL until telemetry can measure them.
+* The main layout, and its mirror, take the track's published length when it is
+  within 3% of the line, unless that would rank it wrongly against its siblings.
+* Not replaced: Charlotte's quarter mile oval (ovals are quoted by convention),
+  and Texas World (see below).
+* Carolina West takes the 0.987 mi (1588m) its own site gives; the seed said 1700m.
+  Half its corners are off its line, so the corners still need fixing.
+* G2 Motorsports Park is not visible in the photos, so its three are unchecked.
+* Compared with public records (Wikipedia, Wikidata, track sites, December 2026), 45
+  of the filled lengths have a public figure: 39 are within 5%, 28 within 3%. The six
+  that are not: Nashville road course and oval, Iowa, Buttonwillow Race 13, Monticello
+  Full and G2 Long.
+* Published figures are often rounded up. Lap-timing sites list Blackhawk at 1.71 mi,
+  Thunderhill West at 1.65 and Grattan at 1.81, as measured here, against 1.95, 2.0
+  and 2.0 published. Measured lengths that no public source backs: Nelson Ledges,
+  Jennings, Hastings, Canaan, Inde 1, Sebring School, VIR Patriot and Grand East.
+* Spring Mountain "SM Long 5km" draws an 8.3km lap, about 5 **miles**. The length is
+  now 8316m; the name is probably a typo and is unchanged.
 
-The broader lesson: these lines are good enough to *draw* a track map, and not
-good enough to *measure* one. Anything that needs real distance should use
-uploaded session samples, which arrive at 10Hz rather than every 110m.
+## Layouts traced from aerial photos
+
+A layout with no `sample_driving_line` is drawn by joining its corner apexes with
+straight chords, which looks like a run of sharp angles. Migration
+`20261230000002` gives 41 of them a real line, traced over the USGS National Map
+imagery (`basemap.nationalmap.gov`, `USGSImageryOnly`, and the newer
+`imagery.nationalmap.gov` NAIP photos). US government imagery is public domain, so
+it carries none of the ODbL question that blocks OpenStreetMap.
+
+| Track | Traced | Stated | |
+|---|---|---|---|
+| Palmer (both ways) | 3690m | 3680m | +0.3% |
+| Musselman (both ways) | 1268m | 1279m | −0.9% |
+| Miami | 5385m | 5412m | −0.5%, stated kept |
+| Roebling Road | 3209m | 3250m | −1.3%, stated kept |
+| Pueblo | 3477m | 3540m | −1.8%, stated kept |
+| Inde South (both ways) | 2358m | 2400m | −1.8%, stated kept |
+| Texas World (8 layouts) | 1699–5090m | 1600–4960m | −2.4% to +3.0%, 1 Mile +6.2%, stated kept |
+| Apple Valley | 1184m | 1250m | −5.3%, replaced |
+| Club Motorsports | 3655m | 4000m | −8.6%, replaced |
+| La Junta | 2038m | 2411m | −15.5%, replaced |
+| Inde North (both ways) | 1254m | 1900m | −34%, replaced |
+| The Balcony | 400m | 120m | replaced |
+| Inde 3, 4 and 5 | 3568–3579m | none | |
+| Lake Garnett | 4209m | none | |
+| Podium Club | 3597m | none | |
+| The Motor Enclave | 2795m | none | |
+| Firebird East / West | 1987m / 1799m | none | |
+| Bondurant-Radford | 1671m | none | |
+| USA International (both ways) | 1651m | none | |
+| Evergreen, `Default` / `long` | 625m / 1508m | none | |
+| SpeedsportZ | 1214m | none | |
+| RC1 Homestead | 288m | none | |
+
+The lines follow the middle of the tarmac, not a racing line, and the lengths are
+flat: no elevation. Expect about 2% either way. Their `geometry_source` stays `seed`.
+
+Three are less certain. Texas World is partly demolished, with houses over turns 4
+to 6, so that stretch is interpolated between the corners. The Motor Enclave was
+photographed while it was being built. Firebird East is faint in the photo.
+
+The same migration moves one apex at Apple Valley off a parallel piece of track, and
+puts the corners of Inde 3, 5 and South in lap order (the first was stored last).
+
+Two tracks could not be traced, because the photos do not show which way the lap
+goes: Argyll MX, and Caffeine and Octane's Lanier. Migration `20261230000002`
+soft-deletes both.
+
+When tracing more, request the image in Web Mercator (`bboxSR=3857`). The server
+keeps pixels square in the requested projection, so asking in degrees stretches the
+picture north to south (about 20% at 35°N) and every length comes out wrong. Corner
+apexes that drift off the tarmac towards the top and bottom are the sign of it.
 
 ## Direction (`direction`)
 
