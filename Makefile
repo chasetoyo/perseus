@@ -38,7 +38,7 @@ MIGRATE_CMD = docker compose run --rm dbmate
 # The version comes from the VERSION file, embedded by version.go (no ldflags needed).
 BUILD_FLAGS = -v
 
-.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop docker-build docker-up docker-down docker-restart docker-logs deps help
+.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop pgadmin pgadmin-stop docker-build docker-up docker-down docker-restart docker-logs deps help
 
 # Version: VERSION is the single source of truth.
 check-version:
@@ -124,9 +124,10 @@ docker-up: docker-build deps-up
 	@echo "Starting containers..."
 	docker compose up -d
 
+# The profile is named so a running pgAdmin is removed too.
 docker-down:
 	@echo "Stopping containers..."
-	docker compose down
+	docker compose --profile tools down
 
 # Rebuild and recreate every container. Data stays in the postgres_data volume.
 docker-restart: docker-down
@@ -143,6 +144,13 @@ jobs-worker:
 
 jobs-worker-stop:
 	docker compose stop jobs-worker
+
+# Database browser at http://localhost:5050. Nothing else starts it.
+pgadmin:
+	docker compose up -d pgadmin
+
+pgadmin-stop:
+	docker compose --profile tools stop pgadmin
 
 firebase-emulators:
 	cd firebase && firebase emulators:start --import=./seed-data --export-on-exit
@@ -163,10 +171,12 @@ help:
 	@echo "  migrate-up    : Run database migrations"
 	@echo "  migrate-down  : Rollback database migrations"
 	@echo "  docker-build  : Build Docker images"
-	@echo "  docker-up     : Build, migrate and start all services"
+	@echo "  docker-up     : Build, migrate and start all services except pgAdmin"
 	@echo "  docker-down   : Stop all services (keeps data)"
 	@echo "  docker-restart: Rebuild and restart all services (keeps data)"
 	@echo "  docker-logs   : View container logs"
+	@echo "  pgadmin       : Start pgAdmin on http://localhost:5050"
+	@echo "  pgadmin-stop  : Stop pgAdmin"
 	@echo "  check-version : Verify VERSION, swagger and docs agree"
 	@echo "  set-version   : Set the version everywhere (make set-version V=1.2.3)"
 	@echo "  deps          : Tidy Go modules"
