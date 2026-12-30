@@ -2816,6 +2816,9 @@ paths:
         summary dispatched only once that arrives. Omitting all three keeps
         the original single-request behaviour.
 
+        The body may be gzipped, with Content-Encoding: gzip. The size limit
+        applies to what it unpacks to.
+
         The summary is computed in the background, so the returned session
         usually has none yet — poll the session until it appears.
       parameters:
@@ -2842,6 +2845,10 @@ paths:
             $ref: '#/definitions/model.ErrorResponse'
         "401":
           description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
           schema:
             $ref: '#/definitions/model.ErrorResponse'
         "500":

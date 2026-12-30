@@ -918,7 +918,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Upload a completed session recorded while the device was offline.\n\nSend upload_id to make the request retryable: it identifies one\nrecording, so a repeat after a timeout returns the session already\ncreated rather than creating a second one. A large session may be\nsplit across requests sharing that upload_id, numbered with\nchunk_index and with final=true on the last; laps are closed and the\nsummary dispatched only once that arrives. Omitting all three keeps\nthe original single-request behaviour.\n\nThe summary is computed in the background, so the returned session\nusually has none yet — poll the session until it appears.",
+                "description": "Upload a completed session recorded while the device was offline.\n\nSend upload_id to make the request retryable: it identifies one\nrecording, so a repeat after a timeout returns the session already\ncreated rather than creating a second one. A large session may be\nsplit across requests sharing that upload_id, numbered with\nchunk_index and with final=true on the last; laps are closed and the\nsummary dispatched only once that arrives. Omitting all three keeps\nthe original single-request behaviour.\n\nThe body may be gzipped, with Content-Encoding: gzip. The size limit\napplies to what it unpacks to.\n\nThe summary is computed in the background, so the returned session\nusually has none yet — poll the session until it appears.",
                 "consumes": [
                     "application/json"
                 ],
@@ -961,6 +961,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
                         "schema": {
                             "$ref": "#/definitions/model.ErrorResponse"
                         }
