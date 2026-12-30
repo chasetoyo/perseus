@@ -47,6 +47,8 @@ services:
       - FIREBASE_API_KEY=${FIREBASE_API_KEY:-}
       # localhost in .env means the host machine, not this container.
       - FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:+host.docker.internal:9099}
+      # Empty without the emulator, so the app uses the real Identity Toolkit.
+      - GOOGLE_IDENTITY_TOOLKIT_API=${FIREBASE_AUTH_EMULATOR_HOST:+http://host.docker.internal:9099/identitytoolkit.googleapis.com}
       - REDIS_URL=redis://redis:6379
       # Analysis jobs run when something calls POST /internal/jobs/run. Enqueuing
       # rings it immediately; jobs-worker below sweeps for the rest.

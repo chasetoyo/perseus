@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -64,7 +65,7 @@ func (s *firebaseAuthService) SignInWithCustomToken(ctx context.Context, token s
 }
 
 func (s *firebaseAuthService) signIn(ctx context.Context, endpoint string, request model.FirebaseSignInRequest) (*model.CustomTokenExchangeResponse, error) {
-	baseURL := os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API")
+	baseURL := cmp.Or(os.Getenv("GOOGLE_IDENTITY_TOOLKIT_API"), "https://identitytoolkit.googleapis.com")
 	url := fmt.Sprintf("%s/v1/accounts:%s?key=%s", baseURL, endpoint, s.apiKey)
 
 	body, err := json.Marshal(request)
