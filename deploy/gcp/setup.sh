@@ -278,6 +278,9 @@ gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/run.developer >/dev/null
 gcloud artifacts repositories add-iam-policy-binding perseus --location="${REGION}" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/artifactregistry.writer >/dev/null
+# Rolling out a revision also checks read access to the Redis sidecar's image.
+gcloud artifacts repositories add-iam-policy-binding dockerhub --location="${REGION}" \
+  --member="serviceAccount:${DEPLOYER_SA}" --role=roles/artifactregistry.reader >/dev/null
 gcloud iam service-accounts add-iam-policy-binding "${RUN_SA}" \
   --member="serviceAccount:${DEPLOYER_SA}" --role=roles/iam.serviceAccountUser >/dev/null
 

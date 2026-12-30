@@ -53,10 +53,14 @@ jobs:
       - name: Build and push images
         run: |
           REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
-          docker build -f Dockerfile -t "${REPO}/api:${SHA}" .
-          docker build -f Dockerfile.migrate -t "${REPO}/migrate:${SHA}" .
-          docker push "${REPO}/api:${SHA}"
-          docker push "${REPO}/migrate:${SHA}"
+          # Tags are immutable, so a re-run must not push an image that is already there.
+          push() {
+            if docker manifest inspect "${REPO}/$1:${SHA}" >/dev/null 2>&1; then return; fi
+            docker build -f "$2" -t "${REPO}/$1:${SHA}" .
+            docker push "${REPO}/$1:${SHA}"
+          }
+          push api Dockerfile
+          push migrate Dockerfile.migrate
 
       # Migrations go first, so a failed migration stops the deploy and the
       # running version keeps serving. Write migrations so the previous app
