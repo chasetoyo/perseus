@@ -36,6 +36,7 @@ func NewTrackHandler(service service.TrackService, log *zap.Logger) *TrackHandle
 // track is visible only to its owner.
 func (h *TrackHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware, userUUIDMiddleware gin.HandlerFunc) {
 	router.GET("/tracks/:trackID", authMiddleware, userUUIDMiddleware, h.getTrack)
+	router.GET("/tracks/ids", authMiddleware, userUUIDMiddleware, h.listTrackIDs)
 	router.GET("/tracks", authMiddleware, userUUIDMiddleware, h.listTracks)
 	router.POST("/tracks", authMiddleware, userUUIDMiddleware, h.createTrack)
 	router.PUT("/tracks/:trackID", authMiddleware, userUUIDMiddleware, h.updateTrack)
@@ -92,7 +93,7 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 
 // ListTracks godoc
 // @Summary      List tracks with configurations
-// @Description  Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync.
+// @Description  Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync. It never reports a removed track: compare catalog_count with the number held, and ask /api/v1/tracks/ids when they differ.
 // @Tags         Tracks
 // @Security     OAuth2Password
 // @Produce      json
@@ -138,11 +139,57 @@ func (h *TrackHandler) listTracks(c *gin.Context) {
 		return
 	}
 
+	count, err := h.service.CountTracks(c.Request.Context(), userID, filters)
+	if err != nil {
+		h.log.Error("failed to count tracks", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
 	c.JSON(http.StatusOK, model.TrackListResponse{
-		Tracks: tracks,
-		Limit:  filters.Limit,
-		Offset: filters.Offset,
+		Tracks:       tracks,
+		Limit:        filters.Limit,
+		Offset:       filters.Offset,
+		CatalogCount: count,
 	})
+}
+
+// ListTrackIDs godoc
+// @Summary      List the ids of every visible track
+// @Description  The id of every track the caller can see, unpaginated, so a client can drop the ones it holds that are gone. Send the same filters as the track list.
+// @Tags         Tracks
+// @Security     OAuth2Password
+// @Produce      json
+// @Param        country       query     string  false  "Country"
+// @Param        track_type    query     string  false  "Track type"
+// @Param        name          query     string  false  "Name"
+// @Param        exclude_kart_only query bool    false  "Leave out tracks that take karts and nothing else"
+// @Success      200        {object}  model.TrackIDsResponse
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/tracks/ids [get]
+func (h *TrackHandler) listTrackIDs(c *gin.Context) {
+	var filters model.TrackQueryParams
+	if err := c.ShouldBindQuery(&filters); err != nil {
+		h.log.Warn("invalid track query params", zap.Error(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query parameters"})
+		return
+	}
+
+	userID, ok := userUUIDFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	ids, err := h.service.ListTrackIDs(c.Request.Context(), userID, filters)
+	if err != nil {
+		h.log.Error("failed to list track ids", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	c.JSON(http.StatusOK, model.TrackIDsResponse{IDs: ids, Count: len(ids)})
 }
 
 // CreateTrack godoc

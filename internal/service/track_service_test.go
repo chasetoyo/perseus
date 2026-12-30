@@ -140,6 +140,20 @@ func (f *fakeTrackRepo) ListWithConfigs(_ context.Context, callerID uuid.UUID, _
 	return out, nil
 }
 
+func (f *fakeTrackRepo) Count(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) (int, error) {
+	ids, err := f.ListIDs(ctx, callerID, filters)
+	return len(ids), err
+}
+
+func (f *fakeTrackRepo) ListIDs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]uuid.UUID, error) {
+	listed, err := f.ListWithConfigs(ctx, callerID, filters)
+	ids := make([]uuid.UUID, 0, len(listed))
+	for _, t := range listed {
+		ids = append(ids, t.Track.ID)
+	}
+	return ids, err
+}
+
 func (f *fakeTrackRepo) CreateConfig(_ context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
 	tid, err := uuid.Parse(trackID)
 	if err != nil {

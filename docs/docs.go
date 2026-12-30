@@ -1863,7 +1863,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync.",
+                "description": "Retrieves tracks with embedded configurations; supports filtering and pagination. Use updated_after for incremental sync. It never reports a removed track: compare catalog_count with the number held, and ask /api/v1/tracks/ids when they differ.",
                 "produces": [
                     "application/json"
                 ],
@@ -1972,6 +1972,69 @@ const docTemplate = `{
                         "description": "Created",
                         "schema": {
                             "$ref": "#/definitions/model.Track"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/tracks/ids": {
+            "get": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "The id of every track the caller can see, unpaginated, so a client can drop the ones it holds that are gone. Send the same filters as the track list.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Tracks"
+                ],
+                "summary": "List the ids of every visible track",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Country",
+                        "name": "country",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Track type",
+                        "name": "track_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Name",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Leave out tracks that take karts and nothing else",
+                        "name": "exclude_kart_only",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TrackIDsResponse"
                         }
                     },
                     "400": {
@@ -4698,9 +4761,28 @@ const docTemplate = `{
                 }
             }
         },
+        "model.TrackIDsResponse": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "description": "Count is len(IDs), so a client can refuse a list that lost some.",
+                    "type": "integer"
+                },
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "model.TrackListResponse": {
             "type": "object",
             "properties": {
+                "catalog_count": {
+                    "description": "CatalogCount is how many tracks the same filters match without\nupdated_after, limit or offset. A client holding a different number has\ntracks to drop or fetch, and GET /tracks/ids says which.",
+                    "type": "integer"
+                },
                 "limit": {
                     "type": "integer"
                 },
