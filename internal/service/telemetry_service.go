@@ -18,7 +18,6 @@ import (
 
 // TelemetryService handles sample ingestion, backfill, and read operations.
 type TelemetryService interface {
-	IngestSamples(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error
 	Backfill(ctx context.Context, userID uuid.UUID, input model.BackfillSessionInput) (*model.Session, error)
 	ListSamples(ctx context.Context, sessionID uuid.UUID, params model.TelemetryQueryParams) (*model.SampleListResponse, error)
 	ListLaps(ctx context.Context, sessionID uuid.UUID) ([]model.Lap, error)
@@ -111,56 +110,12 @@ func (s *telemetryService) resolveVehicle(ctx context.Context, userID uuid.UUID,
 	return s.vehicles.ResolveSessionVehicle(ctx, userID, requested)
 }
 
-func (s *telemetryService) IngestSamples(ctx context.Context, sessionID uuid.UUID, samples []model.IngestSampleInput) error {
-	// A lap starts when its earliest sample was recorded, not when its first
-	// sample happens to appear in the payload. Those coincide only for a
-	// caller that already sorted the array, and an unsorted one used to
-	// produce silently wrong lap durations with no error anywhere.
-	lapStarts := earliestPerLap(samples)
-
-	// Ensure a Lap row exists for every distinct lap_number in the batch.
-	lapCache := map[int]*model.Lap{}
-	for _, sample := range samples {
-		if _, exists := lapCache[sample.LapNumber]; exists {
-			continue
-		}
-		lap, err := s.repo.GetLapBySessionAndNumber(ctx, sessionID, sample.LapNumber)
-		if err != nil {
-			if !errors.Is(err, model.ErrNotFound) {
-				return fmt.Errorf("get lap %d: %w", sample.LapNumber, err)
-			}
-			lap, err = s.repo.CreateLap(ctx, sessionID, sample.LapNumber, lapStarts[sample.LapNumber])
-			if err != nil {
-				return fmt.Errorf("create lap %d: %w", sample.LapNumber, err)
-			}
-		}
-		lapCache[sample.LapNumber] = lap
-	}
-
-	rows, err := buildSampleRows(sessionID, samples, func(n int) *uuid.UUID {
-		if lap := lapCache[n]; lap != nil {
-			return &lap.ID
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return s.repo.BulkInsertSamples(ctx, rows)
-}
-
-// buildSampleRows maps wire samples to storage rows. lapID names the lap row
-// for a lap number, or is nil when the caller does not have lap ids yet — the
-// backfill path, where the repository creates the laps in the same transaction
-// as the samples and fills them in.
-func buildSampleRows(sessionID uuid.UUID, samples []model.IngestSampleInput, lapID func(lapNumber int) *uuid.UUID) ([]model.TelemetrySample, error) {
+// buildSampleRows maps wire samples to storage rows. LapID is left empty: the
+// repository creates the laps in the same transaction as the samples and fills
+// it in.
+func buildSampleRows(sessionID uuid.UUID, samples []model.IngestSampleInput) ([]model.TelemetrySample, error) {
 	rows := make([]model.TelemetrySample, len(samples))
 	for i, inp := range samples {
-		var id *uuid.UUID
-		if lapID != nil {
-			id = lapID(inp.LapNumber)
-		}
-
 		var obd *json.RawMessage
 		if len(inp.OBD) > 0 {
 			raw, err := json.Marshal(inp.OBD)
@@ -181,7 +136,6 @@ func buildSampleRows(sessionID uuid.UUID, samples []model.IngestSampleInput, lap
 		rows[i] = model.TelemetrySample{
 			ID:         id7,
 			SessionID:  sessionID,
-			LapID:      id,
 			ElapsedS:   inp.ElapsedS,
 			LapNumber:  &lapNum,
 			GPSUpdate:  inp.GPSUpdate,
@@ -242,7 +196,7 @@ func (s *telemetryService) Backfill(ctx context.Context, userID uuid.UUID, input
 	// leave the chunk marked done with nothing behind it, and the retry would
 	// report success for a session with no samples — after which the app
 	// deletes its only copy of the drive.
-	rows, err := buildSampleRows(sess.ID, input.Samples, nil)
+	rows, err := buildSampleRows(sess.ID, input.Samples)
 	if err != nil {
 		return nil, fmt.Errorf("build backfill samples: %w", err)
 	}
@@ -464,8 +418,8 @@ func (s *telemetryService) closeBackfilledLaps(
 
 	// An upload id means this session exists only because of this upload, so
 	// its laps are ours to rewrite. Without one we may have appended into a
-	// session recorded live, where an already-closed lap was timed by the
-	// session manager and must not be second-guessed here.
+	// session that was already there, whose closed laps were timed when they
+	// were recorded and must not be second-guessed here.
 	ownsSession := sess.UploadID != nil
 
 	timed := make([]model.Lap, 0, len(laps))

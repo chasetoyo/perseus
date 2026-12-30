@@ -25,11 +25,7 @@ type Config struct {
 	// CommitSHA identifies the deployed build. Set by the deploy workflow; empty locally.
 	CommitSHA              string
 	RedisURL               string
-	MQTTBrokerURL          string
-	MQTTTopicPrefix        string
 	RateLimitRate          string
-	MQTTUsername           string
-	MQTTPassword           string
 	// TrustedProxyHops is how many proxies sit in front of the service and append
 	// to X-Forwarded-For. 0 (default, e.g. local dev) means the header is ignored.
 	// Cloud Run needs 1: it appends the real client IP as the last entry.
@@ -79,11 +75,7 @@ func Load() (*Config, error) {
 		ServiceVersion:         perseus.Version(),
 		CommitSHA:              os.Getenv("COMMIT_SHA"),
 		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379"),
-		MQTTBrokerURL:          getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
-		MQTTTopicPrefix:        getEnv("MQTT_TOPIC_PREFIX", "orion"),
 		RateLimitRate:          getEnv("RATE_LIMIT", "100-M"),
-		MQTTUsername:           getEnv("MQTT_USERNAME", "admin"),
-		MQTTPassword:           getEnv("MQTT_PASSWORD", "password123"),
 	}
 
 	hops, err := strconv.Atoi(getEnv("TRUSTED_PROXY_HOPS", "0"))

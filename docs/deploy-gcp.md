@@ -2,8 +2,7 @@
 
 Runbook for the production deploy: Cloud Run (the API, with a small Redis sidecar
 for rate limiting), Cloud SQL (Postgres), Secret Manager, and
-GitHub Actions for deploys. The telemetry worker and EMQX are **not** deployed; the
-API doesn't depend on them.
+GitHub Actions for deploys.
 
 This setup is built to be cheap: **one** Cloud Run instance, the smallest database,
 and Redis running inside the instance instead of as a paid service.
@@ -265,9 +264,6 @@ Verify: upload a session, then `gcloud tasks queues describe perseus-jobs
 --location $REGION` and the Cloud Run logs for `/internal/jobs/run`. A call
 without a valid token must return 404. Cloud Scheduler can be run on demand with
 `gcloud scheduler jobs run perseus-jobs-sweeper --location $REGION`.
-
-The telemetry worker no longer runs jobs; it only enqueues, so it needs
-`JOBS_DISPATCHER` and `JOBS_QUEUE` too if it is deployed.
 
 ## 6. Verify (and prove the security basics)
 

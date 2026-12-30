@@ -8,7 +8,6 @@ secrets
 # `go build ./cmd/<name>` drops a binary named <name> in the repo root.
 # (/api is deliberately not listed: it would also hide a top-level api/ package.)
 /seed-telemetry
-/telemetry-worker
 
 # Python
 __pycache__/
@@ -43,11 +42,6 @@ Thumbs.db
 # Logs
 *.log
 
-# EMQX
-emqx/data
-emqx/log
-emqx/certs
-
 # Agents
 .claude
 .claudeignore
@@ -62,4 +56,3 @@ docs/superpowers
 *.key
 *-service-account*.json
 firebase-adminsdk*.json
-!deploy/emqx/jwt_public_key.pem

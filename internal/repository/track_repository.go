@@ -27,11 +27,10 @@ type TrackRepository interface {
 	CreateConfig(ctx context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
-	FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error)
 	// CandidateConfigsNear returns every layout the caller can see on a track
-	// whose bounds, grown by padDeg, contain the point. Unlike
-	// FindTrackConfigByLocation it returns all layouts rather than the default,
-	// because telling sibling layouts apart is the caller's job.
+	// whose bounds, grown by padDeg, contain the point. It returns all layouts
+	// rather than the default, because telling sibling layouts apart is the
+	// caller's job.
 	CandidateConfigsNear(ctx context.Context, callerID uuid.UUID, lat, lng, padDeg float64) ([]ConfigCandidate, error)
 	// ConfigVisibleTo reports whether the caller may see the layout.
 	ConfigVisibleTo(ctx context.Context, callerID, configID uuid.UUID) (bool, error)
@@ -663,43 +662,6 @@ func pgErrConstraint(err error) string {
 		return pgErr.ConstraintName
 	}
 	return ""
-}
-
-// FindTrackConfigByLocation returns the default (non-deleted) TrackConfig for the
-// first track visible to callerID whose bounding box contains the given lat/lng,
-// or ErrNotFound.
-//
-// Visibility is scoped exactly as it is on the read paths, and for the same
-// reason: a private track must not capture a stranger's session. Without the
-// filter, any user could draw a bounding box over a public circuit and have
-// every driver there auto-assigned to a layout they can neither see nor fetch —
-// their sessions would point at a config that 404s for them.
-func (r *trackRepository) FindTrackConfigByLocation(ctx context.Context, callerID uuid.UUID, lat, lng float64) (*model.TrackConfig, error) {
-	var cfg model.TrackConfig
-	err := r.db.QueryRowxContext(ctx, `
-		SELECT `+qualifiedConfigColumns+`
-		FROM track_configs tc
-		JOIN tracks t ON t.id = tc.track_id
-		WHERE t.bounds_north >= $1
-		  AND t.bounds_south <= $1
-		  AND t.bounds_east  >= $2
-		  AND t.bounds_west  <= $2
-		  AND t.deleted      = false
-		  AND tc.is_default  = true
-		  AND tc.deleted     = false
-		  AND (t.official  = true OR t.user_id    = $3)
-		  AND (tc.official = true OR tc.created_by = $3)
-		ORDER BY t.official DESC, t.id
-		LIMIT 1`,
-		lat, lng, callerID,
-	).StructScan(&cfg)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, model.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find track config by location: %w", err)
-	}
-	return &cfg, nil
 }
 
 // ConfigCandidate is a layout together with the track it belongs to.

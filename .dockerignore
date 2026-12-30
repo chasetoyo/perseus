@@ -54,6 +54,5 @@ local/
 
 # Locally built binaries and coverage output in the repo root
 /api
-/telemetry-worker
 /seed-telemetry
 *.out

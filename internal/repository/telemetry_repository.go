@@ -26,13 +26,11 @@ type TelemetryRepository interface {
 	// Sessions
 	CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error)
 	GetSessionByID(ctx context.Context, id uuid.UUID) (*model.Session, error)
-	GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error)
 	UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error
 	ListSessionsByUserID(ctx context.Context, userID uuid.UUID, params model.SessionQueryParams) ([]model.Session, int, error)
 	FindOverlappingSession(ctx context.Context, userID uuid.UUID, startedAt, endedAt time.Time) (*model.Session, error)
 	FindSessionByUploadID(ctx context.Context, userID uuid.UUID, uploadID string) (*model.Session, error)
 	CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error)
-	ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error)
 
 	// Backfill chunks
 	//
@@ -193,7 +191,7 @@ func (r *telemetryRepository) insertSession(ctx context.Context, userID uuid.UUI
 
 // CreateBackfillSession creates a historical session tagged with the client's
 // upload id. Separate from CreateSession because only backfill has an upload to
-// identify — live sessions are matched by user and recency instead.
+// identify.
 func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, startedAt time.Time, uploadID *string) (*model.Session, error) {
 	// A client names the layout, so it is checked here, where every route that
 	// creates a backfill session passes. Without this a driver could file a
@@ -393,28 +391,6 @@ func (r *telemetryRepository) GetSessionByID(ctx context.Context, id uuid.UUID) 
 	return &s, nil
 }
 
-func (r *telemetryRepository) GetActiveSessionByUserID(ctx context.Context, userID uuid.UUID, cutoff time.Time) (*model.Session, error) {
-	var s model.Session
-	err := r.db.QueryRowxContext(ctx, `
-		SELECT `+sessionColumns+`
-		FROM sessions
-		WHERE user_id = $1
-		  AND status IN ('staging', 'active')
-		  AND updated_at > $2
-		  AND deleted = false
-		ORDER BY updated_at DESC
-		LIMIT 1`,
-		userID, cutoff,
-	).StructScan(&s)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, model.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get active session: %w", err)
-	}
-	return &s, nil
-}
-
 func (r *telemetryRepository) UpdateSession(ctx context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE sessions SET status = $1, ended_at = $2, updated_at = NOW()
@@ -580,22 +556,6 @@ func (r *telemetryRepository) FindOverlappingSession(ctx context.Context, userID
 		return nil, fmt.Errorf("find overlapping session: %w", err)
 	}
 	return &s, nil
-}
-
-func (r *telemetryRepository) ListExpiredActiveSessions(ctx context.Context, cutoff time.Time) ([]model.Session, error) {
-	var sessions []model.Session
-	err := r.db.SelectContext(ctx, &sessions, `
-		SELECT `+sessionColumns+`
-		FROM sessions
-		WHERE status IN ('staging', 'active')
-		  AND updated_at < $1
-		  AND deleted = false`,
-		cutoff,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list expired sessions: %w", err)
-	}
-	return sessions, nil
 }
 
 // ── Laps ─────────────────────────────────────────────────────────────────────
