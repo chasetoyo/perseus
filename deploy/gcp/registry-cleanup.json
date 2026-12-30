@@ -1,4 +1,4 @@
 [
   { "name": "delete-old", "action": { "type": "Delete" }, "condition": { "tagState": "any" } },
-  { "name": "keep-recent", "action": { "type": "Keep" }, "mostRecentVersions": { "keepCount": 30 } }
+  { "name": "keep-recent", "action": { "type": "Keep" }, "mostRecentVersions": { "keepCount": 10 } }
 ]
