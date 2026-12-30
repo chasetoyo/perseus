@@ -18,7 +18,7 @@ and Redis running inside the instance instead of as a paid service.
 ```
 
 No secret is ever in an image, in the repo, or in GitHub. Images are private in
-Artifact Registry and tags are immutable.
+Artifact Registry. Old images are deleted automatically (`deploy/gcp/registry-cleanup.json`).
 
 **Why only one instance:** each instance has its own private Redis, so two instances
 would each count rate limits separately. The service is
@@ -338,7 +338,7 @@ before tax, for a small app with light traffic. Check the
 | Database storage, 10 GB SSD | ~$1.70 | $0.17 per GB-month; grows automatically |
 | Database backups | under ~$1 | $0.08 per GB-month of backup data actually used |
 | Cloud Run, scale to zero | **$0 to ~$5** | Free each month: 180,000 vCPU-seconds, 360,000 GiB-seconds, 2M requests. The API plus Redis use 2 vCPU while handling requests, so the free CPU covers roughly 25 hours of busy time. Past that, about $0.18 per busy hour |
-| Secret Manager, Artifact Registry, logging, private network | ~$0 | Inside free tiers at this size. Old images pile up in the registry at $0.10 per GB beyond the first 0.5 GB; delete them now and then |
+| Secret Manager, Artifact Registry, logging, private network | ~$0 | Inside free tiers at this size. The registry is free up to 0.5 GB, then $0.10 per GB; a cleanup policy keeps about the last 10 deploys |
 | **Total** | **about $10 to $15 a month** | |
 
 Choices that change it:

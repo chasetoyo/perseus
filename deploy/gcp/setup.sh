@@ -79,7 +79,7 @@ gcloud services enable \
   run.googleapis.com \
   secretmanager.googleapis.com artifactregistry.googleapis.com \
   iamcredentials.googleapis.com sts.googleapis.com \
-  cloudresourcemanager.googleapis.com containerscanning.googleapis.com
+  cloudresourcemanager.googleapis.com
 if [ "${DB_MODE}" = cloudsql ]; then
   gcloud services enable sqladmin.googleapis.com compute.googleapis.com servicenetworking.googleapis.com
 elif [ "${DB_MODE}" = vm ]; then
@@ -245,11 +245,15 @@ for s in perseus-database-url perseus-firebase-sa perseus-firebase-api-key; do
     --member="serviceAccount:${RUN_SA}" --role=roles/secretmanager.secretAccessor >/dev/null
 done
 
-step "Artifact Registry (private; tags are immutable so a pushed version can't be swapped)"
+step "Artifact Registry (private; old images are deleted to stay in the free tier)"
 gcloud artifacts repositories describe perseus --location="${REGION}" >/dev/null 2>&1 ||
   gcloud artifacts repositories create perseus \
-    --repository-format=docker --location="${REGION}" --immutable-tags \
+    --repository-format=docker --location="${REGION}" \
     --description="Perseus container images"
+# A deploy pushes 3 versions per image (tag, platform manifest, build attestation),
+# so keeping 30 is about the last 10 deploys. Immutable tags would block the deletes.
+gcloud artifacts repositories set-cleanup-policies perseus --location="${REGION}" \
+  --policy="$(dirname "$0")/registry-cleanup.json" --no-dry-run >/dev/null
 # A cached copy of Docker Hub, so the Redis sidecar is pulled through our own
 # registry instead of anonymously from Docker Hub (which rate-limits shared IPs).
 gcloud artifacts repositories describe dockerhub --location="${REGION}" >/dev/null 2>&1 ||

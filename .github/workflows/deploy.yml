@@ -50,17 +50,51 @@ jobs:
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and push images
+      - name: Build images
         run: |
           REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
-          # Tags are immutable, so a re-run must not push an image that is already there.
-          push() {
-            if docker manifest inspect "${REPO}/$1:${SHA}" >/dev/null 2>&1; then return; fi
-            docker build -f "$2" -t "${REPO}/$1:${SHA}" .
-            docker push "${REPO}/$1:${SHA}"
+          # A re-run scans the image already in the registry instead of rebuilding it.
+          build() {
+            if docker manifest inspect "${REPO}/$1:${SHA}" >/dev/null 2>&1; then
+              docker pull "${REPO}/$1:${SHA}"
+            else
+              docker build -f "$2" -t "${REPO}/$1:${SHA}" .
+            fi
           }
-          push api Dockerfile
-          push migrate Dockerfile.migrate
+          build api Dockerfile
+          build migrate Dockerfile.migrate
+
+      # Before the push, so a vulnerable image never reaches the registry or runs.
+      # Only flaws with a released fix fail the deploy.
+      - name: Scan api image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/perseus/api:${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+
+      # OS packages only: the dbmate binary comes prebuilt, so its Go flaws can only be
+      # fixed by a new dbmate release, and this job runs briefly and serves nothing.
+      - name: Scan migrate image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/perseus/migrate:${{ github.sha }}
+          scanners: vuln
+          vuln-type: os
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+
+      - name: Push images
+        run: |
+          REPO="${REGION}-docker.pkg.dev/${PROJECT}/perseus"
+          # Skip what is already there, so a re-run leaves the pushed image as it is.
+          for name in api migrate; do
+            docker manifest inspect "${REPO}/${name}:${SHA}" >/dev/null 2>&1 ||
+              docker push "${REPO}/${name}:${SHA}"
+          done
 
       # Migrations go first, so a failed migration stops the deploy and the
       # running version keeps serving. Write migrations so the previous app
