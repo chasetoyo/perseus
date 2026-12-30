@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -120,6 +121,62 @@ func TestTrackRepository_ListExcludesKartOnly(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"car", "both", "both, kart first", "drawn by a driver", "untyped", "untyped, empty",
 	}, list(true))
+}
+
+// The count and the ids are what a client drops tracks by, so they have to
+// agree with the list on every track: another driver's, a deleted one, a
+// kart-only one and one that has not changed lately.
+func TestTrackRepository_CountAndIDsMatchTheList(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner, other := newUser(t, db), newUser(t, db)
+
+	prefix := "Count Test"
+	create := func(user uuid.UUID, name string, types ...model.TrackType) uuid.UUID {
+		track, err := repo.Create(ctx, user, model.CreateTrackInput{Name: prefix + " " + name, Types: types})
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+		return track.ID
+	}
+	mine := create(owner, "mine", model.TrackTypeCar)
+	removed := create(owner, "removed", model.TrackTypeCar)
+	create(owner, "kart", model.TrackTypeKart)
+	create(other, "theirs", model.TrackTypeCar)
+
+	later := time.Now().Add(time.Hour)
+	filters := model.TrackQueryParams{Name: &prefix, ExcludeKartOnly: true, UpdatedAfter: &later, Limit: 1}
+	check := func(want ...uuid.UUID) {
+		t.Helper()
+		ids, err := repo.ListIDs(ctx, owner, filters)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, ids)
+		count, err := repo.Count(ctx, owner, filters)
+		require.NoError(t, err)
+		assert.Equal(t, len(want), count)
+	}
+	check(mine, removed)
+
+	require.NoError(t, repo.Delete(ctx, removed.String()))
+	check(mine)
+
+	// The same on the whole catalog, paged the way a client pages it.
+	all := model.TrackQueryParams{ExcludeKartOnly: true, Limit: 100}
+	var listed []uuid.UUID
+	for {
+		page, err := repo.ListWithConfigs(ctx, owner, all)
+		require.NoError(t, err)
+		for _, tr := range page {
+			listed = append(listed, tr.Track.ID)
+		}
+		if len(page) < all.Limit {
+			break
+		}
+		all.Offset += all.Limit
+	}
+	ids, err := repo.ListIDs(ctx, owner, all)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, listed, ids)
 }
 
 func TestTrackRepository_GetScopesToOwnerAndOfficial(t *testing.T) {

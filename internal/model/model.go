@@ -313,6 +313,17 @@ type TrackListResponse struct {
 	Tracks []TrackWithConfigs `json:"tracks"`
 	Limit  int                `json:"limit"`
 	Offset int                `json:"offset"`
+	// CatalogCount is how many tracks the same filters match without
+	// updated_after, limit or offset. A client holding a different number has
+	// tracks to drop or fetch, and GET /tracks/ids says which.
+	CatalogCount int `json:"catalog_count"`
+}
+
+// TrackIDsResponse is every track the caller can see, by id alone.
+type TrackIDsResponse struct {
+	IDs []uuid.UUID `json:"ids"`
+	// Count is len(IDs), so a client can refuse a list that lost some.
+	Count int `json:"count"`
 }
 
 // CustomTokenExchangeResponse contains the tokens issued at sign-in.

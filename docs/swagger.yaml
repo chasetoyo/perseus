@@ -1454,8 +1454,24 @@ definitions:
       updated_at:
         type: string
     type: object
+  model.TrackIDsResponse:
+    properties:
+      count:
+        description: Count is len(IDs), so a client can refuse a list that lost some.
+        type: integer
+      ids:
+        items:
+          type: string
+        type: array
+    type: object
   model.TrackListResponse:
     properties:
+      catalog_count:
+        description: |-
+          CatalogCount is how many tracks the same filters match without
+          updated_after, limit or offset. A client holding a different number has
+          tracks to drop or fetch, and GET /tracks/ids says which.
+        type: integer
       limit:
         type: integer
       offset:
@@ -3016,8 +3032,10 @@ paths:
       - Telemetry
   /api/v1/tracks:
     get:
-      description: Retrieves tracks with embedded configurations; supports filtering
-        and pagination. Use updated_after for incremental sync.
+      description: 'Retrieves tracks with embedded configurations; supports filtering
+        and pagination. Use updated_after for incremental sync. It never reports a
+        removed track: compare catalog_count with the number held, and ask /api/v1/tracks/ids
+        when they differ.'
       parameters:
       - description: Country
         in: query
@@ -3358,6 +3376,48 @@ paths:
       summary: Update a track configuration
       tags:
       - TrackConfigs
+  /api/v1/tracks/ids:
+    get:
+      description: The id of every track the caller can see, unpaginated, so a client
+        can drop the ones it holds that are gone. Send the same filters as the track
+        list.
+      parameters:
+      - description: Country
+        in: query
+        name: country
+        type: string
+      - description: Track type
+        in: query
+        name: track_type
+        type: string
+      - description: Name
+        in: query
+        name: name
+        type: string
+      - description: Leave out tracks that take karts and nothing else
+        in: query
+        name: exclude_kart_only
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TrackIDsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: List the ids of every visible track
+      tags:
+      - Tracks
   /api/v1/users:
     post:
       consumes:

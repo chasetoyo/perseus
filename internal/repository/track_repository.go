@@ -24,6 +24,11 @@ type TrackRepository interface {
 	Delete(ctx context.Context, id string) error
 	GetWithConfigs(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error)
 	ListWithConfigs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
+	// Count is how many tracks the caller can see under filters, ignoring
+	// UpdatedAfter and paging.
+	Count(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) (int, error)
+	// ListIDs is the ids of the tracks Count counts.
+	ListIDs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]uuid.UUID, error)
 	CreateConfig(ctx context.Context, trackID string, createdBy uuid.UUID, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateConfig(ctx context.Context, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteConfig(ctx context.Context, trackID, configID string) error
@@ -357,26 +362,25 @@ func (r *trackRepository) GetWithConfigs(ctx context.Context, callerID uuid.UUID
 	return &model.TrackWithConfigs{Track: track, Configs: configs}, nil
 }
 
-func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+// trackListWhere is the predicate for the tracks a caller can see under filters.
+// The list, its count and the id list all use it, because a client compares
+// them: were they to disagree, it would drop tracks it should keep. The count
+// and the ids leave UpdatedAfter unset.
+func trackListWhere(callerID uuid.UUID, filters model.TrackQueryParams) (string, []interface{}) {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf(`SELECT %s FROM tracks WHERE deleted = false`, trackColumns))
-
 	// Official tracks are world-visible; anything else only to its owner.
-	args := make([]interface{}, 0)
-	idx := 1
-	sb.WriteString(fmt.Sprintf(" AND (official = true OR user_id = $%d)", idx))
-	args = append(args, callerID)
-	idx++
+	sb.WriteString("deleted = false AND (official = true OR user_id = $1)")
+	args := []interface{}{callerID}
+	and := func(format string, value interface{}) {
+		args = append(args, value)
+		sb.WriteString(" AND " + fmt.Sprintf(format, len(args)))
+	}
 
 	if filters.Country != nil && *filters.Country != "" {
-		sb.WriteString(fmt.Sprintf(" AND country = $%d", idx))
-		args = append(args, *filters.Country)
-		idx++
+		and("country = $%d", *filters.Country)
 	}
 	if filters.TrackType != nil && *filters.TrackType != "" {
-		sb.WriteString(fmt.Sprintf(" AND track_type = $%d", idx))
-		args = append(args, *filters.TrackType)
-		idx++
+		and("track_type = $%d", *filters.TrackType)
 	}
 	if filters.ExcludeKartOnly {
 		// types is the full set and track_type the fallback when it is empty.
@@ -384,15 +388,38 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 		sb.WriteString(` AND NOT COALESCE(NULLIF(types, '{}'), ARRAY[track_type]) <@ ARRAY['kart']::track_type[]`)
 	}
 	if filters.Name != nil && *filters.Name != "" {
-		sb.WriteString(fmt.Sprintf(" AND name ILIKE $%d", idx))
-		args = append(args, containsPattern(*filters.Name))
-		idx++
+		and("name ILIKE $%d", containsPattern(*filters.Name))
 	}
 	if filters.UpdatedAfter != nil {
-		sb.WriteString(fmt.Sprintf(" AND updated_at > $%d", idx))
-		args = append(args, *filters.UpdatedAfter)
-		idx++
+		and("updated_at > $%d", *filters.UpdatedAfter)
 	}
+	return sb.String(), args
+}
+
+func (r *trackRepository) Count(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) (int, error) {
+	filters.UpdatedAfter = nil
+	where, args := trackListWhere(callerID, filters)
+	var count int
+	if err := r.db.GetContext(ctx, &count, "SELECT count(*) FROM tracks WHERE "+where, args...); err != nil {
+		r.log.Error("failed to count tracks", zap.Error(err))
+		return 0, err
+	}
+	return count, nil
+}
+
+func (r *trackRepository) ListIDs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]uuid.UUID, error) {
+	filters.UpdatedAfter = nil
+	where, args := trackListWhere(callerID, filters)
+	ids := make([]uuid.UUID, 0)
+	if err := r.db.SelectContext(ctx, &ids, "SELECT id FROM tracks WHERE "+where+" ORDER BY id", args...); err != nil {
+		r.log.Error("failed to list track ids", zap.Error(err))
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error) {
+	where, args := trackListWhere(callerID, filters)
 
 	limit := filters.Limit
 	if limit <= 0 {
@@ -406,10 +433,12 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 		offset = 0
 	}
 
-	sb.WriteString(fmt.Sprintf(" ORDER BY official DESC, name ASC LIMIT $%d OFFSET $%d", idx, idx+1))
+	query := fmt.Sprintf(
+		`SELECT %s FROM tracks WHERE %s ORDER BY official DESC, name ASC LIMIT $%d OFFSET $%d`,
+		trackColumns, where, len(args)+1, len(args)+2)
 	args = append(args, limit, offset)
 
-	rows, err := r.db.QueryxContext(ctx, sb.String(), args...)
+	rows, err := r.db.QueryxContext(ctx, query, args...)
 	if err != nil {
 		r.log.Error("failed to list tracks", zap.Error(err))
 		return nil, err

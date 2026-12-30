@@ -78,6 +78,15 @@ wrong way round and are renamed by migration `20261217000001`. All 8 seeded
 true. A recorded lap's GPS path is still the authority for what was actually
 driven; this is the best guess for a layout nobody has driven.
 
+## Syncing a client's copy
+
+`GET /api/v1/tracks?updated_after=` only adds or changes tracks: a deleted one,
+or one the filters now leave out, just stops being listed. So every page also
+carries `catalog_count`, the size of the whole filtered catalog. A client that
+holds a different number asks `GET /api/v1/tracks/ids` with the same filters and
+drops what is not in it. The list, the count and the ids share one predicate,
+`trackListWhere`; keep it that way.
+
 ## Provenance
 
 `20260802000001_track_geometry_provenance.sql` adds to `track_configs`:

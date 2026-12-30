@@ -32,6 +32,8 @@ type TrackService interface {
 	DeleteTrack(ctx context.Context, callerID uuid.UUID, isAdmin bool, id string) error
 	GetTrack(ctx context.Context, callerID uuid.UUID, id string) (*model.TrackWithConfigs, error)
 	ListTracks(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]model.TrackWithConfigs, error)
+	CountTracks(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) (int, error)
+	ListTrackIDs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]uuid.UUID, error)
 	CreateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error)
 	UpdateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string, input model.UpdateTrackConfigInput) (*model.TrackConfig, error)
 	DeleteTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID, configID string) error
@@ -187,6 +189,16 @@ func (s *trackService) ListTracks(ctx context.Context, callerID uuid.UUID, filte
 
 	s.log.Debug("tracks listed", zap.Int("count", len(tracks)), zap.Int("limit", filters.Limit), zap.Int("offset", filters.Offset))
 	return tracks, nil
+}
+
+// CountTracks is how many tracks the caller can see, whatever has changed.
+func (s *trackService) CountTracks(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) (int, error) {
+	return s.repo.Count(ctx, callerID, filters)
+}
+
+// ListTrackIDs is the id of every track the caller can see.
+func (s *trackService) ListTrackIDs(ctx context.Context, callerID uuid.UUID, filters model.TrackQueryParams) ([]uuid.UUID, error) {
+	return s.repo.ListIDs(ctx, callerID, filters)
 }
 
 func (s *trackService) CreateTrackConfig(ctx context.Context, callerID uuid.UUID, isAdmin bool, trackID string, input model.CreateTrackConfigInput) (*model.TrackConfig, error) {
