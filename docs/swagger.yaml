@@ -3031,6 +3031,10 @@ paths:
         in: query
         name: name
         type: string
+      - description: Leave out tracks that take karts and nothing else
+        in: query
+        name: exclude_kart_only
+        type: boolean
       - description: Return tracks (and any whose configs changed) updated after this
           RFC3339 timestamp
         in: query

@@ -99,6 +99,7 @@ func (h *TrackHandler) getTrack(c *gin.Context) {
 // @Param        country       query     string  false  "Country"
 // @Param        track_type    query     string  false  "Track type"
 // @Param        name          query     string  false  "Name"
+// @Param        exclude_kart_only query bool    false  "Leave out tracks that take karts and nothing else"
 // @Param        updated_after query     string  false  "Return tracks (and any whose configs changed) updated after this RFC3339 timestamp"
 // @Param        limit         query     int     false  "Limit"  minimum(1) maximum(100)
 // @Param        offset        query     int     false  "Offset" minimum(0)

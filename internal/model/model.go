@@ -404,8 +404,12 @@ type TrackQueryParams struct {
 	TrackType    *TrackType `form:"track_type"`
 	Name         *string    `form:"name" binding:"omitempty,max=100"`
 	UpdatedAfter *time.Time `form:"updated_after"`
-	Limit        int        `form:"limit" binding:"min=0"`
-	Offset       int        `form:"offset" binding:"min=0"`
+	// ExcludeKartOnly leaves out tracks that take karts and nothing else.
+	// Not the same as TrackType = car, which also drops every track with no
+	// primary type, and that is every one a driver drew.
+	ExcludeKartOnly bool `form:"exclude_kart_only"`
+	Limit           int  `form:"limit" binding:"min=0"`
+	Offset          int  `form:"offset" binding:"min=0"`
 }
 
 // ── Auth input DTOs ────────────────────────────────────────────────────────────────
