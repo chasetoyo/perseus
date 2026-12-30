@@ -250,8 +250,8 @@ gcloud artifacts repositories describe perseus --location="${REGION}" >/dev/null
   gcloud artifacts repositories create perseus \
     --repository-format=docker --location="${REGION}" \
     --description="Perseus container images"
-# A deploy pushes 3 versions per image (tag, platform manifest, build attestation),
-# so keeping 30 is about the last 10 deploys. Immutable tags would block the deletes.
+# A deploy pushes 1 version per image (the build skips the provenance attestation),
+# so keeping 10 is the last 10 deploys. Immutable tags would block the deletes.
 gcloud artifacts repositories set-cleanup-policies perseus --location="${REGION}" \
   --policy="$(dirname "$0")/registry-cleanup.json" --no-dry-run >/dev/null
 # A cached copy of Docker Hub, so the Redis sidecar is pulled through our own
