@@ -79,6 +79,49 @@ func TestTrackRepository_ListScopesToOwnerAndOfficial(t *testing.T) {
 	assert.False(t, ids[theirs.ID.String()], "another user's track must not be listed")
 }
 
+func TestTrackRepository_ListExcludesKartOnly(t *testing.T) {
+	db := testDB(t)
+	repo := repository.NewTrackRepository(db, zap.NewNop())
+	ctx := context.Background()
+	owner := newUser(t, db)
+
+	car, kart := model.TrackTypeCar, model.TrackTypeKart
+	for name, input := range map[string]model.CreateTrackInput{
+		"kart":              {TrackType: &kart, Types: model.TrackTypeList{kart}},
+		"kart, no types":    {TrackType: &kart},
+		"kart, only types":  {Types: model.TrackTypeList{kart}},
+		"car":               {TrackType: &car, Types: model.TrackTypeList{car}},
+		"both":              {TrackType: &car, Types: model.TrackTypeList{car, kart}},
+		"both, kart first":  {TrackType: &kart, Types: model.TrackTypeList{kart, car}},
+		"drawn by a driver": {Types: model.TrackTypeList{car}},
+		"untyped":           {},
+		"untyped, empty":    {Types: model.TrackTypeList{}},
+	} {
+		input.Name = "Kart Filter Test " + name
+		track, err := repo.Create(ctx, owner, input)
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = db.Exec("DELETE FROM tracks WHERE id = $1", track.ID) })
+	}
+
+	list := func(exclude bool) []string {
+		prefix := "Kart Filter Test "
+		results, err := repo.ListWithConfigs(ctx, owner, model.TrackQueryParams{
+			Name: &prefix, ExcludeKartOnly: exclude, Limit: 100,
+		})
+		require.NoError(t, err)
+		names := make([]string, 0, len(results))
+		for _, r := range results {
+			names = append(names, r.Track.Name[len(prefix):])
+		}
+		return names
+	}
+
+	assert.Len(t, list(false), 9, "without the filter nothing is left out")
+	assert.ElementsMatch(t, []string{
+		"car", "both", "both, kart first", "drawn by a driver", "untyped", "untyped, empty",
+	}, list(true))
+}
+
 func TestTrackRepository_GetScopesToOwnerAndOfficial(t *testing.T) {
 	db := testDB(t)
 	repo := repository.NewTrackRepository(db, zap.NewNop())

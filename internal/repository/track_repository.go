@@ -378,6 +378,11 @@ func (r *trackRepository) ListWithConfigs(ctx context.Context, callerID uuid.UUI
 		args = append(args, *filters.TrackType)
 		idx++
 	}
+	if filters.ExcludeKartOnly {
+		// types is the full set and track_type the fallback when it is empty.
+		// A track with neither says nothing about karts, so it stays.
+		sb.WriteString(` AND NOT COALESCE(NULLIF(types, '{}'), ARRAY[track_type]) <@ ARRAY['kart']::track_type[]`)
+	}
 	if filters.Name != nil && *filters.Name != "" {
 		sb.WriteString(fmt.Sprintf(" AND name ILIKE $%d", idx))
 		args = append(args, containsPattern(*filters.Name))

@@ -1891,6 +1891,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "Leave out tracks that take karts and nothing else",
+                        "name": "exclude_kart_only",
+                        "in": "query"
+                    },
+                    {
                         "type": "string",
                         "description": "Return tracks (and any whose configs changed) updated after this RFC3339 timestamp",
                         "name": "updated_after",
