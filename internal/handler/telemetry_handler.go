@@ -397,6 +397,9 @@ func (h *TelemetryHandler) getOpportunities(c *gin.Context) {
 // @Description  summary dispatched only once that arrives. Omitting all three keeps
 // @Description  the original single-request behaviour.
 // @Description
+// @Description  The body may be gzipped, with Content-Encoding: gzip. The size limit
+// @Description  applies to what it unpacks to.
+// @Description
 // @Description  The summary is computed in the background, so the returned session
 // @Description  usually has none yet — poll the session until it appears.
 // @Tags         Telemetry
@@ -408,6 +411,7 @@ func (h *TelemetryHandler) getOpportunities(c *gin.Context) {
 // @Success      200      {object}  model.Session
 // @Failure      400      {object}  model.ErrorResponse
 // @Failure      401      {object}  model.ErrorResponse
+// @Failure      413      {object}  model.ErrorResponse
 // @Failure      500      {object}  model.ErrorResponse
 // @Router       /api/v1/sessions/backfill [post]
 func (h *TelemetryHandler) backfill(c *gin.Context) {
@@ -419,6 +423,12 @@ func (h *TelemetryHandler) backfill(c *gin.Context) {
 	var input model.BackfillSessionInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		h.log.Warn("invalid backfill payload", zap.Error(err))
+		// A gzipped body's real size only shows as it is unpacked.
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payload"})
 		return
 	}

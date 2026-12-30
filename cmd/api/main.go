@@ -164,6 +164,7 @@ func main() {
 
 	// After rate limiting, so a flood is turned away before any body is read.
 	router.Use(middleware.BodyLimit(middleware.DefaultMaxBodyBytes, middleware.RouteBodyLimits))
+	router.Use(middleware.GunzipBody(middleware.GzipBodyRoutes))
 	router.Use(middleware.RejectNUL())
 	// Trace, g-g and list payloads compress 5-10x; Cloud Run does not do it for us.
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
