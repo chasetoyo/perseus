@@ -291,7 +291,8 @@ API_IMAGE="${API_IMAGE:-us-docker.pkg.dev/cloudrun/container/hello}"
 
 # Service-level flags come first; flags after each --container apply to that container.
 # Both containers share localhost, so the API reaches Redis at localhost:6379. Redis
-# only listens on loopback, keeps nothing on disk, and is capped at 128 MB.
+# binds 0.0.0.0 because the startup probe cannot reach a loopback-only listener; Cloud
+# Run exposes only the API's port outside the instance. Redis keeps nothing on disk, and is capped at 128 MB.
 # Cloud SQL and the database VM are on the private network. An external database is reached over
 # the internet, so the service stays off the VPC. ${NETWORK_FLAGS[@]+...} keeps an
 # empty array from tripping `set -u` on bash 3.2 (the macOS default).
@@ -312,7 +313,7 @@ gcloud run deploy perseus-api \
   --set-secrets="DATABASE_URL=perseus-database-url:latest,FIREBASE_API_KEY=perseus-firebase-api-key:latest,/secrets/firebase/service-account.json=perseus-firebase-sa:latest" \
   --container=redis --image="${REDIS_IMAGE}" --cpu=1 --memory=256Mi \
   --startup-probe=tcpSocket.port=6379 \
-  --args=redis-server,--bind,127.0.0.1,--maxmemory,128mb,--maxmemory-policy,volatile-lru,--appendonly,no,--save,900,1000000
+  --args=redis-server,--bind,0.0.0.0,--maxmemory,128mb,--maxmemory-policy,volatile-lru,--appendonly,no,--save,900,1000000
 
 EXTERNAL_NOTE=""
 if [ "${DB_MODE}" = external ]; then

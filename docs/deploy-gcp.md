@@ -379,8 +379,8 @@ count on its own.
 ## Security: what's in place
 
 * The database has **no public IP**. Only the Cloud Run service, inside the private
-  network, can reach it, and it refuses unencrypted connections. Redis listens on
-  the instance's loopback only, so nothing outside the instance can reach it.
+  network, can reach it, and it refuses unencrypted connections. Cloud Run exposes only the
+  API's port, so nothing outside the instance can reach Redis.
 * **No credentials in images or GitHub.** Runtime secrets come from Secret Manager,
   readable only by the one runtime account. Deploys use short-lived tokens, and only
   this repo's `main` branch can obtain them.
