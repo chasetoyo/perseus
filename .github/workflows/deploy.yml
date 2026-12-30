@@ -58,7 +58,7 @@ jobs:
             if docker manifest inspect "${REPO}/$1:${SHA}" >/dev/null 2>&1; then
               docker pull "${REPO}/$1:${SHA}"
             else
-              docker build -f "$2" -t "${REPO}/$1:${SHA}" .
+              docker build --provenance=false -f "$2" -t "${REPO}/$1:${SHA}" .
             fi
           }
           build api Dockerfile
