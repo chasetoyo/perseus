@@ -118,6 +118,16 @@ func TestCreateBackfillSessionRequiresAVisibleLayout(t *testing.T) {
 	require.NoError(t, err, "the test database should carry the seeded catalog")
 	assert.NoError(t, file(stranger, &official), "seeded layouts stay usable by everyone")
 
+	// A phone can still hold a drive recorded before the layout left the catalog.
+	var removed uuid.UUID
+	err = db.Get(&removed, `SELECT tc.id FROM track_configs tc JOIN tracks t ON t.id = tc.track_id
+		WHERE t.official AND tc.official AND t.deleted AND tc.deleted LIMIT 1`)
+	require.NoError(t, err, "the seeded catalog has tracks taken out of it")
+	assert.NoError(t, file(stranger, &removed), "a drive at a removed seeded track still uploads")
+	_, err = db.Exec(`UPDATE track_configs SET deleted = true WHERE id = $1`, private)
+	require.NoError(t, err)
+	assert.ErrorIs(t, file(owner, &private), model.ErrNotFound, "a driver's own deleted layout stays refused")
+
 	var sessions int
 	require.NoError(t, db.Get(&sessions, `SELECT count(*) FROM sessions WHERE user_id = $1 AND track_config_id = $2`, stranger, private))
 	assert.Zero(t, sessions, "the refused request left no session behind")

@@ -198,7 +198,7 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 	// session under another driver's private layout — which locks that layout
 	// against its owner's edits — or under a layout that does not exist.
 	if trackConfigID != nil {
-		visible, err := r.configVisibleTo(ctx, userID, *trackConfigID)
+		visible, err := r.configTakesUploads(ctx, userID, *trackConfigID)
 		if err != nil {
 			return nil, err
 		}
@@ -247,6 +247,27 @@ func (r *telemetryRepository) configVisibleTo(ctx context.Context, userID, confi
 		return false, fmt.Errorf("check track config visibility: %w", err)
 	}
 	return visible, nil
+}
+
+// configTakesUploads is configVisibleTo for a drive that has already happened.
+// An official layout still counts after it leaves the catalog: a phone can hold
+// it, or a drive recorded on it, from before, and refusing the upload would
+// strand that drive on the phone.
+func (r *telemetryRepository) configTakesUploads(ctx context.Context, userID, configID uuid.UUID) (bool, error) {
+	var ok bool
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM track_configs tc
+			JOIN tracks t ON t.id = tc.track_id
+			WHERE tc.id = $1
+			  AND (tc.official = true OR (tc.created_by = $2 AND tc.deleted = false))
+			  AND (t.official  = true OR (t.user_id     = $2 AND t.deleted  = false))
+		)`, configID, userID).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check track config takes uploads: %w", err)
+	}
+	return ok, nil
 }
 
 // FindSessionByUploadID returns the session already created for this upload, if
