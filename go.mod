@@ -1,6 +1,6 @@
 module perseus
 
-go 1.26.12
+go 1.27.5
 
 require (
 	firebase.google.com/go/v4 v4.23.0
