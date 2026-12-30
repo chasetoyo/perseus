@@ -1,8 +1,8 @@
 name: Dependabot auto-merge
 
-# Turns on GitHub's auto-merge for patch updates of Go modules. It never merges
-# by itself: the ruleset on main still decides, so tests and scans must pass
-# first. Everything else (minor, major, Actions, Docker) waits for a human.
+# Turns on GitHub's auto-merge for minor and patch updates of Go modules. It
+# never merges by itself: the ruleset on main still decides, so tests and scans
+# must pass first. Everything else (majors, Actions, Docker) waits for a human.
 #
 # `pull_request`, not `pull_request_target`, and no checkout: this job holds a
 # write token, so it must never run code from the PR.
@@ -54,20 +54,12 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
       - name: Enable auto-merge
+        # Dependabot reports Go as go_modules here, not gomod as in dependabot.yml.
+        # For a grouped PR, update-type is the biggest jump in the group.
         if: >-
-          steps.metadata.outputs.package-ecosystem == 'gomod' &&
-          steps.metadata.outputs.update-type == 'version-update:semver-patch'
+          steps.metadata.outputs.package-ecosystem == 'go_modules' &&
+          contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.metadata.outputs.update-type)
         run: |
-          # update-type covers only the named module, and a Go patch can drag in
-          # minor bumps of others. Require one changed line in go.mod.
-          if ! gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" | jq -e '
-            all(.[]; .filename == "go.mod" or .filename == "go.sum")
-            and any(.[]; .filename == "go.mod" and .additions == 1 and .deletions == 1)
-          '; then
-            echo "::notice::Changes more than one module. Left for a human."
-            exit 0
-          fi
-
           # Without required checks, --auto would merge at once. Refuse instead.
           gh api "repos/$REPO/rules/branches/main" | jq -e '
             [.[] | select(.type == "required_status_checks")
