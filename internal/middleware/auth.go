@@ -60,8 +60,13 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 		tokenString := strings.TrimPrefix(authHeader, bearerPrefix)
 		token, err := a.client.VerifyIDToken(c.Request.Context(), tokenString)
 		if err != nil {
-			a.log.Warn("failed to verify id token", zap.String("request_id", reqID), zap.Error(err))
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			if isRejectedToken(err) {
+				a.log.Warn("failed to verify id token", zap.String("request_id", reqID), zap.Error(err))
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+				return
+			}
+			a.log.Error("cannot verify id tokens", zap.String("request_id", reqID), zap.Error(err))
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "cannot verify token"})
 			return
 		}
 
@@ -74,6 +79,17 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// isRejectedToken reports whether the token itself is bad, rather than this
+// server being unable to check it: no project id, or Google's public keys out
+// of reach. The app signs the driver out on a 401, so only a bad token may
+// earn one.
+//
+// A user who no longer exists is only ever reported by the auth emulator, which
+// looks the account up on every check.
+func isRejectedToken(err error) bool {
+	return auth.IsIDTokenInvalid(err) || auth.IsUserNotFound(err)
 }
 
 // FirebaseUIDFromContext retrieves the Firebase UID from context if available.
