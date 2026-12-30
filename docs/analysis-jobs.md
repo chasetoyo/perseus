@@ -31,8 +31,8 @@ or deleted, and how a second device finds out.
 `analysis_jobs` holds two kinds:
 
 * **`summarize_session`**: the full analysis pipeline for one session. Enqueued
-  when a live session closes or the sweeper closes it, when an upload finishes,
-  and by the first read of a missing summary. On success it sets
+  when an upload finishes, and by the first read of a missing summary. On
+  success it sets
   `sessions.summary_status = 'ready'` and enqueues a `rescore_config` from the
   session's day.
 * **`rescore_config`**: for one driver at one layout, from `from_day` on

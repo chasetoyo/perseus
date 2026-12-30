@@ -62,9 +62,6 @@ func (f *fakeTelemetryRepo) GetSessionByID(_ context.Context, id uuid.UUID) (*mo
 	}
 	return nil, model.ErrNotFound
 }
-func (f *fakeTelemetryRepo) GetActiveSessionByUserID(_ context.Context, _ uuid.UUID, _ time.Time) (*model.Session, error) {
-	return nil, model.ErrNotFound
-}
 func (f *fakeTelemetryRepo) UpdateSession(_ context.Context, id uuid.UUID, status model.SessionStatus, endedAt *time.Time) error {
 	if s, ok := f.sessions[id]; ok {
 		s.Status = status
@@ -111,9 +108,6 @@ func (f *fakeTelemetryRepo) FindOverlappingSession(_ context.Context, _ uuid.UUI
 		return f.overlapSess, nil
 	}
 	return nil, model.ErrNotFound
-}
-func (f *fakeTelemetryRepo) ListExpiredActiveSessions(_ context.Context, _ time.Time) ([]model.Session, error) {
-	return nil, nil
 }
 func (f *fakeTelemetryRepo) FindSessionByUploadID(_ context.Context, userID uuid.UUID, uploadID string) (*model.Session, error) {
 	for _, s := range f.sessions {
@@ -357,48 +351,6 @@ func sampleInput(lapNumber int) model.IngestSampleInput {
 		LapNumber:  lapNumber,
 		RecordedAt: time.Now(),
 	}
-}
-
-// ── IngestSamples ─────────────────────────────────────────────────────────────
-
-func TestIngestSamples_CreatesLapRowOnFirstSampleForNewLap(t *testing.T) {
-	t.Parallel()
-	repo := newFakeRepo()
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
-	sessionID := uuid.New()
-
-	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{sampleInput(1)})
-	require.NoError(t, err)
-
-	assert.Len(t, repo.laps, 1, "expected one lap row created")
-	assert.Len(t, repo.samples, 1, "expected one sample inserted")
-}
-
-func TestIngestSamples_DoesNotDuplicateLapRow(t *testing.T) {
-	t.Parallel()
-	repo := newFakeRepo()
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
-	sessionID := uuid.New()
-
-	inputs := []model.IngestSampleInput{sampleInput(1), sampleInput(1), sampleInput(1)}
-	err := svc.IngestSamples(context.Background(), sessionID, inputs)
-	require.NoError(t, err)
-
-	assert.Len(t, repo.laps, 1, "expected exactly one lap row for lap_number=1")
-	assert.Len(t, repo.samples, 3)
-}
-
-func TestIngestSamples_CreatesMultipleLapRows(t *testing.T) {
-	t.Parallel()
-	repo := newFakeRepo()
-	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
-	sessionID := uuid.New()
-
-	inputs := []model.IngestSampleInput{sampleInput(0), sampleInput(1), sampleInput(2)}
-	err := svc.IngestSamples(context.Background(), sessionID, inputs)
-	require.NoError(t, err)
-
-	assert.Len(t, repo.laps, 3)
 }
 
 // ── Backfill ──────────────────────────────────────────────────────────────────
@@ -717,22 +669,26 @@ func sampleAt(lapNumber int, recordedAt time.Time) model.IngestSampleInput {
 	}
 }
 
-func TestIngestSamples_LapStartsAtEarliestSampleNotArrayOrder(t *testing.T) {
+func TestBackfill_LapStartsAtEarliestSampleNotArrayOrder(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo()
 	svc := service.NewTelemetryService(service.TelemetryServiceDeps{Repo: repo})
-	sessionID := uuid.New()
 	base := time.Now().Truncate(time.Second)
 
 	// Deliberately out of order: the earliest sample is last in the array.
-	err := svc.IngestSamples(context.Background(), sessionID, []model.IngestSampleInput{
-		sampleAt(1, base.Add(30*time.Second)),
-		sampleAt(1, base.Add(10*time.Second)),
-		sampleAt(1, base),
+	sess, err := svc.Backfill(context.Background(), uuid.New(), model.BackfillSessionInput{
+		SessionType: model.SessionTypeCircuit,
+		StartedAt:   base,
+		EndedAt:     base.Add(time.Minute),
+		Samples: []model.IngestSampleInput{
+			sampleAt(1, base.Add(30*time.Second)),
+			sampleAt(1, base.Add(10*time.Second)),
+			sampleAt(1, base),
+		},
 	})
 	require.NoError(t, err)
 
-	lap, err := repo.GetLapBySessionAndNumber(context.Background(), sessionID, 1)
+	lap, err := repo.GetLapBySessionAndNumber(context.Background(), sess.ID, 1)
 	require.NoError(t, err)
 	assert.True(t, lap.StartedAt.Equal(base),
 		"lap should start at the earliest recorded_at, got %s", lap.StartedAt)

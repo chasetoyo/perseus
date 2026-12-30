@@ -216,10 +216,6 @@ func (f *fakeTrackRepo) ConfigVisibleTo(_ context.Context, _, _ uuid.UUID) (bool
 	return true, nil
 }
 
-func (f *fakeTrackRepo) FindTrackConfigByLocation(_ context.Context, _ uuid.UUID, _, _ float64) (*model.TrackConfig, error) {
-	return nil, model.ErrNotFound
-}
-
 // ConfigCreator mirrors the real repository's lookup off the same map
 // CreateConfig/UpdateConfig already maintain, so a test sets up creator
 // scenarios by seeding f.configs directly rather than through a bespoke

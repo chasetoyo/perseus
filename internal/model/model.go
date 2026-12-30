@@ -315,7 +315,7 @@ type TrackListResponse struct {
 	Offset int                `json:"offset"`
 }
 
-// CustomTokenExchangeResponse contains issued MQTT authentication tokens.
+// CustomTokenExchangeResponse contains the tokens issued at sign-in.
 type CustomTokenExchangeResponse struct {
 	UserID      string `json:"user_id"`
 	AccessToken string `json:"access_token"`
@@ -933,7 +933,7 @@ type SessionSummary struct {
 
 // ── Telemetry input DTOs ─────────────────────────────────────────────────────
 
-// IngestSampleInput is one telemetry row from the device (MQTT or REST backfill).
+// IngestSampleInput is one telemetry row from the device.
 //
 // ElapsedS deliberately carries no binding:"required" tag. Go's validator
 // treats the zero value of any type as absent, so a session's first sample —
