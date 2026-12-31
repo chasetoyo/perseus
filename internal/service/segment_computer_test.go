@@ -3,6 +3,7 @@ package service_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/google/uuid"
@@ -274,6 +275,38 @@ func TestComputeLapSegmentsAnchorsFinalSegmentToLapDuration(t *testing.T) {
 		total += seg.DurationMS
 	}
 	assert.Equal(t, 90_000, total, "the anchored lap still sums to its recorded duration")
+}
+
+func TestComputeLapSegmentsTimesTheLastSectorOfAOnceASecondLap(t *testing.T) {
+	// 100 mph is 44.7 m a second, so the last sample can be that far short of a
+	// line the car did cross.
+	const mps = 44.704
+	plan := &service.SegmentPlan{Boundaries: []float64{0, 1000, 2000, 3000}, LengthM: 3000}
+	lapMS := int(math.Round(3000 / mps * 1000)) // 67.1 s
+
+	tests := map[string]struct {
+		lastSecond int // the last sample the lap has
+		durationMS int
+		want       int
+	}{
+		"last sample 5 m short":                                {67, lapMS, 3},
+		"last sample 49 m short":                               {66, lapMS, 3},
+		"abandoned 49 m short of the line":                     {66, 66_000, 2},
+		"abandoned 500 m short of the line":                    {56, 56_000, 2},
+		"lap time runs on after the car stopped being tracked": {56, 58_000, 2},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			samples := lapSamples(1, tt.lastSecond+1, 1, mps, 100)
+			segments := service.ComputeLapSegments(uuid.New(), cleanLap(1, tt.durationMS), samples, plan, service.DefaultSegmentComputerParams())
+			require.Len(t, segments, tt.want)
+			if tt.want == 3 {
+				last := segments[2]
+				assert.InDelta(t, 1000/mps*1000, last.DurationMS, 2)
+				assert.InDelta(t, tt.durationMS, last.EntryOffsetMS+last.DurationMS, 1, "the sectors add up to the lap")
+			}
+		})
+	}
 }
 
 func TestComputeLapSegmentsSkipsThinLap(t *testing.T) {
