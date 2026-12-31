@@ -38,7 +38,7 @@ MIGRATE_CMD = docker compose run --rm dbmate
 # The version comes from the VERSION file, embedded by version.go (no ldflags needed).
 BUILD_FLAGS = -v
 
-.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop pgadmin pgadmin-stop docker-build docker-up docker-down docker-restart docker-logs deps help
+.PHONY: check-version set-version all build clean test test-db run deps-up swagger migrate-up migrate-down jobs-worker jobs-worker-stop pgadmin pgadmin-stop docker-build docker-up docker-down docker-restart docker-reload docker-logs deps help
 
 # Version: VERSION is the single source of truth.
 check-version:
@@ -133,6 +133,15 @@ docker-down:
 docker-restart: docker-down
 	$(MAKE) docker-up
 
+# The everyday restart after a code change: rebuild the API, apply pending
+# migrations, then restart only the API container. A failed build or migration
+# leaves the old one running.
+docker-reload:
+	@echo "Reloading the API..."
+	docker compose build app
+	$(MIGRATE_CMD) up
+	docker compose up -d --force-recreate app
+
 docker-logs:
 	docker compose logs -f
 
@@ -174,6 +183,7 @@ help:
 	@echo "  docker-up     : Build, migrate and start all services except pgAdmin"
 	@echo "  docker-down   : Stop all services (keeps data)"
 	@echo "  docker-restart: Rebuild and restart all services (keeps data)"
+	@echo "  docker-reload : Rebuild the API, migrate and restart only the API"
 	@echo "  docker-logs   : View container logs"
 	@echo "  pgadmin       : Start pgAdmin on http://localhost:5050"
 	@echo "  pgadmin-stop  : Stop pgAdmin"

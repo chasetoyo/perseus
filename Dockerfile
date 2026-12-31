@@ -11,13 +11,16 @@ RUN apk add --no-cache git gcc musl-dev
 COPY go.mod go.sum ./
 
 # Download all dependencies
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 # Copy the source code
 COPY . .
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o perseus ./cmd/api
+# Build the application. The cache mounts keep compiled packages between builds,
+# so a code change recompiles only what it touched, not every dependency.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o perseus ./cmd/api
 
 # Final stage. Pinned (not :latest) so a rebuild can't silently change the base.
 FROM alpine:3.25
