@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	firebaseauth "firebase.google.com/go/v4/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -33,6 +34,9 @@ func TestDeleteUser_Self_Returns204(t *testing.T) {
 	).Scan(&deleted)
 	require.NoError(t, err)
 	assert.True(t, deleted)
+
+	_, err = env.authClient.GetUser(context.Background(), dbUser.UID)
+	assert.True(t, firebaseauth.IsUserNotFound(err), "the sign-in goes with the account")
 }
 
 func TestDeleteUser_AsAdmin_Returns204(t *testing.T) {

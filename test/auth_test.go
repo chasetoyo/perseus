@@ -71,7 +71,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	userRepo := repository.NewUserRepository(database, log)
 	trackRepo := repository.NewTrackRepository(database, log)
 
-	userService := service.NewUserService(userRepo, log)
+	userService := service.NewUserService(userRepo, authClient, log)
 	trackService := service.NewTrackService(trackRepo, log)
 
 	authenticator := middleware.NewAuthenticator(authClient, log)

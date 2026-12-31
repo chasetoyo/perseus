@@ -2623,7 +2623,7 @@ const docTemplate = `{
                         "OAuth2Password": []
                     }
                 ],
-                "description": "Soft-deletes a user and cascades to their sessions and tracks. Caller must be the user themselves or an admin.",
+                "description": "Removes the sign-in and marks the user, their sessions and tracks as deleted. They are erased for good 28 days later. Caller must be the user themselves or an admin.",
                 "tags": [
                     "Users"
                 ],

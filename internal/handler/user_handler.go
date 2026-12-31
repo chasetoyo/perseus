@@ -108,7 +108,7 @@ func (h *UserHandler) getMe(c *gin.Context) {
 
 // DeleteUser godoc
 // @Summary      Delete a user
-// @Description  Soft-deletes a user and cascades to their sessions and tracks. Caller must be the user themselves or an admin.
+// @Description  Removes the sign-in and marks the user, their sessions and tracks as deleted. They are erased for good 28 days later. Caller must be the user themselves or an admin.
 // @Tags         Users
 // @Security     OAuth2Password
 // @Param        id   path      string  true  "Internal user UUID"

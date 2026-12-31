@@ -142,6 +142,11 @@ type paceReferenceResolver interface {
 	ResolvePaceReference(ctx context.Context, sess *model.Session, p scoring.Params) *scoring.Reference
 }
 
+// eraser is the slice of ErasureService the runner uses.
+type eraser interface {
+	Run(ctx context.Context)
+}
+
 // AnalysisJobRunnerDeps are the collaborators an AnalysisJobRunner needs. All
 // are required.
 type AnalysisJobRunnerDeps struct {
@@ -155,8 +160,10 @@ type AnalysisJobRunnerDeps struct {
 	// retry. Nil rings nothing: jobs then wait for the next call of the job
 	// endpoint, which is what tests and a bare local run want.
 	Dispatcher JobDispatcher
-	Config     JobRunnerConfig
-	Log        *zap.Logger
+	// Eraser runs with the hourly clean-up. Nil erases nothing.
+	Eraser eraser
+	Config JobRunnerConfig
+	Log    *zap.Logger
 }
 
 type analysisJobRunner struct {
@@ -171,6 +178,7 @@ type analysisJobRunner struct {
 	log      *zap.Logger
 
 	dispatcher JobDispatcher
+	eraser     eraser
 	// slots bounds how many batches this process runs at once.
 	slots     chan struct{}
 	purgeMu   sync.Mutex
@@ -200,6 +208,7 @@ func NewAnalysisJobRunner(deps AnalysisJobRunnerDeps) AnalysisJobRunner {
 		log:      log,
 
 		dispatcher: deps.Dispatcher,
+		eraser:     deps.Eraser,
 		slots:      make(chan struct{}, maxConcurrentRuns),
 	}
 }
@@ -243,8 +252,8 @@ func (r *analysisJobRunner) ring(delay time.Duration) {
 }
 
 // deletionPurgeInterval is how often records past the retention window are
-// removed. The feed itself never reads past the window, so this only decides
-// how soon after it a record is actually gone.
+// removed, and how often deleted data is erased. The feed itself never reads past
+// the window, so this only decides how soon after it a record is actually gone.
 const deletionPurgeInterval = time.Hour
 
 func (r *analysisJobRunner) purgeDeletions(ctx context.Context) {
@@ -260,6 +269,9 @@ func (r *analysisJobRunner) purgeDeletions(ctx context.Context) {
 	cutoff := time.Now().Add(-model.SessionDeletionRetention)
 	if _, err := r.sessions.PurgeSessionDeletions(ctx, cutoff); err != nil {
 		r.log.Error("analysis jobs: purge session deletions failed", zap.Error(err))
+	}
+	if r.eraser != nil {
+		r.eraser.Run(ctx)
 	}
 }
 

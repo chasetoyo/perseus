@@ -21,13 +21,14 @@ type UserService interface {
 }
 
 type userService struct {
-	repo repository.UserRepository
-	log  *zap.Logger
+	repo     repository.UserRepository
+	identity IdentityProvider
+	log      *zap.Logger
 }
 
 // NewUserService constructs a new UserService.
-func NewUserService(repo repository.UserRepository, log *zap.Logger) UserService {
-	return &userService{repo: repo, log: log}
+func NewUserService(repo repository.UserRepository, identity IdentityProvider, log *zap.Logger) UserService {
+	return &userService{repo: repo, identity: identity, log: log}
 }
 
 // CreateUser creates a new user identity record. The endpoint is admin-only;
@@ -129,13 +130,25 @@ func (s *userService) GetUserByFirebaseID(ctx context.Context, firebaseUID strin
 	return user, nil
 }
 
-// DeleteUser soft-deletes a user and cascades to their sessions and tracks.
+// DeleteUser removes the user's sign-in and marks the user, their sessions and
+// their tracks as deleted. ErasureService removes the rows later.
+//
+// The sign-in goes last and its failure isn't the caller's: the account is gone
+// for them either way, they could no longer ask again, and ErasureService tries
+// it once more before it erases the row.
 func (s *userService) DeleteUser(ctx context.Context, id uuid.UUID) error {
+	user, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := s.repo.SoftDelete(ctx, id); err != nil {
 		if !errors.Is(err, model.ErrNotFound) {
 			s.log.Error("failed to delete user", zap.String("user_id", id.String()), zap.Error(err))
 		}
 		return err
+	}
+	if err := deleteIdentity(ctx, s.identity, user.FirebaseAuthID); err != nil {
+		s.log.Error("deleted a user but not their sign-in", zap.String("user_id", id.String()), zap.Error(err))
 	}
 	s.log.Info("user soft-deleted", zap.String("user_id", id.String()))
 	return nil
