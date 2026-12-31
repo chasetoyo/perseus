@@ -289,6 +289,10 @@ func main() {
 	handler.NewDriverStatsHandler(service.NewDriverStatsService(driverStatsRepo), logger).
 		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
+	handler.NewProblemReportHandler(
+		service.NewProblemReportService(repository.NewProblemReportRepository(database), logger), logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
 	if jobVerifier != nil {
 		handler.NewJobsHandler(jobRunner, jobDispatcher, cfg.JobsRunBudget, logger).
 			RegisterRoutes(router, jobs.Middleware(jobVerifier, logger))

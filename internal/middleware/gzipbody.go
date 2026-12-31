@@ -14,7 +14,8 @@ import (
 // so compressing a body never gets a larger one in.
 // Keys are Gin route templates (c.FullPath()), not concrete URLs.
 var GzipBodyRoutes = map[string]int64{
-	"/api/v1/sessions/backfill": BackfillMaxBodyBytes,
+	"/api/v1/sessions/backfill":  BackfillMaxBodyBytes,
+	"/api/v1/me/problem-reports": ProblemReportMaxBodyBytes,
 }
 
 // GunzipBody unpacks a body sent with Content-Encoding: gzip on the given
