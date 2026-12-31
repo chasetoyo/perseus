@@ -38,10 +38,10 @@ type SegmentComputerParams struct {
 	// the lap's end anchor. See ComputeLapSegments for why the anchor matters.
 	LapDurationToleranceS float64
 
-	// LapEndToleranceM is how far short of the final boundary a lap's last
-	// sample may fall and still count as having finished. At 10 Hz and 100 mph
-	// the last sample before the line sits up to 4.5 m short of it, so without
-	// this a completed lap routinely loses its final segment.
+	// LapEndToleranceM is how far short of the final boundary a lap may fall and
+	// still count as having finished, once the car has been carried on from its
+	// last sample to the end of the lap's recorded time. It covers GPS error and
+	// a car that sped up in between.
 	LapEndToleranceM float64
 
 	// MaxPositionGapS is the longest the car's position may go unseen before a
@@ -309,16 +309,19 @@ func ComputeLapSegments(sessionID uuid.UUID, lap model.Lap, samples []model.Tele
 	//
 	// Both conditions matter. Reaching the end says the lap really finished,
 	// so the anchor is not inventing a final segment for a lap abandoned
-	// mid-track; the tolerance on distance is what rescues a completed lap
-	// whose last sample fell a few metres short of the line. Agreement with
-	// the samples says the recorded duration describes the same lap the
-	// samples do — when it does not, one of the two is wrong and the samples
-	// are the ones that can be checked.
+	// mid-track. The last sample can be well short of the line on a finished
+	// lap: a phone reports once a second, and a car at 100 mph covers 45 m in
+	// that. So what counts is whether the car could have covered the rest in
+	// the time the lap still had to run. An abandoned lap has none left.
+	// Agreement with the samples says the recorded duration describes the same
+	// lap the samples do — when it does not, one of the two is wrong and the
+	// samples are the ones that can be checked.
 	last := len(crossings) - 1
 	lastSample := mapped[len(mapped)-1]
 	if lap.DurationMS != nil && *lap.DurationMS > 0 {
 		endS := crossings[0].elapsedS + float64(*lap.DurationMS)/1000
-		reachedEnd := *lastSample.DistanceM >= plan.Boundaries[last]-p.LapEndToleranceM
+		coastedM := lastSample.SpeedMPH * mphToMPS * math.Max(0, endS-lastSample.ElapsedS)
+		reachedEnd := *lastSample.DistanceM+coastedM >= plan.Boundaries[last]-p.LapEndToleranceM
 		timeAgrees := math.Abs(endS-lastSample.ElapsedS) <= p.LapDurationToleranceS
 		if reachedEnd && timeAgrees {
 			crossings[last] = crossing{elapsedS: endS, speedMPH: lastSample.SpeedMPH, ok: true}
