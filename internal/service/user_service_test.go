@@ -75,7 +75,7 @@ func TestEnsureUser(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := tt.repo
-			user, err := NewUserService(&repo, zap.NewNop()).EnsureUser(context.Background(), "uid", tt.signedInAt)
+			user, err := NewUserService(&repo, nil, zap.NewNop()).EnsureUser(context.Background(), "uid", tt.signedInAt)
 			assert.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.wantErr == nil, user != nil)
 			assert.Equal(t, tt.created, repo.created, "created")

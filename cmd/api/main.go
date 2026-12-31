@@ -140,7 +140,7 @@ func main() {
 	deviceRepo := repository.NewDeviceRepository(database, logger)
 	vehicleRepo := repository.NewVehicleRepository(database, logger)
 
-	userService := service.NewUserService(userRepo, logger)
+	userService := service.NewUserService(userRepo, authClient, logger)
 	trackService := service.NewTrackService(trackRepo, logger)
 	profileService := service.NewProfileService(profileRepo, logger)
 	deviceService := service.NewDeviceService(deviceRepo, logger)
@@ -248,6 +248,7 @@ func main() {
 		Computer:   summaryComputer,
 		Progress:   progressService,
 		Dispatcher: jobDispatcher,
+		Eraser:     service.NewErasureService(repository.NewErasureRepository(database), authClient, logger),
 		Log:        logger,
 	})
 	deltaService := service.NewDeltaService(telemetryRepo, progressRepo, logger)

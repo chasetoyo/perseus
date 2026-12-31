@@ -107,6 +107,12 @@ If the rename says the database is in use, the app reconnected: repeat the last 
 `setup.sh` with `DB_MODE=cloudsql`, and restore the backup into the new instance. The script
 refuses to run in `vm` mode while that secret points at another database.
 
+## What the job run erases
+
+The hourly job run also erases what drivers deleted more than 28 days ago. Read
+[deleting-data.md](deleting-data.md) before the first deploy that has it, and after
+restoring a backup.
+
 ## Reading problem reports
 
 Drivers send these from "Report a problem" in the app: a note, the app version, the phone's
