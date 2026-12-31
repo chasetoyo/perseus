@@ -249,6 +249,13 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("cascade profile photo url: %w", err)
 	}
 
+	// Reports hold the driver's own words and what their phone was doing.
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM problem_reports WHERE user_id = $1`, id,
+	); err != nil {
+		return fmt.Errorf("cascade problem reports: %w", err)
+	}
+
 	// track_configs are accessed only through their parent tracks; since tracks are
 	// soft-deleted above, their configs become unreachable once Task 8's GetWithConfigs
 	// filter is applied. No direct cascade to track_configs is needed.

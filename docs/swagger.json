@@ -396,6 +396,66 @@
                 }
             }
         },
+        "/api/v1/me/problem-reports": {
+            "post": {
+                "security": [
+                    {
+                        "OAuth2Password": []
+                    }
+                ],
+                "description": "Stores the driver's note with the app's log. The body may be gzipped\n(Content-Encoding: gzip) and is at most 4 MiB unpacked.\n\nSending the same id again changes nothing and answers 204. Reports are\nkept for 90 days, the newest 20 per driver, and no endpoint returns them.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Diagnostics"
+                ],
+                "summary": "Report a problem",
+                "parameters": [
+                    {
+                        "description": "The report",
+                        "name": "report",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.ProblemReportInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/me/progress": {
             "get": {
                 "security": [
@@ -3971,6 +4031,31 @@
                     "items": {
                         "$ref": "#/definitions/model.PersonalBestDetail"
                     }
+                }
+            }
+        },
+        "model.ProblemReportInput": {
+            "type": "object",
+            "properties": {
+                "app_version": {
+                    "description": "AppVersion is the version and build, such as \"0.1.0+12\".",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is made by the app. Sending the same report again with it is harmless.",
+                    "type": "string"
+                },
+                "log": {
+                    "description": "Log is the app's log, oldest line first. May be empty.",
+                    "type": "string"
+                },
+                "message": {
+                    "description": "Message is the driver's own words, 1 to 2,000 characters.",
+                    "type": "string"
+                },
+                "platform": {
+                    "description": "Platform is the operating system and its version.",
+                    "type": "string"
                 }
             }
         },

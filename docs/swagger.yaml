@@ -803,6 +803,25 @@ definitions:
           $ref: '#/definitions/model.PersonalBestDetail'
         type: array
     type: object
+  model.ProblemReportInput:
+    properties:
+      app_version:
+        description: AppVersion is the version and build, such as "0.1.0+12".
+        type: string
+      id:
+        description: ID is made by the app. Sending the same report again with it
+          is harmless.
+        type: string
+      log:
+        description: Log is the app's log, oldest line first. May be empty.
+        type: string
+      message:
+        description: Message is the driver's own words, 1 to 2,000 characters.
+        type: string
+      platform:
+        description: Platform is the operating system and its version.
+        type: string
+    type: object
   model.Profile:
     properties:
       created_at:
@@ -1920,6 +1939,49 @@ paths:
       summary: Personal bests
       tags:
       - Progress
+  /api/v1/me/problem-reports:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Stores the driver's note with the app's log. The body may be gzipped
+        (Content-Encoding: gzip) and is at most 4 MiB unpacked.
+
+        Sending the same id again changes nothing and answers 204. Reports are
+        kept for 90 days, the newest 20 per driver, and no endpoint returns them.
+      parameters:
+      - description: The report
+        in: body
+        name: report
+        required: true
+        schema:
+          $ref: '#/definitions/model.ProblemReportInput'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Report a problem
+      tags:
+      - Diagnostics
   /api/v1/me/progress:
     get:
       description: |-

@@ -107,6 +107,20 @@ If the rename says the database is in use, the app reconnected: repeat the last 
 `setup.sh` with `DB_MODE=cloudsql`, and restore the backup into the new instance. The script
 refuses to run in `vm` mode while that secret points at another database.
 
+## Reading problem reports
+
+Drivers send these from "Report a problem" in the app: a note, the app version, the phone's
+system, and the app's log. No endpoint returns them. With the VM database, read them over SSH:
+
+```sh
+scripts/problem-reports.sh        # the newest 20
+scripts/problem-reports.sh ID     # one, with its full log
+```
+
+Add `> report.txt` to keep a copy. The API logs `problem report received` for each one, so a
+Cloud Logging alert on that text can email you. Perseus deletes a report after 90 days, when
+the driver has sent 20 newer ones, or with the account.
+
 ## Free option: an external Postgres instead of Cloud SQL
 
 For most uses, prefer the VM above: it has far more room. Cloud SQL is the only part of
