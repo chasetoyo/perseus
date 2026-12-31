@@ -27,7 +27,8 @@ type LapClassifierParams struct {
 
 	// MinCoverageHz is the lowest effective sample rate — samples per second
 	// of lap duration — that still describes a lap. Below this the lap has
-	// holes wide enough to hide a corner.
+	// holes wide enough to hide a corner. Just under 1, because a phone that
+	// reports exactly once a second leaves 36 samples in a 36.8-second lap.
 	MinCoverageHz float64
 
 	// TrafficIQRMultiple is how far above the third quartile a lap time must
@@ -95,7 +96,7 @@ func DefaultLapClassifierParams() LapClassifierParams {
 		StationaryStartMPH:     5.0,
 		MinSamplesPerLap:       10,
 		MaxAccuracyM:           25.0,
-		MinCoverageHz:          1.0,
+		MinCoverageHz:          0.9,
 		TrafficIQRMultiple:     1.5,
 		MinTrafficSlowFraction: 0.02,
 		MinLapsForOutlierRules: 5,

@@ -114,6 +114,30 @@ func TestClassifyLaps_SparseCoverageIsInvalid(t *testing.T) {
 	assert.Equal(t, model.LapReasonLowSampleRate, codeByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))[2])
 }
 
+// A phone that reports exactly once a second puts 36 samples in a 36.8-second
+// lap: 0.98 Hz, with nothing missing.
+func TestClassifyLaps_OnceASecondIsEnough(t *testing.T) {
+	t.Parallel()
+	sessionID := uuid.New()
+	laps := []model.Lap{lapWith(sessionID, 1, 36800), lapWith(sessionID, 2, 36800)}
+
+	onceASecond := func(lapNum int) []model.TelemetrySample {
+		var out []model.TelemetrySample
+		for i, s := range goodSamples(sessionID, lapNum, 36800) {
+			if i%10 == 9 {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	samples := map[int][]model.TelemetrySample{1: onceASecond(1), 2: onceASecond(2)}
+	require.Len(t, samples[1], 36)
+
+	got := qualityByLap(service.ClassifyLaps(laps, samples, 0, service.DefaultLapClassifierParams()))
+	assert.Equal(t, model.LapQualityClean, got[1])
+	assert.Equal(t, model.LapQualityClean, got[2])
+}
+
 // Only an invalid lap carries a code.
 func TestClassifyLaps_TooFewSamplesHasItsOwnCode(t *testing.T) {
 	t.Parallel()
