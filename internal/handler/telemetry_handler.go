@@ -64,6 +64,7 @@ func (h *TelemetryHandler) RegisterRoutes(router *gin.RouterGroup, middlewares .
 	router.GET("/sessions/:sessionID/laps", chain(h.listLaps)...)
 	router.GET("/sessions/:sessionID/samples", chain(h.listSamples)...)
 	router.GET("/sessions/:sessionID/summary", chain(h.getSummary)...)
+	router.POST("/sessions/:sessionID/summary/retry", chain(h.retrySummary)...)
 	router.GET("/sessions/:sessionID/segments", chain(h.getSegments)...)
 	router.GET("/sessions/:sessionID/opportunities", chain(h.getOpportunities)...)
 	router.GET("/sessions/:sessionID/corners", chain(h.getCorners)...)
@@ -711,6 +712,47 @@ func (h *TelemetryHandler) getSummary(c *gin.Context) {
 		"attempts":       sess.SummaryAttempts,
 		"max_attempts":   maxAttempts,
 	})
+}
+
+// RetrySummary godoc
+// @Summary      Score a session again after scoring failed
+// @Description  Asks for another run of a session whose summary_status is failed. A session in any other state is left alone, so a repeat is harmless. Read the summary to see how it went.
+// @Tags         Telemetry
+// @Produce      json
+// @Security     OAuth2Password
+// @Param        sessionID  path      string  true  "Session ID"
+// @Success      202        {object}  map[string]string
+// @Failure      400        {object}  model.ErrorResponse
+// @Failure      404        {object}  model.ErrorResponse
+// @Failure      500        {object}  model.ErrorResponse
+// @Router       /api/v1/sessions/{sessionID}/summary/retry [post]
+func (h *TelemetryHandler) retrySummary(c *gin.Context) {
+	sessionID, userID, ok := h.sessionAndUser(c)
+	if !ok {
+		return
+	}
+
+	sess, err := h.service.GetSessionByID(c.Request.Context(), sessionID, userID)
+	if err != nil {
+		h.respondTelemetryError(c, err, "get session for summary retry")
+		return
+	}
+
+	status := sess.SummaryStatus
+	if status == model.SummaryStatusFailed {
+		if h.queue == nil {
+			h.respondTelemetryError(c, model.ErrNotImplemented, "retry summary")
+			return
+		}
+		// A new job with a full set of attempts. It also puts the session back
+		// to pending, which the change feed carries to every device.
+		if err := h.queue.EnqueueSummary(c.Request.Context(), sess.UserID, sessionID); err != nil {
+			h.respondTelemetryError(c, err, "retry summary")
+			return
+		}
+		status = model.SummaryStatusPending
+	}
+	c.JSON(http.StatusAccepted, gin.H{"summary_status": status})
 }
 
 // authenticatedUserUUID reads the internal user UUID from the Gin context key "user_uuid".

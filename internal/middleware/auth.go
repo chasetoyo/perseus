@@ -71,7 +71,7 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 		}
 
 		uid := token.UID
-		ctx := context.WithValue(c.Request.Context(), firebaseUIDKey, uid)
+		ctx := WithFirebaseUID(c.Request.Context(), uid)
 		ctx = context.WithValue(ctx, firebaseTokenKey, token)
 		c.Request = c.Request.WithContext(ctx)
 		c.Set(string(firebaseUIDKey), uid)
@@ -90,6 +90,11 @@ func (a *Authenticator) Middleware() gin.HandlerFunc {
 // looks the account up on every check.
 func isRejectedToken(err error) bool {
 	return auth.IsIDTokenInvalid(err) || auth.IsUserNotFound(err)
+}
+
+// WithFirebaseUID returns a context carrying a verified Firebase UID.
+func WithFirebaseUID(ctx context.Context, uid string) context.Context {
+	return context.WithValue(ctx, firebaseUIDKey, uid)
 }
 
 // FirebaseUIDFromContext retrieves the Firebase UID from context if available.

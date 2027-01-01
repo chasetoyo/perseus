@@ -75,7 +75,8 @@ Mechanics:
 * **Failure** retries with doubling backoff (30 s, 60 s, …). After
   `MaxAttempts` (3) the job is marked `failed` and the session's
   `summary_status` becomes `failed`. Reading the summary does not re-enqueue a
-  failed session; a new upload for it does.
+  failed session; a new upload for it does, and so does
+  `POST /api/v1/sessions/{id}/summary/retry`, which is the app's Try again.
 * **Doorbell.** Enqueuing a job (and scheduling a retry) creates a Cloud Task
   that POSTs `/internal/jobs/run`. The table is the source of truth, so a task
   is only a nudge: extra, late or duplicate tasks find nothing due and return.

@@ -2826,6 +2826,43 @@ paths:
       summary: Get session summary
       tags:
       - Telemetry
+  /api/v1/sessions/{sessionID}/summary/retry:
+    post:
+      description: Asks for another run of a session whose summary_status is failed.
+        A session in any other state is left alone, so a repeat is harmless. Read
+        the summary to see how it went.
+      parameters:
+      - description: Session ID
+        in: path
+        name: sessionID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Score a session again after scoring failed
+      tags:
+      - Telemetry
   /api/v1/sessions/backfill:
     post:
       consumes:
