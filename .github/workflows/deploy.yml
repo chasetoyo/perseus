@@ -31,6 +31,9 @@ jobs:
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
       SHA: ${{ github.sha }}
+      # What a session's link starts with. Orion's website sends /s/ on to this
+      # service, and the app opens links to that address. See docs/sharing.md.
+      LINK_BASE_URL: ${{ vars.LINK_BASE_URL || format('https://{0}.web.app', vars.GCP_PROJECT_ID) }}
       # "true" when the database is external (set by deploy/gcp/setup.sh with
       # DB_MODE=external): nothing then lives on the private network.
       EXTERNAL_DB: ${{ vars.GCP_EXTERNAL_DB }}
@@ -113,7 +116,7 @@ jobs:
             --max-retries 0 --task-timeout 10m
           gcloud run jobs execute perseus-migrate --region "${REGION}" --wait
 
-      # Only the API image changes here. Env vars, secrets, network, scaling and the
+      # Only the API image and the two values below change here. Other env vars, secrets, network, scaling and the
       # Redis sidecar were set once by deploy/gcp/setup.sh and are kept as they are.
       - name: Deploy API
         run: |
@@ -122,7 +125,7 @@ jobs:
             --region "${REGION}" \
             --container api \
             --image "${REPO}/api:${SHA}" \
-            --update-env-vars "COMMIT_SHA=${SHA}" \
+            --update-env-vars "COMMIT_SHA=${SHA},LINK_BASE_URL=${LINK_BASE_URL}" \
             --remove-env-vars SERVICE_VERSION
 
       # /health answers 503, naming the culprit, while the database, Firebase Auth

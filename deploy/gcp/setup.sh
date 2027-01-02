@@ -316,7 +316,7 @@ gcloud run deploy perseus-api \
   --concurrency=80 \
   --container=api --image="${API_IMAGE}" --port=8080 --cpu=1 --memory=512Mi \
   --depends-on=redis \
-  --set-env-vars="APP_ENV=production,SERVICE_NAME=perseus,RATE_LIMIT=100-M,TRUSTED_PROXY_HOPS=1,DB_MAX_CONNS=${DB_MAX_CONNS},REDIS_URL=redis://localhost:6379,FIREBASE_SERVICE_ACCOUNT=/secrets/firebase/service-account.json" \
+  --set-env-vars="APP_ENV=production,SERVICE_NAME=perseus,RATE_LIMIT=100-M,TRUSTED_PROXY_HOPS=1,LINK_BASE_URL=${LINK_BASE_URL:-https://${PROJECT_ID}.web.app},DB_MAX_CONNS=${DB_MAX_CONNS},REDIS_URL=redis://localhost:6379,FIREBASE_SERVICE_ACCOUNT=/secrets/firebase/service-account.json" \
   --set-secrets="DATABASE_URL=perseus-database-url:latest,FIREBASE_API_KEY=perseus-firebase-api-key:latest,/secrets/firebase/service-account.json=perseus-firebase-sa:latest" \
   --container=redis --image="${REDIS_IMAGE}" --cpu=1 --memory=256Mi \
   --startup-probe=tcpSocket.port=6379 \

@@ -847,6 +847,13 @@ definitions:
       session_id:
         type: string
     type: object
+  model.OpenedLink:
+    properties:
+      is_own:
+        type: boolean
+      session_id:
+        type: string
+    type: object
   model.PersonalBestDetail:
     properties:
       achieved_at:
@@ -1185,6 +1192,16 @@ definitions:
         items:
           $ref: '#/definitions/model.CornerSummary'
         type: array
+    type: object
+  model.SessionLink:
+    properties:
+      created_at:
+        type: string
+      opened_by:
+        description: OpenedBy is how many drivers have opened the session with it.
+        type: integer
+      url:
+        type: string
     type: object
   model.SessionListResponse:
     properties:
@@ -3365,6 +3382,126 @@ paths:
       summary: Choose who can open a session
       tags:
       - Sharing
+  /api/v1/sessions/{session_id}/link:
+    delete:
+      description: |-
+        The link stops working, and drivers who opened the session with it lose it.
+        Anyone it was shared with by name keeps it. Succeeds when there is no link.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Stop a session's link
+      tags:
+      - Sharing
+    get:
+      description: 404 when the session has none, and for anyone else's session.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: A session's link
+      tags:
+      - Sharing
+    put:
+      consumes:
+      - image/png
+      - image/jpeg
+      description: |-
+        Anyone who has the link can open the session until it is stopped. The body is the
+        picture a chat shows for it. A session that has a link keeps it and only the
+        picture changes. Only for the caller's own finished session.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: JPEG or PNG, at most 2048 pixels a side
+        format: binary
+        in: body
+        name: picture
+        required: true
+        schema:
+          type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionLink'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Make a link to a session
+      tags:
+      - Sharing
   /api/v1/sessions/{sessionID}:
     delete:
       parameters:
@@ -4157,6 +4294,42 @@ paths:
       summary: Import a telemetry file as a session
       tags:
       - Telemetry
+  /api/v1/shared/links/{token}:
+    post:
+      description: |-
+        Lets the caller open the session it leads to, which is then at
+        GET /api/v1/shared/sessions/{id}, or among their own when is_own is true.
+        404 for a link that was stopped, and one from a driver who is blocked.
+      parameters:
+      - description: The last part of the link
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.OpenedLink'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Open a link to a session
+      tags:
+      - Sharing
   /api/v1/shared/sessions:
     get:
       description: Also those shared with the caller by name. Newest first.
