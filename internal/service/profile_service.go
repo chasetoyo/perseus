@@ -70,9 +70,10 @@ func (s *profileService) GetProfile(ctx context.Context, userID uuid.UUID) (*mod
 // UpdateProfile applies a partial update to the given user's profile.
 func (s *profileService) UpdateProfile(ctx context.Context, userID uuid.UUID, input model.UpdateProfileInput) (*model.Profile, error) {
 	params := repository.UpdateProfileParams{
-		FirstName: input.FirstName,
-		LastName:  input.LastName,
-		Username:  input.Username,
+		FirstName:  input.FirstName,
+		LastName:   input.LastName,
+		Username:   input.Username,
+		Visibility: input.Visibility,
 	}
 
 	profile, err := s.repo.Update(ctx, userID, params)

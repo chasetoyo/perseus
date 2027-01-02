@@ -14,6 +14,10 @@ Orion's privacy policy promises 30 days, so two are spare.
 
 Tracks in the built-in catalog are never erased.
 
+Anyone a session or profile was shared with loses it as soon as it is deleted.
+Deleting an account also ends its follows, shares and blocks at once. Blocks
+other drivers placed on it stay until it is erased. See [sharing.md](sharing.md).
+
 Deleting an account also removes its Firebase sign-in at once. If Firebase
 refuses, the request still succeeds, and the job tries again before it erases
 the account. Signing up again makes a new account with nothing in it.

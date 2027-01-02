@@ -119,7 +119,7 @@ func TestCreateProfile_Conflict_SameUser_Returns409(t *testing.T) {
 	})
 }
 
-func TestGetProfile_AnyAuthenticatedUser(t *testing.T) {
+func TestGetProfile_OnlyYourOwn(t *testing.T) {
 	env := setupTestEnv(t)
 	adminUser := createAdminFirebaseUser(t, env)
 
@@ -129,11 +129,16 @@ func TestGetProfile_AnyAuthenticatedUser(t *testing.T) {
 		FirstName: "Owner", LastName: "User", Username: username,
 	})
 
-	reader := createFirebaseUser(t, env)
-
+	reader := createFirebaseAndDBUser(t, env, adminUser)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/profiles/"+owner.InternalID.String(), nil)
 	req.Header.Set("Authorization", "Bearer "+reader.IDToken)
+	env.router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotFound, w.Code, "what others see is at /drivers")
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/profiles/"+owner.InternalID.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+owner.IDToken)
 	env.router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -152,10 +157,10 @@ func TestGetProfile_AnyAuthenticatedUser(t *testing.T) {
 
 func TestGetProfile_NotFound_Returns404(t *testing.T) {
 	env := setupTestEnv(t)
-	fbUser := createFirebaseUser(t, env)
+	fbUser := createFirebaseAndDBUser(t, env, createAdminFirebaseUser(t, env))
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/profiles/00000000-0000-0000-0000-000000000001", nil)
+	req := httptest.NewRequest(http.MethodGet, "/profiles/"+fbUser.InternalID.String(), nil)
 	req.Header.Set("Authorization", "Bearer "+fbUser.IDToken)
 	env.router.ServeHTTP(w, req)
 
@@ -273,8 +278,9 @@ func TestProfilePhoto_UploadReplaceFetchAndRemove(t *testing.T) {
 	assert.Equal(t, first, upload(color.White), "the same photo keeps its URL")
 	assert.NotEqual(t, first, upload(color.Black), "a new photo gets a new URL")
 
-	// Any signed-in driver may see it, as with the profile itself. Nobody else.
-	w := photoRequest(env, http.MethodGet, servedAt, adminUser.IDToken, nil)
+	// Only its driver gets it here. Others go through /drivers, which checks.
+	assert.Equal(t, http.StatusNotFound, photoRequest(env, http.MethodGet, servedAt, adminUser.IDToken, nil).Code)
+	w := photoRequest(env, http.MethodGet, servedAt, driver.IDToken, nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "image/jpeg", w.Header().Get("Content-Type"))
 	img, format, err := image.Decode(w.Body)

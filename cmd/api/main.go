@@ -274,6 +274,19 @@ func main() {
 	})
 	telemetryHandler.RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
+	sharingRepo := repository.NewSharingRepository(database)
+	sharingService := service.NewSharingService(sharingRepo, profileRepo)
+	handler.NewSharingHandler(sharingService, logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+	handler.NewSharedSessionHandler(service.NewSharedSessionService(service.SharedSessionServiceDeps{
+		Sharing:  sharingRepo,
+		Briefs:   telemetryRepo,
+		Reads:    telemetryService,
+		Delta:    deltaService,
+		Analysis: analysisService,
+	}), sharingService, logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
 	importService := service.NewImportService(service.ImportServiceDeps{
 		Tracks:      trackRepo,
 		TrackWriter: trackService,

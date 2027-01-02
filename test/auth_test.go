@@ -148,6 +148,19 @@ func setupTestEnv(t *testing.T) *testEnv {
 	})
 	telemetryHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
+	sharingRepo := repository.NewSharingRepository(database)
+	sharingService := service.NewSharingService(sharingRepo, profileRepo)
+	handler.NewSharingHandler(sharingService, log).
+		RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+	handler.NewSharedSessionHandler(service.NewSharedSessionService(service.SharedSessionServiceDeps{
+		Sharing:  sharingRepo,
+		Briefs:   telemetryRepo,
+		Reads:    telemetryService,
+		Delta:    service.NewDeltaService(telemetryRepo, progressRepo, log),
+		Analysis: service.NewAnalysisService(telemetryRepo, log),
+	}), sharingService, log).
+		RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+
 	progressHandler := handler.NewProgressHandler(progressService, log)
 	progressHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 

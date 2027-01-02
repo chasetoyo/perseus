@@ -34,14 +34,15 @@ type CreateProfileParams struct {
 
 // UpdateProfileParams holds optional fields for a partial profile update.
 type UpdateProfileParams struct {
-	FirstName *string
-	LastName  *string
-	Username  *string
+	FirstName  *string
+	LastName   *string
+	Username   *string
+	Visibility *string
 }
 
 const profileColumns = `
 	id, user_id, first_name, last_name, username,
-	profile_photo_url,
+	profile_photo_url, visibility,
 	created_at, updated_at`
 
 type profileRepository struct {
@@ -61,8 +62,17 @@ func (r *profileRepository) Create(ctx context.Context, params CreateProfilePara
 		VALUES ($1, $2, $3, $4)
 		RETURNING %s`, profileColumns)
 
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := claimUsername(ctx, tx, params.UserID, params.Username); err != nil {
+		return nil, err
+	}
+
 	var p model.Profile
-	if err := r.db.QueryRowxContext(ctx, query,
+	if err := tx.QueryRowxContext(ctx, query,
 		params.UserID,
 		params.FirstName,
 		params.LastName,
@@ -76,6 +86,10 @@ func (r *profileRepository) Create(ctx context.Context, params CreateProfilePara
 		return nil, err
 	}
 
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit profile: %w", err)
+	}
+
 	r.log.Debug("profile created", zap.String("user_id", params.UserID.String()))
 	return &p, nil
 }
@@ -85,7 +99,7 @@ func (r *profileRepository) Create(ctx context.Context, params CreateProfilePara
 func (r *profileRepository) GetByUserID(ctx context.Context, userID uuid.UUID) (*model.Profile, error) {
 	const query = `
 		SELECT p.id, p.user_id, p.first_name, p.last_name, p.username,
-		       p.profile_photo_url,
+		       p.profile_photo_url, p.visibility,
 		       p.created_at, p.updated_at
 		FROM profiles p
 		JOIN users u ON u.id = p.user_id
@@ -126,6 +140,12 @@ func (r *profileRepository) Update(ctx context.Context, userID uuid.UUID, params
 		idx++
 	}
 
+	if params.Visibility != nil {
+		setClauses = append(setClauses, fmt.Sprintf("visibility = $%d", idx))
+		args = append(args, *params.Visibility)
+		idx++
+	}
+
 	if len(setClauses) == 0 {
 		return r.GetByUserID(ctx, userID)
 	}
@@ -138,8 +158,20 @@ func (r *profileRepository) Update(ctx context.Context, userID uuid.UUID, params
 
 	args = append(args, userID)
 
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if params.Username != nil {
+		if err := claimUsername(ctx, tx, userID, *params.Username); err != nil {
+			return nil, err
+		}
+	}
+
 	var p model.Profile
-	if err := r.db.QueryRowxContext(ctx, query, args...).StructScan(&p); err != nil {
+	if err := tx.QueryRowxContext(ctx, query, args...).StructScan(&p); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, model.ErrNotFound
 		}
@@ -150,8 +182,44 @@ func (r *profileRepository) Update(ctx context.Context, userID uuid.UUID, params
 		return nil, err
 	}
 
+	// Following a public profile needs no approval, so nobody is left waiting
+	// for one.
+	if params.Visibility != nil && *params.Visibility == model.ProfilePublic {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE follows SET status = 'accepted' WHERE followee_id = $1 AND status = 'pending'`,
+			userID); err != nil {
+			return nil, fmt.Errorf("accept waiting follow requests: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit profile: %w", err)
+	}
+
 	r.log.Debug("profile updated", zap.String("user_id", userID.String()))
 	return &p, nil
+}
+
+// claimUsername refuses a username another driver has in any mix of upper and
+// lower case: drivers find each other by it, so "Chase" and "chase" have to be
+// one person. The lock, held to the end of the transaction, puts two drivers
+// asking for the same name at once in order. A driver keeps the name they have,
+// even where two from before this rule differ only in case.
+func claimUsername(ctx context.Context, tx *sqlx.Tx, userID uuid.UUID, username string) error {
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('username:' || lower($1), 0))`, username); err != nil {
+		return fmt.Errorf("lock username: %w", err)
+	}
+	var taken bool
+	if err := tx.GetContext(ctx, &taken, `
+		SELECT EXISTS (SELECT 1 FROM profiles WHERE lower(username) = lower($1) AND user_id <> $2)
+		   AND NOT EXISTS (SELECT 1 FROM profiles WHERE username = $1 AND user_id = $2)`,
+		username, userID); err != nil {
+		return fmt.Errorf("check username: %w", err)
+	}
+	if taken {
+		return model.ErrConflict
+	}
+	return nil
 }
 
 // SavePhoto stores the photo and the URL that serves it, replacing any earlier
