@@ -17,10 +17,9 @@ import (
 	"perseus/internal/service"
 )
 
-// appScheme opens the app from a browser. The app registers it on both
-// platforms, so changing it breaks the button for everyone who hasn't updated.
-const appScheme = "com.chasetoyo.orion"
-
+// The button's address starts with a scheme the app registers on both platforms,
+// so changing it breaks the button for everyone who hasn't updated.
+//
 //go:embed link_page.html
 var linkPageHTML string
 
@@ -68,9 +67,8 @@ func (h *LinkPageHandler) RegisterRoutes(router gin.IRouter, middlewares ...gin.
 }
 
 type linkPageData struct {
-	Title, Text, URL, Picture string
-	App                       template.URL
-	Style                     template.CSS
+	Title, Text, URL, Picture, Token string
+	Style                            template.CSS
 }
 
 func (h *LinkPageHandler) page(c *gin.Context) {
@@ -87,9 +85,7 @@ func (h *LinkPageHandler) page(c *gin.Context) {
 		URL:   url,
 		// A new picture gets a new address, since chats keep the old one.
 		Picture: fmt.Sprintf("%s/picture.jpg?v=%d", url, preview.UpdatedAt.Unix()),
-		// Safe to trust: the token is letters, digits, - and _, or it would not
-		// have been found.
-		App: template.URL(appScheme + "://s/" + token),
+		Token:   token,
 	})
 }
 

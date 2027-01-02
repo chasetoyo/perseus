@@ -25,7 +25,7 @@
 <main>
 {{- if .Picture}}
 <img src="{{.Picture}}" alt="{{.Title}}" width="1080" height="1080">
-<a href="{{.App}}">Open in Orion</a>
+<a href="com.chasetoyo.orion://s/{{.Token}}">Open in Orion</a>
 <p>{{.Text}} If nothing happens, install or update Orion on your phone first.</p>
 {{- else}}
 <h1>{{.Title}}</h1>
