@@ -117,8 +117,11 @@ type Profile struct {
 	LastName        string    `db:"last_name"         json:"last_name"`
 	Username        string    `db:"username"          json:"username"`
 	ProfilePhotoURL *string   `db:"profile_photo_url" json:"profile_photo_url,omitempty"`
-	CreatedAt       time.Time `db:"created_at"        json:"created_at"`
-	UpdatedAt       time.Time `db:"updated_at"        json:"updated_at"`
+	// Visibility is who can see the profile and its sessions: "public" is any
+	// signed-in driver, "private" is the followers this driver accepted.
+	Visibility string    `db:"visibility"        json:"visibility" enums:"private,public"`
+	CreatedAt  time.Time `db:"created_at"        json:"created_at"`
+	UpdatedAt  time.Time `db:"updated_at"        json:"updated_at"`
 }
 
 // CreateProfileInput is the payload to create a user profile.
@@ -133,6 +136,8 @@ type UpdateProfileInput struct {
 	FirstName *string `json:"first_name" binding:"omitempty,max=100"`
 	LastName  *string `json:"last_name"  binding:"omitempty,max=100"`
 	Username  *string `json:"username"   binding:"omitempty,min=3,max=30"`
+	// Visibility turned public accepts every follow request still waiting.
+	Visibility *string `json:"visibility" binding:"omitempty,oneof=private public"`
 }
 
 // ── Devices ───────────────────────────────────────────────────────────────────
@@ -521,6 +526,11 @@ type Session struct {
 	// when none has a clean lap. Every layout with a session has exactly one;
 	// a session with no layout is never one.
 	IsPersonalBest bool `db:"is_personal_best" json:"is_personal_best"`
+
+	// Visibility is who can open the session besides its driver: "profile" is
+	// whoever can see the profile, "private" is nobody. Either way it can also
+	// be shared with one driver at a time.
+	Visibility string `db:"visibility" json:"visibility" enums:"profile,private"`
 
 	// Summary is the brief a list row needs, joined in by the list and change
 	// feed endpoints; nil until the session has been summarised.

@@ -29,11 +29,11 @@ func NewProfileHandler(service service.ProfileService, log *zap.Logger) *Profile
 // userUUIDMiddleware resolves the caller's internal UUID (stored as "user_uuid" in context).
 func (h *ProfileHandler) RegisterRoutes(router *gin.RouterGroup, authMiddleware, userUUIDMiddleware gin.HandlerFunc) {
 	router.POST("/profile", authMiddleware, userUUIDMiddleware, h.createProfile)
-	router.GET("/profiles/:user_id", authMiddleware, h.getProfile)
+	router.GET("/profiles/:user_id", authMiddleware, userUUIDMiddleware, h.getProfile)
 	router.PUT("/profile", authMiddleware, userUUIDMiddleware, h.updateProfile)
 	router.PUT("/profile/photo", authMiddleware, userUUIDMiddleware, h.saveProfilePhoto)
 	router.DELETE("/profile/photo", authMiddleware, userUUIDMiddleware, h.deleteProfilePhoto)
-	router.GET("/profiles/:user_id/photo", authMiddleware, h.getProfilePhoto)
+	router.GET("/profiles/:user_id/photo", authMiddleware, userUUIDMiddleware, h.getProfilePhoto)
 }
 
 // CreateProfile godoc
@@ -75,7 +75,8 @@ func (h *ProfileHandler) createProfile(c *gin.Context) {
 
 // GetProfile godoc
 // @Summary      Get user profile
-// @Description  Returns the profile for the given internal user UUID
+// @Description  Returns the caller's own profile. Anyone else's answers 404: what they
+// @Description  share is at GET /api/v1/drivers/{id}.
 // @Tags         Profiles
 // @Produce      json
 // @Security     OAuth2Password
@@ -90,6 +91,10 @@ func (h *ProfileHandler) getProfile(c *gin.Context) {
 	userID, err := uuid.Parse(c.Param("user_id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		return
+	}
+	if caller, ok := userUUIDFromContext(c); !ok || caller != userID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
 		return
 	}
 
@@ -216,7 +221,8 @@ func (h *ProfileHandler) deleteProfilePhoto(c *gin.Context) {
 
 // GetProfilePhoto godoc
 // @Summary      Get profile photo
-// @Description  Returns a user's photo as a JPEG. The path is given by profile_photo_url.
+// @Description  Returns the caller's own photo as a JPEG. The path is given by
+// @Description  profile_photo_url. Anyone else's is at GET /api/v1/drivers/{id}/photo.
 // @Tags         Profiles
 // @Produce      jpeg
 // @Security     OAuth2Password
@@ -231,6 +237,10 @@ func (h *ProfileHandler) getProfilePhoto(c *gin.Context) {
 	userID, err := uuid.Parse(c.Param("user_id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		return
+	}
+	if caller, ok := userUUIDFromContext(c); !ok || caller != userID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "photo not found"})
 		return
 	}
 

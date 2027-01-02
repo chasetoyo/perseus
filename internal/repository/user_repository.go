@@ -235,6 +235,20 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("cascade vehicles: %w", err)
 	}
 
+	// Everyone else stops seeing the account at once. A restored account starts
+	// over, so its followers and shares do not come back. Blocks against it do
+	// stay: signing up again is not a way around one.
+	for _, query := range []string{
+		`DELETE FROM follows WHERE follower_id = $1 OR followee_id = $1`,
+		`DELETE FROM blocks WHERE blocker_id = $1`,
+		`DELETE FROM session_shares
+		 WHERE user_id = $1 OR session_id IN (SELECT id FROM sessions WHERE user_id = $1)`,
+	} {
+		if _, err = tx.ExecContext(ctx, query, id); err != nil {
+			return fmt.Errorf("cascade sharing: %w", err)
+		}
+	}
+
 	// The rest of the profile stays until a restore clears it, but the photo is a
 	// picture of a person, so it goes with the account.
 	if _, err = tx.ExecContext(ctx,

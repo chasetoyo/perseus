@@ -377,6 +377,95 @@ definitions:
     - DeviceTypeRaceBoxMini
     - DeviceTypeVeepeak
     - DeviceTypeDragy
+  model.DriverCard:
+    properties:
+      can_view:
+        description: CanView is whether the caller can see the profile and its sessions.
+        type: boolean
+      display_name:
+        description: DisplayName is the full name, or "Alex R." while CanView is false.
+        type: string
+      following:
+        description: 'Following is the caller''s side: whether they follow this driver.'
+        enum:
+        - none
+        - requested
+        - following
+        type: string
+      follows_you:
+        description: |-
+          FollowsYou is the other side, with "requested" for a request the caller
+          has yet to answer.
+        enum:
+        - none
+        - requested
+        - following
+        type: string
+      id:
+        type: string
+      is_private:
+        type: boolean
+      photo_url:
+        description: |-
+          PhotoURL is a path on this server. Absent with no photo, and while
+          CanView is false.
+        type: string
+      username:
+        type: string
+    type: object
+  model.DriverListResponse:
+    properties:
+      drivers:
+        items:
+          $ref: '#/definitions/model.DriverCard'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total_count:
+        type: integer
+    type: object
+  model.DriverProfile:
+    properties:
+      can_view:
+        description: CanView is whether the caller can see the profile and its sessions.
+        type: boolean
+      display_name:
+        description: DisplayName is the full name, or "Alex R." while CanView is false.
+        type: string
+      following:
+        description: 'Following is the caller''s side: whether they follow this driver.'
+        enum:
+        - none
+        - requested
+        - following
+        type: string
+      follows_you:
+        description: |-
+          FollowsYou is the other side, with "requested" for a request the caller
+          has yet to answer.
+        enum:
+        - none
+        - requested
+        - following
+        type: string
+      id:
+        type: string
+      is_private:
+        type: boolean
+      photo_url:
+        description: |-
+          PhotoURL is a path on this server. Absent with no photo, and while
+          CanView is false.
+        type: string
+      stats:
+        allOf:
+        - $ref: '#/definitions/model.SharedStats'
+        description: Stats is absent while CanView is false.
+      username:
+        type: string
+    type: object
   model.DriverStats:
     properties:
       average_score:
@@ -840,6 +929,14 @@ definitions:
         type: string
       username:
         type: string
+      visibility:
+        description: |-
+          Visibility is who can see the profile and its sessions: "public" is any
+          signed-in driver, "private" is the followers this driver accepted.
+        enum:
+        - private
+        - public
+        type: string
     type: object
   model.ProgressPoint:
     properties:
@@ -873,6 +970,68 @@ definitions:
         type: string
       vehicle_id:
         type: string
+    type: object
+  model.SampleColumnsResponse:
+    properties:
+      accel_x:
+        items:
+          type: number
+        type: array
+      accel_y:
+        items:
+          type: number
+        type: array
+      accel_z:
+        items:
+          type: number
+        type: array
+      accuracy_m:
+        items:
+          type: number
+        type: array
+      altitude_m:
+        items:
+          type: number
+        type: array
+      elapsed_s:
+        items:
+          type: number
+        type: array
+      gps_update:
+        items:
+          type: boolean
+        type: array
+      heading:
+        items:
+          type: number
+        type: array
+      lap_number:
+        items:
+          type: integer
+        type: array
+      lat:
+        items:
+          type: number
+        type: array
+      lng:
+        items:
+          type: number
+        type: array
+      obd:
+        additionalProperties:
+          items:
+            format: float64
+            type: number
+          type: array
+        description: OBD is keyed by channel, null at samples that carried no reading
+          of it.
+        type: object
+      session_id:
+        type: string
+      speed_mph:
+        items:
+          type: number
+        type: array
     type: object
   model.SampleListResponse:
     properties:
@@ -979,6 +1138,15 @@ definitions:
           VehicleID is the car this session was run in, or nil for a session
           recorded without one.
         type: string
+      visibility:
+        description: |-
+          Visibility is who can open the session besides its driver: "profile" is
+          whoever can see the profile, "private" is nobody. Either way it can also
+          be shared with one driver at a time.
+        enum:
+        - profile
+        - private
+        type: string
     type: object
   model.SessionChangesResponse:
     properties:
@@ -1067,6 +1235,13 @@ definitions:
         type: array
       session_id:
         type: string
+    type: object
+  model.SessionSharesResponse:
+    properties:
+      drivers:
+        items:
+          $ref: '#/definitions/model.DriverCard'
+        type: array
     type: object
   model.SessionStatus:
     enum:
@@ -1265,6 +1440,116 @@ definitions:
     - SessionTypeHillClimb
     - SessionTypeFreeDrive
     - SessionTypeDrag
+  model.SetSessionVisibilityInput:
+    properties:
+      visibility:
+        enum:
+        - profile
+        - private
+        type: string
+    required:
+    - visibility
+    type: object
+  model.SharedLayout:
+    properties:
+      corners:
+        type: object
+      direction:
+        type: string
+      finish_line:
+        type: object
+      id:
+        type: string
+      length_m:
+        type: number
+      name:
+        type: string
+      sample_driving_line:
+        type: object
+      split_lines:
+        type: object
+      start_line:
+        type: object
+      track_id:
+        type: string
+      track_name:
+        type: string
+    type: object
+  model.SharedSession:
+    properties:
+      driver:
+        $ref: '#/definitions/model.DriverCard'
+      ended_at:
+        type: string
+      id:
+        type: string
+      session_type:
+        $ref: '#/definitions/model.SessionType'
+      shared_with_you:
+        description: |-
+          SharedWithYou is a session shared with the caller by name, which they can
+          take off their own list.
+        type: boolean
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/model.SessionStatus'
+      summary:
+        $ref: '#/definitions/model.SessionSummaryBrief'
+      summary_status:
+        type: string
+      track_config_id:
+        type: string
+    type: object
+  model.SharedSessionListResponse:
+    properties:
+      layouts:
+        items:
+          $ref: '#/definitions/model.SharedLayout'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      sessions:
+        items:
+          $ref: '#/definitions/model.SharedSession'
+        type: array
+      total_count:
+        type: integer
+    type: object
+  model.SharedSessionResponse:
+    properties:
+      layout:
+        $ref: '#/definitions/model.SharedLayout'
+      session:
+        $ref: '#/definitions/model.SharedSession'
+    type: object
+  model.SharedStats:
+    properties:
+      distance_m:
+        type: number
+      followers:
+        type: integer
+      following:
+        type: integer
+      laps:
+        type: integer
+      sessions:
+        type: integer
+      tracks:
+        type: integer
+    type: object
+  model.SocialCounts:
+    properties:
+      followers:
+        type: integer
+      following:
+        type: integer
+      requests:
+        description: Requests are follow requests waiting for the caller's answer.
+        type: integer
+    type: object
   model.TelemetrySample:
     properties:
       accel_x:
@@ -1550,6 +1835,12 @@ definitions:
       username:
         maxLength: 30
         minLength: 3
+        type: string
+      visibility:
+        description: Visibility turned public accepts every follow request still waiting.
+        enum:
+        - private
+        - public
         type: string
     type: object
   model.UpdateTrackConfigInput:
@@ -1908,6 +2199,308 @@ paths:
       summary: Update a paired device
       tags:
       - Devices
+  /api/v1/drivers:
+    get:
+      description: |-
+        Public profiles match by how the username starts, from three characters.
+        A private profile is only found by its whole username. Case does not matter.
+        The caller, and anyone blocked either way, is left out.
+      parameters:
+      - description: Username, or the start of one
+        in: query
+        name: username
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Find a driver by username
+      tags:
+      - Sharing
+  /api/v1/drivers/{id}:
+    get:
+      description: |-
+        What the caller may see of a driver. While can_view is false that is a username,
+        a first name with one letter of the last, and nothing else. stats only adds up
+        sessions the caller can open.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverProfile'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Another driver's profile
+      tags:
+      - Sharing
+  /api/v1/drivers/{id}/block:
+    delete:
+      description: Nothing that blocking ended comes back.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Unblock a driver
+      tags:
+      - Sharing
+    put:
+      description: |-
+        Ends following and shared sessions in both directions. Neither can find the other
+        afterwards. The blocked driver is not told.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Block a driver
+      tags:
+      - Sharing
+  /api/v1/drivers/{id}/follow:
+    delete:
+      description: Also takes back a request that has not been answered.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverCard'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Stop following a driver
+      tags:
+      - Sharing
+    put:
+      description: |-
+        Follows a public profile at once, and asks to follow a private one. Harmless to
+        repeat. The caller needs a profile of their own.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverCard'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Follow a driver
+      tags:
+      - Sharing
+  /api/v1/drivers/{id}/photo:
+    get:
+      description: A JPEG. 404 with no photo, or when the caller cannot see the profile.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Another driver's photo
+      tags:
+      - Sharing
+  /api/v1/drivers/{id}/sessions:
+    get:
+      description: |-
+        Those the caller can open, newest first. Empty for a private profile they do not
+        follow, except for sessions shared with them by name.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size, 50 by default and 100 at most
+        in: query
+        name: limit
+        type: integer
+      - description: How many to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SharedSessionListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Another driver's sessions
+      tags:
+      - Shared sessions
   /api/v1/me/bests:
     get:
       description: |-
@@ -1939,6 +2532,235 @@ paths:
       summary: Personal bests
       tags:
       - Progress
+  /api/v1/me/blocks:
+    get:
+      description: By username.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Drivers the caller has blocked
+      tags:
+      - Sharing
+  /api/v1/me/follow-requests:
+    get:
+      description: Newest first.
+      parameters:
+      - description: Page size, 50 by default and 100 at most
+        in: query
+        name: limit
+        type: integer
+      - description: How many to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Follow requests waiting for the caller
+      tags:
+      - Sharing
+  /api/v1/me/follow-requests/{id}:
+    delete:
+      description: The other driver is not told.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Decline a follow request
+      tags:
+      - Sharing
+    put:
+      description: 404 when it was taken back.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverCard'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Accept a follow request
+      tags:
+      - Sharing
+  /api/v1/me/followers:
+    get:
+      description: Accepted followers, newest first.
+      parameters:
+      - description: Page size, 50 by default and 100 at most
+        in: query
+        name: limit
+        type: integer
+      - description: How many to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: The caller's followers
+      tags:
+      - Sharing
+  /api/v1/me/followers/{id}:
+    delete:
+      description: They stop seeing a private profile at once, and are not told.
+      parameters:
+      - description: Driver UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Remove a follower
+      tags:
+      - Sharing
+  /api/v1/me/following:
+    get:
+      description: Includes requests still waiting, with following set to requested.
+      parameters:
+      - description: Page size, 50 by default and 100 at most
+        in: query
+        name: limit
+        type: integer
+      - description: How many to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DriverListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Drivers the caller follows
+      tags:
+      - Sharing
   /api/v1/me/problem-reports:
     post:
       consumes:
@@ -2035,6 +2857,30 @@ paths:
       summary: Progression at a track configuration
       tags:
       - Progress
+  /api/v1/me/social:
+    get:
+      description: Followers, drivers followed or asked, and requests waiting for
+        an answer.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SocialCounts'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: The caller's follow counts
+      tags:
+      - Sharing
   /api/v1/me/stats:
     get:
       description: |-
@@ -2235,7 +3081,9 @@ paths:
       - Profiles
   /api/v1/profiles/{user_id}:
     get:
-      description: Returns the profile for the given internal user UUID
+      description: |-
+        Returns the caller's own profile. Anyone else's answers 404: what they
+        share is at GET /api/v1/drivers/{id}.
       parameters:
       - description: Internal user UUID
         in: path
@@ -2272,7 +3120,9 @@ paths:
       - Profiles
   /api/v1/profiles/{user_id}/photo:
     get:
-      description: Returns a user's photo as a JPEG. The path is given by profile_photo_url.
+      description: |-
+        Returns the caller's own photo as a JPEG. The path is given by
+        profile_photo_url. Anyone else's is at GET /api/v1/drivers/{id}/photo.
       parameters:
       - description: Internal user UUID
         in: path
@@ -2346,6 +3196,175 @@ paths:
       summary: List sessions
       tags:
       - Telemetry
+  /api/v1/sessions/{id}/shares:
+    get:
+      description: Drivers it was shared with by name. Only for the caller's own sessions.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSharesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Who a session was shared with
+      tags:
+      - Sharing
+  /api/v1/sessions/{id}/shares/{driver_id}:
+    delete:
+      description: Returns everyone it is still shared with.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Driver UUID
+        in: path
+        name: driver_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSharesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Stop sharing a session with one driver
+      tags:
+      - Sharing
+    put:
+      description: |-
+        They can open it whatever the profile and the session are set to. Up to 50
+        drivers a session. Returns everyone it is shared with.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Driver UUID
+        in: path
+        name: driver_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSharesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Share a session with one driver
+      tags:
+      - Sharing
+  /api/v1/sessions/{id}/visibility:
+    put:
+      consumes:
+      - application/json
+      description: |-
+        profile is whoever can see the driver's profile. private is nobody but the driver
+        and those it was shared with by name. Only for the caller's own sessions.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Who can open it
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/model.SetSessionVisibilityInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Choose who can open a session
+      tags:
+      - Sharing
   /api/v1/sessions/{sessionID}:
     delete:
       parameters:
@@ -3138,6 +4157,487 @@ paths:
       summary: Import a telemetry file as a session
       tags:
       - Telemetry
+  /api/v1/shared/sessions:
+    get:
+      description: Also those shared with the caller by name. Newest first.
+      parameters:
+      - description: Page size, 50 by default and 100 at most
+        in: query
+        name: limit
+        type: integer
+      - description: How many to skip
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SharedSessionListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Sessions from drivers the caller follows
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}:
+    delete:
+      description: |-
+        Ends the caller's own access to a session shared with them by name. The session
+        is not changed. One seen through a follow stays.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Take a shared session off the caller's list
+      tags:
+      - Shared sessions
+    get:
+      description: With the layout it was driven on, which may be in nobody else's
+        catalog.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SharedSessionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Another driver's session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/analysis/gg:
+    get:
+      description: As GET /api/v1/sessions/{id}/analysis/gg.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.GGResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Friction circle of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/analysis/trace:
+    get:
+      description: |-
+        As GET /api/v1/sessions/{id}/analysis/trace. Away from a track, the road near
+        where the drive started and ended is left out.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: speed, lat_g or long_g
+        in: query
+        name: channel
+        type: string
+      - description: Several channel ids, comma separated
+        in: query
+        name: channels
+        type: string
+      - description: One lap
+        in: query
+        name: lap
+        type: integer
+      - description: Points to return
+        in: query
+        name: points
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TraceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Route of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/corners:
+    get:
+      description: As GET /api/v1/sessions/{id}/corners.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionCornersResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Corner figures of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/delta:
+    get:
+      description: |-
+        As GET /api/v1/sessions/{id}/delta, within the session only: personal_best is
+        refused, because that lap can be from a session that isn't shared.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Lap to examine
+        in: query
+        name: lap
+        type: integer
+      - description: session_best or a lap number
+        in: query
+        name: reference
+        type: string
+      - description: Points in the comparison
+        in: query
+        name: points
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DeltaResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Two laps of a shared session compared
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/laps:
+    get:
+      description: In order.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.Lap'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Laps of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/opportunities:
+    get:
+      description: As GET /api/v1/sessions/{id}/opportunities.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionOpportunitiesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Where the time is in a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/samples:
+    get:
+      description: |-
+        Always as columns. Away from a track, the road near where the drive started and
+        ended is left out.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Most samples a second
+        in: query
+        name: hz
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SampleColumnsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Telemetry of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/segments:
+    get:
+      description: As GET /api/v1/sessions/{id}/segments.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSegmentsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Lap by segment times of a shared session
+      tags:
+      - Shared sessions
+  /api/v1/shared/sessions/{id}/summary:
+    get:
+      description: |-
+        As for the driver, without the lap Pace was scored against: it can be from a
+        session that isn't shared. 202 while the session is being analysed.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SessionSummary'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - OAuth2Password: []
+      summary: Summary of a shared session
+      tags:
+      - Shared sessions
   /api/v1/tracks:
     get:
       description: 'Retrieves tracks with embedded configurations; supports filtering

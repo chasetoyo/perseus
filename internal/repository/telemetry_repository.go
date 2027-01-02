@@ -108,7 +108,7 @@ type TelemetryRepository interface {
 
 const sessionColumns = `id, user_id, track_config_id, vehicle_id, session_type, status, started_at, ended_at, upload_id,
 	accel_rotation_rad, accel_rotation_confidence, summary_status, summary_attempts,
-	is_personal_best, deleted, deleted_at, created_at, updated_at`
+	is_personal_best, visibility, deleted, deleted_at, created_at, updated_at`
 
 const lapColumns = `id, session_id, lap_number, started_at, ended_at, duration_ms, quality, quality_reason, quality_reason_code, created_at`
 
@@ -143,10 +143,10 @@ func NewTelemetryRepository(db *sqlx.DB, log *zap.Logger) TelemetryRepository {
 
 func (r *telemetryRepository) CreateSession(ctx context.Context, userID uuid.UUID, trackConfigID, vehicleID *uuid.UUID, sessionType model.SessionType, status model.SessionStatus, startedAt time.Time) (*model.Session, error) {
 	s, err := r.insertSession(ctx, userID, trackConfigID, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, visibility, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
 		RETURNING `+sessionColumns,
-		userID, trackConfigID, vehicleID, string(sessionType), string(status), startedAt,
+		userID, trackConfigID, vehicleID, string(sessionType), string(status), startedAt, model.DefaultSessionVisibility(sessionType),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create session: %w", err)
@@ -207,10 +207,11 @@ func (r *telemetryRepository) CreateBackfillSession(ctx context.Context, userID 
 		}
 	}
 	s, err := r.insertSession(ctx, userID, trackConfigID, `
-		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, created_at, updated_at)
-		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+		INSERT INTO sessions (id, user_id, track_config_id, vehicle_id, session_type, status, started_at, upload_id, visibility, created_at, updated_at)
+		VALUES (uuid_generate_v4(), $1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
 		RETURNING `+sessionColumns,
 		userID, trackConfigID, vehicleID, string(sessionType), string(model.SessionStatusHistorical), startedAt, uploadID,
+		model.DefaultSessionVisibility(sessionType),
 	)
 	if err != nil {
 		// Two requests with one upload id can both miss FindSessionByUploadID
