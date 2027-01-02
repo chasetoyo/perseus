@@ -222,3 +222,35 @@ func (p PageParams) Clamped() PageParams {
 	p.Offset = max(p.Offset, 0)
 	return p
 }
+
+// SessionLink is a link that opens one session for anyone who has it. Only the
+// session's own driver is ever sent one.
+type SessionLink struct {
+	URL       string    `json:"url"`
+	CreatedAt time.Time `json:"created_at"`
+	// OpenedBy is how many drivers have opened the session with it.
+	OpenedBy int `json:"opened_by"`
+}
+
+// SessionLinkRow is a SessionLink as read.
+type SessionLinkRow struct {
+	Token     string    `db:"token"`
+	CreatedAt time.Time `db:"created_at"`
+	OpenedBy  int       `db:"opened_by"`
+}
+
+// OpenedLink says which session a link leads to, and whether it is the
+// caller's own.
+type OpenedLink struct {
+	SessionID uuid.UUID `db:"session_id" json:"session_id"`
+	IsOwn     bool      `db:"is_own"     json:"is_own"`
+}
+
+// LinkPreview is what anyone at all can learn from a link: what its page and
+// the preview in a chat say, and no more. It never names the driver.
+type LinkPreview struct {
+	SessionType SessionType `db:"session_type"`
+	TrackName   *string     `db:"track_name"`
+	BestLapMS   *int        `db:"best_lap_ms"`
+	UpdatedAt   time.Time   `db:"updated_at"`
+}

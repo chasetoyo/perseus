@@ -373,7 +373,7 @@ func (r *sharingRepository) SessionShares(ctx context.Context, caller, session u
 	}
 	var out []model.DriverRow
 	if err := r.db.SelectContext(ctx, &out, `SELECT `+selectDriver("")+driverFrom+`
-		AND p.user_id IN (SELECT user_id FROM session_shares WHERE session_id = $2)
+		AND p.user_id IN (SELECT user_id FROM session_shares WHERE session_id = $2 AND NOT via_link)
 		ORDER BY lower(p.username), p.user_id`, caller, session); err != nil {
 		return nil, fmt.Errorf("list session shares: %w", err)
 	}
@@ -399,7 +399,7 @@ func (r *sharingRepository) ShareSession(ctx context.Context, caller, session, d
 	}
 	var others int
 	if err := tx.GetContext(ctx, &others,
-		`SELECT count(*) FROM session_shares WHERE session_id = $1 AND user_id <> $2`, session, driver); err != nil {
+		`SELECT count(*) FROM session_shares WHERE session_id = $1 AND user_id <> $2 AND NOT via_link`, session, driver); err != nil {
 		return fmt.Errorf("count session shares: %w", err)
 	}
 	if others >= model.MaxSessionShares {
@@ -408,7 +408,7 @@ func (r *sharingRepository) ShareSession(ctx context.Context, caller, session, d
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO session_shares (session_id, user_id)
 		SELECT $3, p.user_id`+driverFrom+` AND p.user_id = $2
-		ON CONFLICT (session_id, user_id) DO UPDATE SET created_at = session_shares.created_at`,
+		ON CONFLICT (session_id, user_id) DO UPDATE SET via_link = false`,
 		caller, driver, session)
 	if err := changedOne(res, err, "share session"); err != nil {
 		return err

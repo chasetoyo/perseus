@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}} · Orion</title>
+{{- if .Picture}}
+<meta name="description" content="{{.Text}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orion">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Text}}">
+<meta property="og:url" content="{{.URL}}">
+<meta property="og:image" content="{{.Picture}}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="1080">
+<meta name="twitter:card" content="summary_large_image">
+{{- end}}
+<style>{{.Style}}</style>
+</head>
+<body>
+<main>
+{{- if .Picture}}
+<img src="{{.Picture}}" alt="{{.Title}}" width="1080" height="1080">
+<a href="com.chasetoyo.orion://s/{{.Token}}">Open in Orion</a>
+<p>{{.Text}} If nothing happens, install or update Orion on your phone first.</p>
+{{- else}}
+<h1>{{.Title}}</h1>
+<p>{{.Text}}</p>
+{{- end}}
+</main>
+</body>
+</html>

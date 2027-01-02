@@ -23,13 +23,16 @@ type Config struct {
 	ServiceName            string
 	ServiceVersion         string
 	// CommitSHA identifies the deployed build. Set by the deploy workflow; empty locally.
-	CommitSHA              string
-	RedisURL               string
-	RateLimitRate          string
+	CommitSHA     string
+	RedisURL      string
+	RateLimitRate string
 	// TrustedProxyHops is how many proxies sit in front of the service and append
 	// to X-Forwarded-For. 0 (default, e.g. local dev) means the header is ignored.
 	// Cloud Run needs 1: it appends the real client IP as the last entry.
 	TrustedProxyHops int
+	// LinkBaseURL is what a session's link starts with, such as
+	// https://example.web.app. Empty outside production means this server itself.
+	LinkBaseURL string
 	// DBMaxConns caps the connection pool. Cloud SQL's smallest tiers allow only 25
 	// connections in total, so production sets this lower (see docs/deploy-gcp.md).
 	DBMaxConns int
@@ -90,6 +93,10 @@ func Load() (*Config, error) {
 	}
 	cfg.DBMaxConns = maxConns
 
+	if err := cfg.loadLinkBaseURL(); err != nil {
+		return nil, err
+	}
+
 	if err := cfg.loadJobs(); err != nil {
 		return nil, err
 	}
@@ -111,6 +118,25 @@ func getEnv(key, fallback string) string {
 		return fallback
 	}
 	return val
+}
+
+// loadLinkBaseURL allows plain HTTP outside production only: the link is the
+// permission to open a session.
+func (c *Config) loadLinkBaseURL() error {
+	raw := strings.TrimRight(os.Getenv("LINK_BASE_URL"), "/")
+	if raw == "" {
+		// Not a reason to refuse to start: everything but links still works.
+		if c.Environment != "production" {
+			c.LinkBaseURL = "http://localhost:" + c.Port
+		}
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || c.Environment == "production")) {
+		return fmt.Errorf("LINK_BASE_URL must be a full https address")
+	}
+	c.LinkBaseURL = raw
+	return nil
 }
 
 func (c *Config) loadJobs() error {

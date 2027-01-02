@@ -472,6 +472,11 @@ func (r *telemetryRepository) DeleteSession(ctx context.Context, id uuid.UUID) e
 		return model.ErrNotFound
 	}
 
+	// The link already leads nowhere. Its picture doesn't wait for the purge.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_links WHERE session_id = $1`, id); err != nil {
+		return fmt.Errorf("delete session: link: %w", err)
+	}
+
 	// The record other devices learn the deletion from: id and time only.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO session_deletions (session_id, user_id, deleted_at)

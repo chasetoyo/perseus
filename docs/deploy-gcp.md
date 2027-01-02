@@ -338,6 +338,7 @@ gcloud billing budgets create --billing-account=ACCOUNT_ID \
 | Bigger database | `gcloud sql instances patch perseus-db --tier=db-g1-small` (restarts the database for a minute or so). Raise `DB_MAX_CONNS` afterwards if you like. |
 | Change a secret | `printf '%s' NEW \| gcloud secrets versions add NAME --data-file=-`, then `gcloud run services update perseus-api --region us-west1 --update-env-vars=ROTATED=$(date +%s)` to start a new revision |
 | Rate limit | `--update-env-vars=RATE_LIMIT=300-M` (format: `count-S/M/H`) |
+| Address of session links | Set the repository variable `LINK_BASE_URL` and deploy. It defaults to `https://<project>.web.app`; keep the old address working for links already sent |
 | Restore the DB | With `DB_MODE=vm`, see "Cheapest option" above. Cloud SQL keeps 7 daily backups plus point-in-time recovery. Console > SQL > perseus-db > Backups |
 
 ## Logs

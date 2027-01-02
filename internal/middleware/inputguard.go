@@ -28,6 +28,10 @@ const (
 	// sends: at four bytes a pixel it cannot pass 4 MiB by much.
 	ProfilePhotoMaxBodyBytes int64 = 5 << 20 // 5 MiB
 
+	// LinkPictureMaxBodyBytes covers the 1080 pixel PNG a session's link shows,
+	// with the same room to spare.
+	LinkPictureMaxBodyBytes int64 = 5 << 20 // 5 MiB
+
 	// ProblemReportMaxBodyBytes covers a note and the app's log. The app keeps at
 	// most 2 MB of log, and JSON escaping adds to it.
 	ProblemReportMaxBodyBytes int64 = 4 << 20 // 4 MiB
@@ -36,10 +40,11 @@ const (
 // RouteBodyLimits raises the cap for routes that legitimately carry more data.
 // Keys are Gin route templates (c.FullPath()), not concrete URLs.
 var RouteBodyLimits = map[string]int64{
-	"/api/v1/sessions/backfill":  BackfillMaxBodyBytes,
-	"/api/v1/sessions/import":    ImportMaxBodyBytes,
-	"/api/v1/profile/photo":      ProfilePhotoMaxBodyBytes,
-	"/api/v1/me/problem-reports": ProblemReportMaxBodyBytes,
+	"/api/v1/sessions/backfill":        BackfillMaxBodyBytes,
+	"/api/v1/sessions/import":          ImportMaxBodyBytes,
+	"/api/v1/profile/photo":            ProfilePhotoMaxBodyBytes,
+	"/api/v1/me/problem-reports":       ProblemReportMaxBodyBytes,
+	"/api/v1/sessions/:sessionID/link": LinkPictureMaxBodyBytes,
 }
 
 // BodyLimit rejects request bodies over the route's limit. A declared

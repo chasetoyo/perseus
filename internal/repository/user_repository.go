@@ -249,6 +249,13 @@ func (r *userRepository) SoftDelete(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 
+	// So do the links to its sessions, and the pictures on them.
+	if _, err = tx.ExecContext(ctx,
+		`DELETE FROM session_links WHERE session_id IN (SELECT id FROM sessions WHERE user_id = $1)`, id,
+	); err != nil {
+		return fmt.Errorf("cascade session links: %w", err)
+	}
+
 	// The rest of the profile stays until a restore clears it, but the photo is a
 	// picture of a person, so it goes with the account.
 	if _, err = tx.ExecContext(ctx,

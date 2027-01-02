@@ -258,10 +258,12 @@ func TestSharing_ViewersCannotChangeAnything(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, viewer.do(call.method, call.path, call.body).Code, "%s %s", call.method, call.path)
 	}
 	assert.Equal(t, http.StatusForbidden, viewer.do(http.MethodDelete, "/users/"+owner.id(), nil).Code)
-	// Nothing under /shared writes, whoever asks.
+	// Nothing under /shared changes a session, whoever asks. These two change
+	// what is on the caller's own list.
+	lists := []string{"DELETE /shared/sessions/:id", "POST /shared/links/:token"}
 	for _, r := range env.router.Routes() {
 		if strings.HasPrefix(r.Path, "/shared/") && r.Method != http.MethodGet {
-			assert.Equal(t, "DELETE /shared/sessions/:id", r.Method+" "+r.Path)
+			assert.Contains(t, lists, r.Method+" "+r.Path)
 		}
 	}
 	var after model.Session

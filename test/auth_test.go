@@ -161,6 +161,11 @@ func setupTestEnv(t *testing.T) *testEnv {
 	}), sharingService, log).
 		RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 
+	linkService := service.NewSessionLinkService(repository.NewSessionLinkRepository(database), profileRepo, testLinkBase)
+	handler.NewLinkPageHandler(linkService, log).RegisterRoutes(router)
+	handler.NewSessionLinkHandler(linkService, log).
+		RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
+
 	progressHandler := handler.NewProgressHandler(progressService, log)
 	progressHandler.RegisterRoutes(router.Group(""), authMiddleware, userUUIDMiddleware)
 

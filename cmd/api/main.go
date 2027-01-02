@@ -60,6 +60,9 @@ const (
 	healthTTL = 5 * time.Second
 )
 
+// linkPageRate limits the public pages of session links, per address.
+var linkPageRate = limiter.Rate{Period: time.Minute, Limit: 1200}
+
 type versionResponse struct {
 	Service string `json:"service"`
 	Version string `json:"version"`
@@ -184,6 +187,17 @@ func main() {
 		"redis":    health.Redis(redisClient),
 	}, healthTimeout, healthTTL, logger)))
 
+	// Also before it, with a limit of their own. Links are opened through Firebase
+	// Hosting, so many people arrive from one address, and a busy link must not
+	// use up the allowance the app's own requests share.
+	linkService := service.NewSessionLinkService(repository.NewSessionLinkRepository(database), profileRepo, cfg.LinkBaseURL)
+	linkLimitStore, err := redisstore.NewStoreWithOptions(redisClient, limiter.StoreOptions{Prefix: "links"})
+	if err != nil {
+		logger.Fatal("failed to create link rate limit store", zap.Error(err))
+	}
+	handler.NewLinkPageHandler(linkService, logger).RegisterRoutes(router,
+		middleware.RateLimitBehindProxy(limiter.New(linkLimitStore, linkPageRate), cfg.TrustedProxyHops))
+
 	router.Use(middleware.RateLimitBehindProxy(rateLimiter, cfg.TrustedProxyHops))
 
 	// After rate limiting, so a flood is turned away before any body is read.
@@ -285,6 +299,9 @@ func main() {
 		Delta:    deltaService,
 		Analysis: analysisService,
 	}), sharingService, logger).
+		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
+
+	handler.NewSessionLinkHandler(linkService, logger).
 		RegisterRoutes(v1, authMiddleware, userUUIDMiddleware)
 
 	importService := service.NewImportService(service.ImportServiceDeps{
